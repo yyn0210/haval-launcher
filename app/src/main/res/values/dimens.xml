@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 设计基准 1920×720；运行时按屏幕宽度等比缩放 -->
+    <dimen name="design_width">1920px</dimen>
+    <dimen name="design_height">720px</dimen>
+</resources>

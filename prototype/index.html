@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>哈弗H6 车机桌面 · 高保真原型（1920×720）</title>
+<!--
+  哈弗三代 H6 车机桌面 高保真原型 v1.0
+  · 画布 1920×720，自动缩放适配窗口；无外部依赖，浏览器直接打开
+  · 页面：P1 主页(多页) / P2 编辑态 / P3 小组件画廊 / P4 壁纸设置 / P5 应用抽屉 / P6 桌面菜单
+  · 交互：页面滑动、编辑(移动/删除/缩放/添加)、壁纸切换(含深浅色token热切换)、抽屉导航、语音/菜单模拟
+  · 演示数据字段与 api-inventory.md 附录 B 一一对应，见各组件 data-api 属性
+  · 操作提示：←/→ 切页，Esc 关闭浮层；行驶锁演示开关在右下角 ⚙ 菜单
+-->
+<style>
+:root{
+  /* ===== 鸿蒙卡片风 token（亮壁纸模式，参照 page-design.md §3.1） ===== */
+  --card-bg: rgba(255,255,255,.78);
+  --card-border: rgba(255,255,255,.55);
+  --txt-1: #1A1D26;
+  --txt-2: rgba(26,29,38,.55);
+  --accent: #0A59F7;
+  --ok: #00B42A; --warn: #FA5151;
+  --dock-bg: rgba(255,255,255,.65);
+  --sheet-bg: rgba(246,247,250,.92);
+  --shadow: 0 6px 24px rgba(16,24,64,.10);
+}
+[data-theme="dark"]{
+  --card-bg: rgba(20,22,28,.62);
+  --card-border: rgba(255,255,255,.08);
+  --txt-1: #F5F6FA;
+  --txt-2: rgba(245,246,250,.60);
+  --accent: #5B8CFF;
+  --ok: #23C343; --warn: #FF6B6B;
+  --dock-bg: rgba(10,12,16,.55);
+  --sheet-bg: rgba(18,20,26,.92);
+  --shadow: 0 0 0 1px rgba(255,255,255,.06), 0 8px 28px rgba(0,0,0,.45);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none}
+html,body{width:100%;height:100%;background:#0b0d12;overflow:hidden;font-family:"HarmonyOS Sans SC","MiSans","PingFang SC","Microsoft YaHei",sans-serif}
+#viewport{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#stage{width:1920px;height:720px;position:relative;overflow:hidden;border-radius:8px;flex:none;
+  background:#000;box-shadow:0 20px 80px rgba(0,0,0,.6)}
+
+/* ================= 壁纸层 ================= */
+.wp{position:absolute;top:0;bottom:0;left:-1600px;right:-1600px;z-index:0;opacity:0;transition:opacity .48s ease}
+.wp.on{opacity:1}
+.wp-light-1{background:
+  radial-gradient(1200px 500px at 20% -10%, rgba(255,214,170,.55), transparent 60%),
+  radial-gradient(900px 480px at 85% 8%, rgba(186,220,255,.6), transparent 65%),
+  linear-gradient(180deg,#dfe9f6 0%,#c9d9ee 45%,#b8c9e2 100%)}
+.wp-light-1::after{content:"";position:absolute;left:0;right:0;bottom:0;height:46%;
+  background:linear-gradient(180deg,transparent,rgba(140,165,200,.5));
+  clip-path:polygon(0 62%,12% 44%,26% 58%,40% 36%,55% 56%,70% 30%,84% 50%,100% 40%,100% 100%,0 100%)}
+.wp-light-2{background:
+  radial-gradient(1000px 460px at 78% -6%, rgba(255,236,200,.75), transparent 62%),
+  linear-gradient(160deg,#f3ede2 0%,#e7dfd2 40%,#d8cfbf 100%)}
+.wp-light-2::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40%;
+  background:linear-gradient(180deg,transparent,rgba(160,150,128,.45));
+  clip-path:polygon(0 70%,18% 50%,34% 64%,52% 44%,68% 62%,86% 48%,100% 58%,100% 100%,0 100%)}
+.wp-dark-1{background:
+  radial-gradient(1100px 520px at 80% -12%, rgba(64,98,255,.35), transparent 60%),
+  radial-gradient(700px 420px at 15% 105%, rgba(120,60,220,.28), transparent 62%),
+  linear-gradient(180deg,#0c1226 0%,#141b36 55%,#1b2246 100%)}
+.wp-dark-1::after{content:"";position:absolute;inset:0;
+  background-image:radial-gradient(1.6px 1.6px at 12% 22%,#fff,transparent),radial-gradient(1.2px 1.2px at 34% 12%,#fff9,transparent),radial-gradient(1.4px 1.4px at 58% 26%,#fff8,transparent),radial-gradient(1.2px 1.2px at 74% 10%,#fff7,transparent),radial-gradient(1.8px 1.8px at 88% 30%,#fff,transparent),radial-gradient(1.2px 1.2px at 46% 34%,#fff6,transparent),radial-gradient(1.4px 1.4px at 22% 42%,#fff5,transparent),radial-gradient(1.2px 1.2px at 66% 40%,#fff5,transparent);
+  opacity:.8}
+
+/* ================= 状态栏 ================= */
+#statusbar{position:absolute;top:0;left:0;right:0;height:40px;z-index:45;display:flex;align-items:center;
+  justify-content:space-between;padding:0 40px;font-size:18px;color:var(--txt-1);transition:color .3s;
+  text-shadow:0 1px 2px rgba(255,255,255,.18)}
+[data-theme="dark"] #statusbar{text-shadow:0 1px 2px rgba(0,0,0,.4)}
+#statusbar .icons{display:flex;gap:14px;align-items:center}
+#statusbar svg{display:block}
+
+/* ================= 主页 ================= */
+#pagesWrap{position:absolute;top:88px;left:48px;width:1824px;height:496px;z-index:10}
+#pagesTrack{display:flex;height:100%;width:100%;transition:transform .32s cubic-bezier(.22,.68,.36,1)}
+.page{width:1824px;flex:none;position:relative;height:100%;
+  display:grid;grid-template-columns:repeat(12,137px);grid-template-rows:repeat(4,112px);gap:16px;
+  transition:transform .32s ease-out}
+/* 指示器 */
+#pageDots{position:absolute;left:0;right:0;top:596px;z-index:20;display:flex;gap:10px;justify-content:center;align-items:center}
+#pageDots .dot{width:8px;height:8px;border-radius:4px;background:var(--txt-2);opacity:.5;cursor:pointer;transition:all .25s}
+#pageDots .dot.on{width:20px;opacity:1;background:var(--accent)}
+#pageClock{position:absolute;top:52px;left:48px;z-index:9;font-size:20px;color:var(--txt-2)}
+
+/* ================= 卡片 ================= */
+.card{position:relative;z-index:10;border-radius:24px;background:var(--card-bg);border:1px solid var(--card-border);
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);box-shadow:var(--shadow);
+  padding:20px 24px;color:var(--txt-1);overflow:hidden;
+  transition:transform .24s ease, box-shadow .24s ease, opacity .24s ease;cursor:pointer}
+.card:hover{box-shadow:0 10px 32px rgba(16,24,64,.16)}
+.sp-small{grid-column:span 2;grid-row:span 1;border-radius:20px;padding:14px 18px}
+.sp-med{grid-column:span 3;grid-row:span 2}
+.sp-med4{grid-column:span 4;grid-row:span 2}
+.sp-large{grid-column:span 6;grid-row:span 2}
+.sp-wide{grid-column:span 12;grid-row:span 1;display:flex;align-items:center;gap:0;padding:0 32px}
+.card .lab{font-size:18px;color:var(--txt-2);display:flex;align-items:center;gap:8px}
+.card .big{font-size:30px;font-weight:500}
+.card .sub{font-size:22px;color:var(--txt-2)}
+.mono{font-variant-numeric:tabular-nums}
+
+/* 编辑态 */
+#stage.editing .card{animation:jiggle .6s ease-in-out infinite;transform:scale(.965)}
+#stage.editing .card.dragging{animation:none;opacity:.7;transform:scale(1.02);z-index:60;cursor:grabbing}
+@keyframes jiggle{0%,100%{transform:scale(.965) rotate(-1.2deg)}50%{transform:scale(.965) rotate(1.2deg)}}
+#editBar{position:absolute;top:88px;left:0;right:0;height:64px;z-index:40;display:none;align-items:center;
+  padding:0 48px;justify-content:space-between}
+#stage.editing #editBar{display:flex}
+#editBar .title{font-size:24px;color:var(--txt-1);background:var(--dock-bg);backdrop-filter:blur(28px);
+  border-radius:20px;padding:10px 28px}
+.btn{border:none;cursor:pointer;font-family:inherit;font-size:20px;color:var(--txt-1);
+  background:var(--dock-bg);backdrop-filter:blur(28px);border:1px solid var(--card-border);
+  border-radius:20px;padding:10px 28px;transition:all .2s}
+.btn.primary{background:var(--accent);color:#fff;border-color:transparent}
+.btn.primary:active{transform:scale(.96)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn.ghost:active{transform:scale(.96)}
+#delHot{position:absolute;top:100px;left:50%;transform:translateX(-50%) scale(0);z-index:39;
+  width:240px;height:56px;border-radius:28px;background:rgba(250,81,81,.16);border:1.5px dashed rgba(250,81,81,.8);
+  color:var(--warn);display:flex;align-items:center;justify-content:center;gap:8px;font-size:20px;
+  transition:transform .24s ease}
+#stage.editing #delHot{transform:translateX(-50%) scale(1)}
+#delHot.hot{background:rgba(250,81,81,.3);transform:translateX(-50%) scale(1.1)}
+.card .del{position:absolute;top:-10px;right:-10px;width:44px;height:44px;border-radius:50%;
+  background:#FA5151;color:#fff;font-size:24px;display:none;align-items:center;justify-content:center;
+  cursor:pointer;box-shadow:0 4px 12px rgba(250,81,81,.4);z-index:41}
+#stage.editing .card .del{display:flex}
+.card .sizeh{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:12px;
+  background:var(--accent);color:#fff;display:none;align-items:center;justify-content:center;cursor:grab;z-index:41;font-size:16px}
+#stage.editing .card .sizeh{display:flex}
+
+/* ===== 车辆信息条 (sp-wide) ===== */
+.vseg{display:flex;align-items:center;gap:12px;padding-right:40px;margin-right:40px;border-right:1px solid var(--card-border)}
+.vseg:last-child{border:none;margin:0;padding-right:0}
+.vseg .v{font-size:28px;font-weight:500;white-space:nowrap}
+.vseg .u{font-size:16px;color:var(--txt-2);margin-left:2px}
+.rangebars{display:flex;gap:4px;margin-top:6px}
+.rangebars i{display:block;width:14px;height:6px;border-radius:3px;background:var(--txt-2);opacity:.25}
+.rangebars i.f{opacity:1}
+.rangebars .ev i.f{background:var(--ok)}
+.rangebars .fuel i.f{background:var(--accent)}
+
+/* ===== 媒体卡 ===== */
+.media{display:flex;gap:24px;height:100%}
+.media .cover{width:176px;height:176px;border-radius:16px;flex:none;position:relative;overflow:hidden;
+  background:linear-gradient(135deg,#7f7fd5,#86a8e7 50%,#91eae4)}
+.media .cover::after{content:"♪";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-size:64px;color:rgba(255,255,255,.9)}
+.media .info{flex:1;display:flex;flex-direction:column;min-width:0}
+.media .src{display:flex;align-items:center;gap:10px;font-size:18px;color:var(--txt-2)}
+.media .src .badge{display:flex;align-items:center;gap:6px;background:rgba(10,89,247,.10);color:var(--accent);
+  padding:4px 14px;border-radius:14px;font-size:18px;cursor:pointer}
+.media .t{font-size:28px;font-weight:500;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.media .a{font-size:22px;color:var(--txt-2);margin-top:2px}
+.media .ctrl{margin-top:auto;display:flex;align-items:center;gap:20px}
+.mbtn{width:56px;height:56px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  background:transparent;color:var(--txt-1);transition:background .2s}
+.mbtn:hover{background:rgba(10,89,247,.08)}
+.mbtn.play{width:64px;height:64px;background:var(--accent);color:#fff}
+.mbtn.play:hover{filter:brightness(1.08)}
+.prog{flex:1;display:flex;align-items:center;gap:14px;font-size:18px;color:var(--txt-2)}
+.pbar{flex:1;height:6px;border-radius:3px;background:rgba(125,135,155,.28);position:relative;cursor:pointer}
+.pbar .fill{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent);width:0%}
+.pbar .knob{position:absolute;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.3);left:0%}
+.fav{cursor:pointer;color:var(--txt-2)} .fav.on{color:var(--warn)}
+
+/* ===== 导航卡 ===== */
+.navi{display:flex;flex-direction:column;height:100%}
+.navi .row{display:flex;align-items:center;gap:16px}
+.navi .turn{width:72px;height:72px;border-radius:20px;background:rgba(10,89,247,.10);color:var(--accent);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.navi .road{font-size:26px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.navi .meta{font-size:20px;color:var(--txt-2);margin-top:4px}
+.navi .acts{margin-top:auto;display:flex;gap:12px}
+.navi .acts button{flex:1;height:52px;border-radius:14px;border:1px solid var(--card-border);cursor:pointer;
+  background:transparent;color:var(--txt-1);font-size:19px;font-family:inherit;transition:background .2s}
+.navi .acts button:hover{background:rgba(10,89,247,.08)}
+
+/* ===== 导航大卡（Q6 · 全高 6×4 整卡沉浸式地图，对标灵控球 NaviV3View+MapTextureView）===== */
+.navi .md{display:flex;flex-direction:column;flex:1;min-height:0}
+.navi .lg{display:none;position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden;cursor:pointer;
+  background:radial-gradient(120% 95% at 50% 112%,#16305e 0%,#0b1526 55%,#070d18 100%)}
+.card.sp-tall .navi .md{display:none}
+.card.sp-tall .navi .lg{display:block}
+.navi .lg svg.net{position:absolute;inset:0;width:100%;height:100%}
+.navi .lg .mtag{position:absolute;left:50%;top:12px;transform:translateX(-50%);font-size:16px;color:#cfe0ff;
+  background:rgba(7,13,24,.55);padding:4px 12px;border-radius:10px;white-space:nowrap}
+.navi .lg .mopen{position:absolute;right:12px;top:12px;font-size:16px;color:#cfe0ff;background:rgba(7,13,24,.55);
+  padding:4px 10px;border-radius:10px}
+.navi .lg .nvTgl{position:absolute;left:12px;top:12px;margin-top:0;color:#cfe0ff;
+  background:rgba(7,13,24,.55);border-color:rgba(160,190,240,.4)}
+.navi .lg .nvArr{filter:drop-shadow(0 0 8px rgba(96,156,255,.85))}
+.navi .lg .halo{transform-box:fill-box;transform-origin:center;animation:nvHalo 2.2s ease-out infinite}
+@keyframes nvHalo{0%{transform:scale(.55);opacity:.9}75%{transform:scale(1.35);opacity:0}100%{transform:scale(1.35);opacity:0}}
+.navi .lg .gbar{position:absolute;left:14px;right:14px;bottom:14px;display:flex;align-items:center;gap:16px;
+  background:rgba(7,13,24,.66);border:1px solid rgba(140,170,220,.22);border-radius:18px;padding:12px 18px;
+  backdrop-filter:blur(8px)}
+.navi .lg .gbar .turn{width:64px;height:64px;border-radius:16px;background:rgba(96,156,255,.16);color:#8fbcff;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.navi .lg .gbar .road{font-size:30px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.navi .lg .gbar .meta{font-size:20px;color:#9db8dd;margin-top:2px}
+.navi .lg .gbar .facts{margin-left:auto;font-size:18px;color:#9db8dd;white-space:nowrap;flex:none}
+.navi .lg .gbar .facts b{color:#e8f0ff;font-size:22px;font-weight:500}
+.navi .nvIdle{display:none}
+.navi.idle .nvGuide{display:none}
+.navi.idle .nvIdle{display:block}
+.navi .lg .ibar{position:absolute;left:14px;right:14px;bottom:14px;background:rgba(7,13,24,.66);
+  border:1px solid rgba(140,170,220,.22);border-radius:18px;padding:14px 18px;backdrop-filter:blur(8px)}
+.navi .lg .ibar .addrs{font-size:20px;color:#e8f0ff;line-height:1.6}
+.navi .lg .ibar .iacts{display:flex;gap:12px;margin-top:10px}
+.navi .lg .ibar .iacts button{flex:1;height:52px;border-radius:14px;border:1px solid rgba(160,190,240,.4);cursor:pointer;
+  background:rgba(255,255,255,.10);color:#e8f0ff;font-size:19px;font-family:inherit;transition:background .2s}
+.navi .lg .ibar .iacts button:hover{background:rgba(96,156,255,.28)}
+.navi .nvTgl{align-self:flex-start;margin-top:10px;font-size:16px;color:var(--txt-2);background:none;
+  border:1px dashed var(--card-border);border-radius:10px;padding:3px 10px;cursor:pointer;font-family:inherit}
+.navi .nvTgl:hover{color:var(--accent)}
+
+/* ===== 天气卡 ===== */
+.weather{display:flex;flex-direction:column;height:100%}
+.weather .top{display:flex;align-items:flex-start;justify-content:space-between}
+.weather .tmp{font-size:52px;font-weight:500;line-height:1;margin-top:6px}
+.weather .wico{font-size:44px}
+.weather .city{font-size:22px;font-weight:500}
+.weather .range{font-size:20px;color:var(--txt-2);margin-top:2px}
+.weather .air{margin-top:auto;display:flex;gap:10px;align-items:center;font-size:18px;color:var(--txt-2)}
+.weather .air b{color:var(--ok);font-weight:500;background:rgba(0,180,42,.12);padding:2px 12px;border-radius:12px}
+
+/* ===== 小卡（时钟/胎压/蓝牙） ===== */
+.smallcard{display:flex;flex-direction:column;justify-content:center;height:100%}
+.smallcard .t1{font-size:44px;font-weight:500;line-height:1.05}
+.smallcard .t2{font-size:18px;color:var(--txt-2);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tire4{display:flex;gap:14px;margin-top:8px;font-size:19px;color:var(--txt-1)}
+.tire4 span{display:flex;align-items:center;gap:6px}
+.tire4 .ok{color:var(--ok);font-size:14px}
+.tire4 .bad{color:var(--warn);font-weight:600}
+
+/* ===== 最近应用卡 ===== */
+.recent{display:flex;align-items:center;gap:18px;height:100%}
+.appicon{width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;
+  font-size:28px;cursor:pointer;transition:transform .15s;background:rgba(125,135,155,.14)}
+.appicon:hover{transform:translateY(-3px)}
+
+/* ===== 场景卡 / 快捷开关（第2页演示） ===== */
+.scene{display:flex;flex-direction:column;height:100%}
+.scene .row{display:flex;gap:14px;margin-top:14px}
+.scene .sc{flex:1;height:64px;border-radius:16px;background:rgba(10,89,247,.08);display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:2px;font-size:17px;cursor:pointer;color:var(--txt-1)}
+.scene .sc em{font-style:normal;font-size:24px}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:12px;height:100%;align-content:center}
+.qk{height:64px;border-radius:16px;border:1px solid var(--card-border);display:flex;align-items:center;gap:12px;
+  padding:0 18px;font-size:19px;cursor:pointer;color:var(--txt-1)}
+.qk .sw{margin-left:auto;width:44px;height:26px;border-radius:13px;background:rgba(125,135,155,.35);position:relative;transition:background .2s}
+.qk .sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .2s}
+.qk.on .sw{background:var(--accent)}
+.qk.on .sw::after{left:21px}
+
+/* ================= Dock ================= */
+#dock{position:absolute;left:48px;right:48px;bottom:24px;height:72px;z-index:20;border-radius:24px;
+  background:var(--dock-bg);border:1px solid var(--card-border);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);
+  box-shadow:var(--shadow);display:flex;align-items:center;padding:0 20px;gap:14px}
+.dbtn{height:56px;min-width:96px;border-radius:18px;display:flex;align-items:center;gap:10px;justify-content:center;
+  padding:0 22px;cursor:pointer;font-size:20px;color:var(--txt-1);transition:background .2s}
+.dbtn:hover{background:rgba(10,89,247,.08)}
+.dbtn:disabled{opacity:.35;cursor:not-allowed}
+#dock .spacer{flex:1}
+/* Dock 空调快捷控制条（Q5 三次补充：主驾/副驾温度、风量、内外循环常驻） */
+#dock .hsep{width:1px;height:40px;background:var(--card-border);margin:0 8px;flex:none}
+.qstrip{display:flex;align-items:center;gap:10px;transition:opacity .2s}
+.qstrip.off{opacity:.38;pointer-events:none}
+.qg{display:flex;align-items:center;gap:4px}
+.qb{width:38px;height:38px;border-radius:12px;border:1px solid var(--card-border);background:transparent;
+  color:var(--txt-1);font-size:18px;cursor:pointer;font-family:inherit;line-height:1;transition:background .15s}
+.qb:hover{background:rgba(10,89,247,.08)}
+.qv{min-width:64px;text-align:center;font-size:19px;white-space:nowrap;line-height:1.15}
+.qv small{display:block;font-size:12px;color:var(--txt-2)}
+.qfan{display:flex;gap:2px;align-items:flex-end;height:20px;justify-content:center}
+.qfan i{width:7px;border-radius:2px;background:rgba(125,135,155,.3)}
+.qfan i.on{background:var(--accent)}
+.qcycle{height:40px;border-radius:12px;border:1px solid var(--card-border);background:transparent;color:var(--txt-1);
+  font-size:17px;cursor:pointer;padding:0 14px;font-family:inherit;transition:all .15s;white-space:nowrap}
+.qcycle:hover{background:rgba(10,89,247,.08)}
+.qcycle.aqs{color:var(--accent);border-color:rgba(10,89,247,.35)}
+#voiceBtn .ring{width:14px;height:14px;border-radius:50%;background:var(--accent);position:relative}
+#voiceBtn.active .ring{animation:pulse 1s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(10,89,247,.5)}100%{box-shadow:0 0 0 18px rgba(10,89,247,0)}}
+
+/* ================= 浮层通用 ================= */
+.sheet{position:absolute;left:0;right:0;bottom:0;top:120px;z-index:30;border-radius:32px 32px 0 0;
+  background:var(--sheet-bg);backdrop-filter:blur(36px);-webkit-backdrop-filter:blur(36px);
+  transform:translateY(110%);transition:transform .28s cubic-bezier(.22,.68,.36,1);
+  display:flex;flex-direction:column;padding:28px 48px;color:var(--txt-1)}
+.sheet.on{transform:translateY(0)}
+.sheet .shead{display:flex;align-items:center;gap:20px;margin-bottom:20px}
+.sheet .shead h2{font-size:28px;font-weight:500}
+.x{margin-left:auto;width:48px;height:48px;border-radius:50%;border:none;cursor:pointer;font-size:22px;
+  background:rgba(125,135,155,.18);color:var(--txt-1)}
+.tabs{display:flex;gap:10px}
+.tab{padding:10px 26px;border-radius:18px;font-size:20px;cursor:pointer;color:var(--txt-2);
+  border:1px solid transparent;transition:all .2s}
+.tab.on{color:var(--accent);background:rgba(10,89,247,.10);border-color:rgba(10,89,247,.25);font-weight:500}
+.mask{position:absolute;inset:0;z-index:29;background:rgba(0,0,0,.28);opacity:0;pointer-events:none;transition:opacity .25s}
+.mask.on{opacity:1;pointer-events:auto}
+
+/* ===== 画廊 ===== */
+#galleryGrid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:20px;overflow:auto}
+.gcard{border-radius:20px;border:1px solid var(--card-border);background:var(--card-bg);position:relative;
+  display:flex;flex-direction:column;overflow:hidden;cursor:pointer}
+.gcard .prev{flex:1;display:flex;align-items:center;justify-content:center;font-size:19px;color:var(--txt-2);
+  padding:14px;min-height:0}
+.gcard .foot{display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid var(--card-border)}
+.gcard .foot b{font-size:20px;font-weight:500}
+.gcard .foot .sz{font-size:15px;color:var(--txt-2);background:rgba(125,135,155,.16);padding:2px 10px;border-radius:10px}
+.gcard .add{margin-left:auto;border:none;border-radius:14px;background:var(--accent);color:#fff;font-size:18px;
+  padding:8px 20px;cursor:pointer;font-family:inherit}
+.gcard .added{margin-left:auto;font-size:16px;color:var(--ok)}
+.prev .mini{width:88%;height:80%;border-radius:14px;background:rgba(125,135,155,.12);display:flex;
+  flex-direction:column;justify-content:center;padding:12px 16px;gap:6px;text-align:left}
+.prev .mini .l1{font-size:26px;font-weight:600}
+.prev .mini .l2{font-size:15px;color:var(--txt-2)}
+.prev .mini .l3{font-size:13px;color:var(--txt-2)}
+
+/* ===== 壁纸 ===== */
+#wpGrid{flex:1;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);gap:20px;overflow:auto}
+.wpitem{border-radius:16px;border:3px solid transparent;cursor:pointer;position:relative;overflow:hidden;
+  transition:transform .15s}
+.wpitem:hover{transform:scale(1.01)}
+.wpitem.sel{border-color:var(--accent)}
+.wpitem .nm{position:absolute;left:0;right:0;bottom:0;padding:8px 16px;font-size:17px;color:#fff;
+  background:linear-gradient(transparent,rgba(0,0,0,.45))}
+.wpitem.sel .nm::after{content:"✓ 已选";position:absolute;right:14px;color:#7db4ff;font-weight:600}
+.emptyusb{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+  color:var(--txt-2);font-size:20px;border:2px dashed var(--card-border);border-radius:20px}
+#cropScreen{position:absolute;inset:0;z-index:35;background:rgba(8,10,14,.86);display:none;flex-direction:column;
+  align-items:center;justify-content:center;gap:26px}
+#cropScreen.on{display:flex}
+#cropFrame{width:1200px;height:450px;border-radius:16px;overflow:hidden;position:relative;cursor:grab;
+  outline:2px solid rgba(255,255,255,.7);outline-offset:-2px}
+#cropImg{position:absolute;width:100%;height:100%;transition:none}
+#cropHint{color:#fff;font-size:18px;opacity:.8}
+#cropScreen .row{display:flex;gap:16px}
+#cropScreen input[type=range]{width:420px;accent-color:#5B8CFF}
+#previewScreen{position:absolute;inset:0;z-index:34;display:none}
+#previewScreen.on{display:block}
+#previewScreen .prow{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);display:flex;gap:16px;z-index:2}
+
+/* ===== 抽屉 ===== */
+#searchBar{height:56px;border-radius:28px;border:1px solid var(--card-border);background:var(--card-bg);
+  display:flex;align-items:center;gap:14px;padding:0 26px;margin-bottom:22px;font-size:20px;color:var(--txt-2)}
+#appGrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(8,1fr);gap:26px 20px;align-content:start}
+.app{display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer;padding:8px 0;border-radius:16px}
+.app:hover{background:rgba(10,89,247,.06)}
+.app .ic{width:72px;height:72px;border-radius:20px;display:flex;align-items:center;justify-content:center;font-size:34px}
+.app .nm{font-size:18px;color:var(--txt-1)}
+#recentRow{display:flex;gap:24px;margin-bottom:22px}
+#recentRow .app{gap:8px}
+
+/* ===== 菜单/Toast ===== */
+#menuPop{position:absolute;right:48px;bottom:112px;z-index:36;width:360px;border-radius:24px;display:none;
+  background:var(--sheet-bg);backdrop-filter:blur(32px);border:1px solid var(--card-border);box-shadow:var(--shadow);
+  overflow:hidden}
+#menuPop.on{display:block}
+#menuPop .mi{height:64px;display:flex;align-items:center;gap:16px;padding:0 26px;font-size:20px;color:var(--txt-1);
+  cursor:pointer}
+#menuPop .mi:hover{background:rgba(10,89,247,.08)}
+#menuPop .mi small{margin-left:auto;font-size:16px;color:var(--txt-2)}
+#toast{position:absolute;left:50%;bottom:180px;transform:translateX(-50%) translateY(20px);z-index:50;opacity:0;
+  background:rgba(20,24,34,.9);color:#fff;font-size:19px;padding:16px 34px;border-radius:32px;pointer-events:none;
+  transition:all .28s}
+#toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+/* 首次运行提示 */
+#hint{position:absolute;top:60px;left:50%;transform:translateX(-50%);z-index:48;background:rgba(20,24,34,.88);
+  color:#fff;font-size:18px;padding:12px 26px;border-radius:24px;transition:opacity .5s}
+
+/* ===== P7 空调快捷面板（Q5 · page-design P7） ===== */
+#hvacPanel{position:absolute;right:48px;bottom:112px;z-index:38;width:720px;border-radius:24px;display:none;
+  background:var(--sheet-bg);backdrop-filter:blur(32px);border:1px solid var(--card-border);box-shadow:var(--shadow);
+  flex-direction:column;padding:20px 28px;color:var(--txt-1)}
+#hvacPanel.on{display:flex;animation:hvacIn .24s ease-out}
+@keyframes hvacIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+#hvacPanel .hd{display:flex;align-items:center;height:56px}
+#hvacPanel .hd b{font-size:24px;font-weight:500}
+.acsw{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:20px;color:var(--txt-2);cursor:pointer}
+.acsw .sw{width:72px;height:40px;border-radius:20px;background:rgba(125,135,155,.35);position:relative;transition:background .2s}
+.acsw .sw::after{content:"";position:absolute;top:4px;left:4px;width:32px;height:32px;border-radius:50%;background:#fff;transition:left .2s}
+.acsw.on .sw{background:var(--ok)}
+.acsw.on .sw::after{left:36px}
+.acsw.on{color:var(--txt-1)}
+#hvacPanel .body.off .ctl{opacity:.38;pointer-events:none}
+#hvacPanel .tempRow{display:flex;height:118px;align-items:center}
+#hvacPanel .tzone{flex:1;display:flex;align-items:center;gap:18px}
+#hvacPanel .tzone+.tzone{border-left:1px solid var(--card-border);padding-left:28px;margin-left:28px}
+#hvacPanel .tbtn{width:64px;height:64px;border-radius:16px;border:1px solid var(--card-border);background:transparent;
+  color:var(--txt-1);font-size:28px;cursor:pointer;font-family:inherit}
+#hvacPanel .tbtn:hover{background:rgba(10,89,247,.08)}
+#hvacPanel .tval{font-size:44px;font-weight:500;min-width:120px;text-align:center}
+#hvacPanel .tval small{font-size:20px;color:var(--txt-2);font-weight:400}
+#hvacPanel .tlab{font-size:16px;color:var(--txt-2);margin-top:4px;text-align:center}
+#hvacPanel .rowLine{display:flex;align-items:center;gap:14px;min-height:64px;margin-top:10px}
+#hvacPanel .rowLine .cap{width:64px;font-size:19px;color:var(--txt-2);flex:none}
+#hvacPanel .rowLine .key{margin-left:auto;font-size:15px;color:var(--txt-2);white-space:nowrap}
+.fanBlocks{display:flex;gap:8px;align-items:flex-end}
+.fanBlocks i{width:34px;height:30px;border-radius:8px;background:rgba(125,135,155,.25);cursor:pointer;transition:background .15s}
+.fanBlocks i.on{background:var(--accent)}
+.fanBlocks i:nth-child(2){height:34px}.fanBlocks i:nth-child(3){height:38px}.fanBlocks i:nth-child(4){height:42px}
+.fanBlocks i:nth-child(5){height:46px}.fanBlocks i:nth-child(6){height:50px}.fanBlocks i:nth-child(7){height:54px}
+.hvbtns{display:flex;gap:12px;flex:1}
+.hvb{flex:1;height:60px;border-radius:16px;border:1px solid var(--card-border);background:transparent;color:var(--txt-1);
+  font-size:18px;cursor:pointer;font-family:inherit;transition:all .15s;display:flex;align-items:center;justify-content:center;gap:8px}
+.hvb:hover{background:rgba(10,89,247,.08)}
+.hvb.on{background:rgba(10,89,247,.14);border-color:rgba(10,89,247,.4);color:var(--accent);font-weight:500}
+.seg{display:flex;background:rgba(125,135,155,.16);border-radius:16px;padding:4px;flex:1;max-width:400px}
+.seg button{flex:1;height:48px;border:none;border-radius:12px;background:transparent;color:var(--txt-2);font-size:18px;
+  cursor:pointer;font-family:inherit;transition:all .15s}
+.seg button.on{background:var(--accent);color:#fff}
+#hvacPanel .ft{display:flex;align-items:center;height:56px;margin-top:10px;border-top:1px solid var(--card-border);
+  font-size:18px;color:var(--txt-2)}
+#hvacPanel .ft .link{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--txt-1)}
+#hvacPanel .ft .link:hover{color:var(--accent)}
+#hvacPanel .ft .cur{margin-left:auto}
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+  <!-- 壁纸层（3 张：浅×2 / 深×1，meta 见 data-wp） -->
+  <div class="wp wp-light-1 on" data-wp="light"></div>
+  <div class="wp wp-light-2" data-wp="light"></div>
+  <div class="wp wp-dark-1" data-wp="dark"></div>
+
+  <!-- 状态栏（Palette 取色深/浅前景模拟） -->
+  <div id="statusbar">
+    <div id="sbLeft">哈弗 H6 · 专属桌面</div>
+    <div class="icons">
+      <svg width="20" height="14" viewBox="0 0 20 14" fill="currentColor"><path d="M10 12.5 8 10.4a2.9 2.9 0 0 1 4 0L10 12.5Zm0-4.7a5.9 5.9 0 0 0-4.2 1.7L4.4 8.1a8 8 0 0 1 11.2 0l-1.4 1.4A5.9 5.9 0 0 0 10 7.8Zm0-3.9c-2.5 0-4.9 1-6.7 2.8L1.9 5.3A11.4 11.4 0 0 1 10 1.8c3.1 0 6 1.2 8.1 3.5l-1.4 1.4A9.3 9.3 0 0 0 10 3.9Z"/></svg>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5a1.2 1.2 0 0 1 1.2 1.2v3.2l4.6 2.7a.8.8 0 0 1-.1 1.4l-1.5.5-3-1.7v2.9l1.2 1v1.2L8 14.2l-2.4.7v-1.2l1.2-1V9.8l-3 1.7-1.5-.5a.8.8 0 0 1-.1-1.4l4.6-2.7V2.7A1.2 1.2 0 0 1 8 1.5Z"/></svg>
+      <svg width="22" height="12" viewBox="0 0 22 12" fill="currentColor"><rect x="0" y="7" width="3" height="5" rx="1"/><rect x="5" y="5" width="3" height="7" rx="1"/><rect x="10" y="2.5" width="3" height="9.5" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1" opacity=".35"/></svg>
+      <svg width="24" height="12" viewBox="0 0 24 12" fill="currentColor"><rect x="0.8" y="0.8" width="19.4" height="10.4" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".5"/><rect x="2.6" y="2.6" width="13" height="6.8" rx="1.4"/><rect x="17.4" y="4" width="2.8" height="4" rx="1"/></svg>
+      <span id="sbTime" class="mono">14:32</span>
+    </div>
+  </div>
+  <div id="pageClock" class="mono">11月4日 周三</div>
+
+  <!-- ===== 主页多页 ===== -->
+  <div id="pagesWrap"><div id="pagesTrack">
+
+    <!-- 第 1 页：默认布局（媒体6 + 导航3 + 天气3；行0 信息条；行3 小组件） -->
+    <div class="page" id="pg0">
+      <!-- 车辆信息条 sp-wide | car.* 键：outside_temp/remain_odometer(电+油)/SOC/total_odometer/cur_journey_odometer/gear_status -->
+      <div class="card sp-wide" data-key="vehicle" data-sizes="wide">
+        <div class="vseg"><span style="font-size:26px">🌡</span><span><span class="v mono" id="vTemp">26</span><span class="u">℃ 车外</span></span></div>
+        <div class="vseg"><span style="font-size:26px">🔋</span><span>
+          <span class="v mono">620</span><span class="u">km 续航</span>
+          <div class="rangebars"><span class="ev"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span>
+          <span class="fuel" style="margin-left:8px"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></span></div>
+        </span></div>
+        <div class="vseg"><span style="font-size:26px">⚡</span><span><span class="v mono">62</span><span class="u">% 电量</span></span></div>
+        <div class="vseg"><span style="font-size:26px">🛣</span><span><span class="v mono" >12,847</span><span class="u">km 总里程</span></span></div>
+        <div class="vseg"><span style="font-size:26px">📏</span><span><span class="v mono">86.4</span><span class="u">km 小计 · 6.2L/100km</span></span></div>
+        <div class="vseg" style="margin-left:auto"><span style="font-size:26px">⚙</span><span class="v">P <span class="u">驻车</span></span></div>
+      </div>
+
+      <!-- 媒体 LARGE | MediaBean: name/singer/duration/progress + source=酷我(kw)；控制 setValue(1,5/6/7/8/10) -->
+      <div class="card sp-large" data-key="media" data-sizes="med,large" style="grid-column:1/span 6;grid-row:2/span 2">
+        <div class="media">
+          <div class="cover" id="mCover"></div>
+          <div class="info">
+            <div class="src"><span class="badge" id="mSrc" title="音源列表 getMediaSourceList">RW 酷我音乐 ▾</span><span id="mQuality">无损 · 320kbps</span></div>
+            <div class="t" id="mName">我和草原有个约定</div>
+            <div class="a" id="mArtist">凤凰传奇 · 单曲循环</div>
+            <div class="ctrl">
+              <div class="mbtn" id="mPrev" title="上一曲 setValue(1,7)"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2.4v14H6zM19 5v14L9.5 12z"/></svg></div>
+              <div class="mbtn play" id="mPlay" title="播放/暂停 setValue(1,5/6)"><svg id="mPlayIco" width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg></div>
+              <div class="mbtn" id="mNext" title="下一曲 setValue(1,8)"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M15.6 5H18v14h-2.4zM5 5v14l9.5-7z"/></svg></div>
+              <div class="prog"><span class="mono" id="mCur">01:51</span><div class="pbar" id="mBar"><div class="fill" id="mFill"></div><div class="knob" id="mKnob"></div></div><span class="mono" id="mDur">03:52</span></div>
+              <div class="fav" id="mFav" title="收藏">♡</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 导航 MEDIUM(3列)⇄LARGE全高(6×4·Q6 整卡地图) | TBTHmiData: nextRouteName/residueDistance/arriveTime；指令 setValue(2,51/52/53)；大卡=NaviV3View+MapTextureView 语义 -->
+      <div class="card sp-med" data-key="navi" data-sizes="med,tall" style="grid-column:7/span 3;grid-row:2/span 2">
+        <div class="navi">
+          <div class="md">
+            <div class="row nvGuide">
+              <div class="turn"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V9a3 3 0 0 1 3-3h7"/><path d="M14 3l4 3-4 3"/></svg></div>
+              <div style="min-width:0"><div class="road nvRoad">滨河大道</div><div class="meta mono nvMeta">1.2km 后 · 14:52 到达</div></div>
+            </div>
+            <div class="nvGuide" style="font-size:19px;color:var(--txt-2);margin-top:10px">沿当前道路直行，随后右转进入和平东路</div>
+            <div class="nvIdle" style="font-size:19px;color:var(--txt-1);line-height:1.6">🏠 家：家和苑南区 · 裕华区<br>🏢 公司：软件园 B12 · 黄河大道</div>
+            <div class="acts">
+              <button data-nav="回家" title="setValue(2,51)">🏠 回家</button>
+              <button data-nav="去公司" title="setValue(2,52)">🏢 去公司</button>
+              <button data-nav="搜索" title="setValue(2,53)">🔍 搜索</button>
+            </div>
+            <button class="nvTgl">⇄ 演示未导航</button>
+          </div>
+          <div class="lg nvMap" title="NAV-05 NaviAgentManager / NAV-06 MapControl / NAV-07 AUTONAVI_* · 唤醒地图">
+<svg class="net" viewBox="0 0 360 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <polygon points="118,300 152,96 208,96 242,300" fill="#1a2b47"/>
+                <polygon points="0,150 148,118 212,118 360,150 360,168 212,136 148,136 0,168" fill="#1a2b47"/>
+                <line x1="180" y1="300" x2="180" y2="118" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="10 12" opacity=".8"/>
+                <line x1="180" y1="126" x2="360" y2="152" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="8 10" opacity=".6"/>
+                <line x1="180" y1="126" x2="0" y2="152" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="8 10" opacity=".6"/>
+                <path d="M20,60 L340,72" stroke="#24395c" stroke-width="6" opacity=".7" fill="none"/>
+                <path d="M60,250 L130,150" stroke="#24395c" stroke-width="5" opacity=".6" fill="none"/>
+                <path d="M300,250 L240,150" stroke="#24395c" stroke-width="5" opacity=".6" fill="none"/>
+                <g fill="rgba(120,150,200,.14)" stroke="rgba(140,170,220,.28)">
+                  <rect x="40" y="80" width="34" height="26" rx="4"/><rect x="90" y="66" width="26" height="20" rx="4"/>
+                  <rect x="250" y="66" width="30" height="22" rx="4"/><rect x="292" y="82" width="38" height="28" rx="4"/>
+                  <rect x="24" y="180" width="40" height="34" rx="4"/><rect x="296" y="180" width="44" height="36" rx="4"/>
+                  <rect x="70" y="205" width="30" height="24" rx="4"/><rect x="262" y="210" width="34" height="26" rx="4"/>
+                </g>
+                <g class="nvArrTurn">
+                  <circle class="halo" cx="180" cy="205" r="42" fill="none" stroke="rgba(96,156,255,.5)" stroke-width="3"/>
+                  <path class="nvArr" d="M180,255 L180,205 Q180,185 160,185 L128,185" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path class="nvArr" d="M140,167 L114,185 L140,203" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g class="nvArrGo">
+                  <circle class="halo" cx="180" cy="195" r="38" fill="none" stroke="rgba(96,156,255,.4)" stroke-width="3"/>
+                  <path class="nvArr" d="M180,248 L180,152" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round"/>
+                  <path class="nvArr" d="M160,170 L180,146 L200,170" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+              </svg>
+              <span class="mtag nvMapTag">导航中 · 滨河大道</span>
+              <span class="mopen">🗺 打开地图</span>
+              <button class="nvTgl" title="事件 70 NAVI_KEY_CHANGE_STATE 演示">⇄ 演示未导航</button>
+              <div class="gbar nvGuide">
+                <div class="turn"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V9a3 3 0 0 1 3-3h7"/><path d="M14 3l4 3-4 3"/></svg></div>
+                <div style="min-width:0"><div class="road nvRoad">滨河大道</div><div class="meta mono nvMeta">1.2km 后 · 14:52 到达</div></div>
+                <div class="facts mono">车速 <b>62</b> km/h · 海拔 <b>84</b> m · 事件76</div>
+              </div>
+              <div class="ibar nvIdle">
+                <div class="addrs">🏠 家：家和苑南区 · 裕华区　🏢 公司：软件园 B12 · 黄河大道</div>
+                <div class="iacts">
+                  <button data-nav="回家" title="setValue(2,51)">🏠 回家</button>
+                  <button data-nav="去公司" title="setValue(2,52)">🏢 去公司</button>
+                  <button data-nav="搜索" title="setValue(2,53)">🔍 搜索</button>
+                </div>
+              </div>
+            </div>
+        </div>
+      </div>
+
+      <!-- 天气 MEDIUM(3列) | WeatherBean: cityName/currentTmp/maxTmp/minTmp/air；事件 2016 -->
+      <div class="card sp-med" data-key="weather" data-sizes="small,med" style="grid-column:10/span 3;grid-row:2/span 2">
+        <div class="weather">
+          <div class="top">
+            <div><div class="city">石家庄 · 长安区</div><div class="tmp mono">26°</div><div class="range mono">31° / 19° 晴转多云</div></div>
+            <div class="wico">🌤</div>
+          </div>
+          <div class="air">空气质量 <b>优 38</b> · 无预警 · 15:00 更新</div>
+        </div>
+      </div>
+
+      <!-- 行3：时钟/胎压/蓝牙/最近应用 | TIME_TICK / tpms_status / getBTConnectState / AppRecentUseManager -->
+      <div class="card sp-small" data-key="clock" data-sizes="small" style="grid-column:1/span 2;grid-row:4/span 1">
+        <div class="smallcard"><div class="t1 mono" id="clkBig">14:32</div><div class="t2" id="clkSub">11月4日 周三</div></div>
+      </div>
+      <div class="card sp-small" data-key="tire" data-sizes="small" style="grid-column:3/span 2;grid-row:4/span 1">
+        <div class="smallcard" style="justify-content:center">
+          <div class="lab">胎压胎温 <span style="color:var(--ok)">正常</span></div>
+          <div class="tire4 mono"><span>⛀2.3</span><span>⛁2.3</span><span>⚿2.4</span><span>羽绒服2.4</span></div>
+        </div>
+      </div>
+      <div class="card sp-small" data-key="bt" data-sizes="small" style="grid-column:5/span 2;grid-row:4/span 1">
+        <div class="smallcard"><div class="lab">📱 蓝牙已连接</div><div class="t2" style="font-size:20px;color:var(--txt-1)">iPhone-YY</div></div>
+      </div>
+      <div class="card" data-key="recent" data-sizes="med" style="grid-column:7/span 6;grid-row:4/span 1">
+        <div class="recent" id="recentStrip"></div>
+      </div>
+    </div>
+
+    <!-- 第 2 页：场景卡 + 快捷开关演示 -->
+    <div class="page" id="pg1">
+      <div class="card sp-med4" data-key="scene" data-sizes="med" style="grid-column:1/span 4;grid-row:1/span 2">
+        <div class="scene">
+          <div class="lab">🚗 场景模式</div>
+          <div class="row">
+            <div class="sc"><em>🏠</em>回家</div><div class="sc"><em>🏢</em>去公司</div><div class="sc"><em>🌙</em>小憩</div>
+          </div>
+          <div class="row">
+            <div class="sc"><em>💨</em>除雾</div><div class="sc"><em>❄</em>清凉</div><div class="sc"><em>🚿</em>洗车</div>
+          </div>
+        </div>
+      </div>
+      <div class="card sp-med4" data-key="quick" data-sizes="med" style="grid-column:5/span 4;grid-row:1/span 2">
+        <div class="quick">
+          <div class="qk on">❄️ 前除霜<div class="sw"></div></div>
+          <div class="qk">🪑 座椅加热<div class="sw"></div></div>
+          <div class="qk on">💡 氛围灯<div class="sw"></div></div>
+          <div class="qk">🔥 方向盘加热<div class="sw"></div></div>
+        </div>
+      </div>
+      <div class="card sp-med4" data-key="weather" data-sizes="small,med" style="grid-column:9/span 4;grid-row:1/span 2">
+        <div class="weather">
+          <div class="top"><div><div class="city">24 小时预报</div><div class="range" style="margin-top:10px;font-size:19px">14时 27° ☀️ · 17时 26° 🌤</div>
+          <div class="range" style="font-size:19px">20时 22° ⛅ · 23时 20° ☁️</div></div><div class="wico">🕐</div></div>
+          <div class="air">未来三天：晴 / 多云 / 阴 · 无预警</div>
+        </div>
+      </div>
+      <div class="card sp-med4" data-key="recent" data-sizes="med" style="grid-column:1/span 8;grid-row:3/span 2">
+        <div style="height:100%;display:flex;flex-direction:column">
+          <div class="lab">常用应用</div>
+          <div class="recent" id="favStrip" style="flex:1"></div>
+        </div>
+      </div>
+      <div class="card sp-med" data-key="bt" data-sizes="small" style="grid-column:9/span 4;grid-row:3/span 2">
+        <div style="height:100%;display:flex;flex-direction:column;justify-content:center;gap:12px">
+          <div class="lab">📱 蓝牙电话</div>
+          <div style="font-size:20px;color:var(--txt-1)">iPhone-YY · 已连接 42 分钟</div>
+          <div style="font-size:18px;color:var(--txt-2)">通讯录 326 人 · 最近通话 8 条</div>
+          <div class="navi"><div class="acts"><button>📞 拨号</button><button>📇 联系人</button></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 第 3 页：留白演示（少量组件） -->
+    <div class="page" id="pg2">
+      <div class="card sp-med" data-key="clock" data-sizes="small,med" style="grid-column:7/span 3;grid-row:1/span 2">
+        <div class="smallcard" style="height:100%;align-items:flex-start">
+          <div class="t1 mono" style="font-size:72px" id="clkBig2">14:32</div>
+          <div class="t2" style="font-size:22px">11月4日 星期三 · 农历九月廿五</div>
+        </div>
+      </div>
+      <div class="card sp-med" data-key="weather" data-sizes="small,med" style="grid-column:10/span 3;grid-row:1/span 2">
+        <div class="weather"><div class="top"><div><div class="city">石家庄</div><div class="tmp mono">26°</div><div class="range mono">31° / 19°</div></div><div class="wico">🌤</div></div>
+        <div class="air">空气质量 <b>优 38</b></div></div>
+      </div>
+      <!-- 导航全高大卡（6×4 整卡地图）常驻演示（Q6）｜⇄ 导航浮层/地址浮层切换 -->
+      <div class="card sp-tall" data-key="navi" data-sizes="med,tall" style="grid-column:1/span 6;grid-row:1/span 4">
+        <div class="navi">
+          <div class="md">
+            <div class="row nvGuide">
+              <div class="turn"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V9a3 3 0 0 1 3-3h7"/><path d="M14 3l4 3-4 3"/></svg></div>
+              <div style="min-width:0"><div class="road nvRoad">滨河大道</div><div class="meta mono nvMeta">1.2km 后 · 14:52 到达</div></div>
+            </div>
+            <div class="nvGuide" style="font-size:19px;color:var(--txt-2);margin-top:10px">沿当前道路直行，随后右转进入和平东路</div>
+            <div class="nvIdle" style="font-size:19px;color:var(--txt-1);line-height:1.6">🏠 家：家和苑南区 · 裕华区<br>🏢 公司：软件园 B12 · 黄河大道</div>
+            <div class="acts">
+              <button data-nav="回家" title="setValue(2,51)">🏠 回家</button>
+              <button data-nav="去公司" title="setValue(2,52)">🏢 去公司</button>
+              <button data-nav="搜索" title="setValue(2,53)">🔍 搜索</button>
+            </div>
+            <button class="nvTgl">⇄ 演示未导航</button>
+          </div>
+          <div class="lg nvMap" title="NAV-05 NaviAgentManager / NAV-06 MapControl / NAV-07 AUTONAVI_* · 唤醒地图">
+<svg class="net" viewBox="0 0 360 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <polygon points="118,300 152,96 208,96 242,300" fill="#1a2b47"/>
+                <polygon points="0,150 148,118 212,118 360,150 360,168 212,136 148,136 0,168" fill="#1a2b47"/>
+                <line x1="180" y1="300" x2="180" y2="118" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="10 12" opacity=".8"/>
+                <line x1="180" y1="126" x2="360" y2="152" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="8 10" opacity=".6"/>
+                <line x1="180" y1="126" x2="0" y2="152" stroke="#3d5a8a" stroke-width="2" stroke-dasharray="8 10" opacity=".6"/>
+                <path d="M20,60 L340,72" stroke="#24395c" stroke-width="6" opacity=".7" fill="none"/>
+                <path d="M60,250 L130,150" stroke="#24395c" stroke-width="5" opacity=".6" fill="none"/>
+                <path d="M300,250 L240,150" stroke="#24395c" stroke-width="5" opacity=".6" fill="none"/>
+                <g fill="rgba(120,150,200,.14)" stroke="rgba(140,170,220,.28)">
+                  <rect x="40" y="80" width="34" height="26" rx="4"/><rect x="90" y="66" width="26" height="20" rx="4"/>
+                  <rect x="250" y="66" width="30" height="22" rx="4"/><rect x="292" y="82" width="38" height="28" rx="4"/>
+                  <rect x="24" y="180" width="40" height="34" rx="4"/><rect x="296" y="180" width="44" height="36" rx="4"/>
+                  <rect x="70" y="205" width="30" height="24" rx="4"/><rect x="262" y="210" width="34" height="26" rx="4"/>
+                </g>
+                <g class="nvArrTurn">
+                  <circle class="halo" cx="180" cy="205" r="42" fill="none" stroke="rgba(96,156,255,.5)" stroke-width="3"/>
+                  <path class="nvArr" d="M180,255 L180,205 Q180,185 160,185 L128,185" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path class="nvArr" d="M140,167 L114,185 L140,203" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+                <g class="nvArrGo">
+                  <circle class="halo" cx="180" cy="195" r="38" fill="none" stroke="rgba(96,156,255,.4)" stroke-width="3"/>
+                  <path class="nvArr" d="M180,248 L180,152" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round"/>
+                  <path class="nvArr" d="M160,170 L180,146 L200,170" fill="none" stroke="#6aa2ff" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                </g>
+              </svg>
+              <span class="mtag nvMapTag">导航中 · 滨河大道</span>
+              <span class="mopen">🗺 打开地图</span>
+              <button class="nvTgl" title="事件 70 NAVI_KEY_CHANGE_STATE 演示">⇄ 演示未导航</button>
+              <div class="gbar nvGuide">
+                <div class="turn"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20V9a3 3 0 0 1 3-3h7"/><path d="M14 3l4 3-4 3"/></svg></div>
+                <div style="min-width:0"><div class="road nvRoad">滨河大道</div><div class="meta mono nvMeta">1.2km 后 · 14:52 到达</div></div>
+                <div class="facts mono">车速 <b>62</b> km/h · 海拔 <b>84</b> m · 事件76</div>
+              </div>
+              <div class="ibar nvIdle">
+                <div class="addrs">🏠 家：家和苑南区 · 裕华区　🏢 公司：软件园 B12 · 黄河大道</div>
+                <div class="iacts">
+                  <button data-nav="回家" title="setValue(2,51)">🏠 回家</button>
+                  <button data-nav="去公司" title="setValue(2,52)">🏢 去公司</button>
+                  <button data-nav="搜索" title="setValue(2,53)">🔍 搜索</button>
+                </div>
+              </div>
+            </div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+
+  <!-- 页面指示器 -->
+  <div id="pageDots"></div>
+
+  <!-- 编辑态顶栏 -->
+  <div id="editBar">
+    <button class="btn primary" id="editDone">✓ 完成</button>
+    <div class="title">编辑桌面 <small style="font-size:16px;color:var(--txt-2)">（拖动卡片换位 · 角部 × 删除 · ⤡ 换尺寸）</small></div>
+    <button class="btn" id="editAdd">＋ 添加小组件</button>
+  </div>
+  <div id="delHot">🗑 拖到此处移除</div>
+
+  <!-- Dock -->
+  <div id="dock">
+    <div class="dbtn" id="btnDrawer"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M4 5h6v6H4zM4 13h6v6H4zM14 5h6v6h-6zM14 13h6v6h-6z"/></svg>应用</div>
+    <div class="dbtn" id="voiceBtn"><span class="ring"></span>语音</div>
+    <div class="hsep"></div>
+    <!-- 空调快捷控制条：与 P7 面板共享 hvac 状态，双向同步（Q5 三次补充） -->
+    <div class="qstrip" id="dockHvac">
+      <div class="qg"><button class="qb" data-qt="dTemp" data-d="-0.5" title="car.hvac.driver_temperature · 事件10061">−</button><div class="qv mono" id="qdT">24.0°<small>主驾</small></div><button class="qb" data-qt="dTemp" data-d="0.5" title="car.hvac.driver_temperature">＋</button></div>
+      <div class="qg"><button class="qb" data-qt="pTemp" data-d="-0.5" title="car.hvac.passenger_temperature · 事件10062">−</button><div class="qv mono" id="qpT">24.0°<small>副驾</small></div><button class="qb" data-qt="pTemp" data-d="0.5" title="car.hvac.passenger_temperature">＋</button></div>
+      <div class="qg"><button class="qb" data-qf="-1" title="car.hvac.fan_speed · 事件10056">−</button><div class="qv"><div class="qfan" id="qFan"></div><small id="qFanL">风量 5</small></div><button class="qb" data-qf="1" title="car.hvac.fan_speed">＋</button></div>
+      <button class="qcycle" id="qCycle" title="EventConstantV3 CYCLE / AQS">↻ 内循环</button>
+    </div>
+    <div class="dbtn" id="btnHvac"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="M12 7.2 9.8 5.4M12 7.2l2.2-1.8M12 16.8l-2.2 1.8M12 16.8l2.2 1.8M7.4 9.9l-.4-2.7M16.6 14.1l.4 2.7M16.6 9.9l2.7-.4M7.4 14.1l-2.7.4"/></svg>空调</div>
+    <div class="spacer"></div>
+    <div class="dbtn" id="btnEdit"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M3 17.25V21h3.75L17.8 9.94l-3.75-3.75zM20.7 7a1 1 0 0 0 0-1.4L18.4 3.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.7 3.75z"/></svg>编辑</div>
+    <div class="dbtn" id="btnWp"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h7l2 3h7v13H4z" fill="none" stroke="currentColor" stroke-width="2"/></svg>壁纸</div>
+    <div class="dbtn" id="btnMenu">⋯</div>
+  </div>
+
+  <!-- P7 空调快捷面板（Q5）控件标注=真实 API 键/事件码 -->
+  <div id="hvacPanel">
+    <div class="hd"><b>❄ 空调</b>
+      <div class="acsw on" id="acSwitch" title="car.hvac.power_mode · 事件10053"><span>A/C</span><span class="sw"></span></div>
+    </div>
+    <div class="body" id="hvacBody">
+      <div class="tempRow">
+        <div class="tzone ctl">
+          <button class="tbtn" data-t="d" data-d="-0.5" title="car.hvac.driver_temperature">−</button>
+          <div><div class="tval mono" id="tDriver">24.0<small>℃</small></div><div class="tlab">主驾 · driver_temperature</div></div>
+          <button class="tbtn" data-t="d" data-d="0.5" title="car.hvac.driver_temperature">＋</button>
+        </div>
+        <div class="tzone ctl">
+          <button class="tbtn" data-t="p" data-d="-0.5" title="car.hvac.passenger_temperature">−</button>
+          <div><div class="tval mono" id="tPass">24.0<small>℃</small></div><div class="tlab">副驾 · passenger_temperature</div></div>
+          <button class="tbtn" data-t="p" data-d="0.5" title="car.hvac.passenger_temperature">＋</button>
+        </div>
+      </div>
+      <div class="rowLine ctl"><span class="cap">风量</span>
+        <div class="fanBlocks" id="fanBlocks" title="car.hvac.fan_speed · 事件10056"></div>
+        <span class="key mono" id="fanLabel">5/7</span>
+      </div>
+      <div class="rowLine ctl"><span class="cap">舒适</span>
+        <div class="hvbtns">
+          <button class="hvb" data-cf="front" title="事件10059 DEFROST">🔥 前除霜</button>
+          <button class="hvb" data-cf="rear" title="事件10059 DEFROST">🧊 后除霜</button>
+          <button class="hvb" data-seat="heat" title="car.comfort_setting · 10065">🪑 座椅加热</button>
+          <button class="hvb" data-seat="vent" title="car.comfort_setting · 10065">💨 座椅通风</button>
+        </div>
+      </div>
+      <div class="rowLine ctl"><span class="cap">循环</span>
+        <div class="seg" id="cycleSeg" title="EventConstantV3 CYCLE / AQS">
+          <button data-cy="inner">↻ 内循环</button>
+          <button data-cy="outer">外循环</button>
+          <button data-cy="aqs" class="on">A◎ 自动 AQS</button>
+        </div>
+        <span class="key">CYCLE / AQS</span>
+      </div>
+    </div>
+    <div class="ft">
+      <span class="link" id="hvacSetting" title="com.gwm.app.hvac 深链（CTL-02）">⚙ 空调设置 ›</span>
+      <span class="cur mono" id="hvacCur">主驾 24.0℃ · 风量 5 · 自动AQS</span>
+    </div>
+  </div>
+
+  <!-- 遮罩 -->
+  <div class="mask" id="mask"></div>
+
+  <!-- P3 小组件画廊 -->
+  <div class="sheet" id="gallerySheet">
+    <div class="shead"><h2>添加小组件</h2>
+      <div class="tabs" id="gTabs">
+        <div class="tab on">推荐</div><div class="tab">车辆</div><div class="tab">媒体</div><div class="tab">信息</div><div class="tab">快捷</div>
+      </div><button class="x" data-close="gallerySheet">✕</button></div>
+    <div id="galleryGrid"></div>
+  </div>
+
+  <!-- P4 壁纸设置 -->
+  <div class="sheet" id="wpSheet">
+    <div class="shead"><h2>壁纸</h2>
+      <div class="tabs" id="wpTabs"><div class="tab on">内置</div><div class="tab">车机图片</div><div class="tab">U 盘</div></div>
+      <button class="btn ghost" id="wpSetting" style="margin-left:14px">⚙ 设置</button>
+      <button class="x" data-close="wpSheet">✕</button></div>
+    <div id="wpGrid"></div>
+    <div id="wpEmpty" class="emptyusb" style="display:none">🔌 请插入 U 盘（监听 USB_DEVICE_ATTACHED / MEDIA_MOUNTED）<br><small style="color:var(--txt-2)">插入后将自动扫描 1920×720 及以上分辨率的 JPG / PNG / WebP 图片</small></div>
+  </div>
+
+  <!-- 裁剪（简化模拟：拖动平移 + 滑杆缩放） -->
+  <div id="cropScreen">
+    <div style="color:#fff;font-size:24px">裁剪壁纸 · 比例固定 1920 : 720</div>
+    <div id="cropFrame"><div id="cropImg"></div></div>
+    <div id="cropHint">拖动图片调整位置 · 滑杆缩放</div>
+    <div class="row"><input type="range" id="cropZoom" min="100" max="220" value="118">
+      <button class="btn ghost" style="background:rgba(255,255,255,.14);color:#fff;border-color:rgba(255,255,255,.2)" id="cropCancel">取消</button>
+      <button class="btn primary" id="cropOk">设为壁纸</button></div>
+  </div>
+
+  <!-- 应用（所见即所得预览） -->
+  <div id="previewScreen">
+    <div class="prow">
+      <button class="btn ghost" style="background:rgba(255,255,255,.2);color:#fff;border-color:rgba(255,255,255,.25)" id="prevBack">← 重选</button>
+      <button class="btn primary" id="prevApply">应用壁纸</button>
+    </div>
+  </div>
+
+  <!-- P5 应用抽屉 -->
+  <div class="sheet" id="drawerSheet">
+    <div class="shead"><h2>应用</h2>
+      <div class="tabs" id="dTabs"><div class="tab on">最近</div><div class="tab">常用</div><div class="tab">全部</div></div>
+      <button class="x" data-close="drawerSheet">✕</button></div>
+    <div id="searchBar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>搜索应用<span style="margin-left:auto">🎤</span></div>
+    <div id="recentRow"></div>
+    <div id="appGrid"></div>
+  </div>
+
+  <!-- P6 桌面菜单 -->
+  <div id="menuPop">
+    <div class="mi" data-menu="home">🔄 切换回灵控球<small>CHANGE_HOME_COMPONENT</small></div>
+    <div class="mi" data-menu="layout">🧩 桌面设置<small>布局/导入</small></div>
+    <div class="mi" data-menu="drive">🚗 行驶锁演示<small id="driveState">关</small></div>
+    <div class="mi" data-menu="about">ℹ️ 关于<small>v1.0 设计原型</small></div>
+  </div>
+
+  <div id="toast"></div>
+  <div id="hint">← → 切换页面 · 底部 Dock 打开应用/壁纸/编辑 · 长按空白处进入编辑态</div>
+</div></div>
+
+<script>
+"use strict";
+/* ===================== 演示数据（字段与 api-inventory.md 附录 B 对应） ===================== */
+const DEMO = {
+  // car.basic.* 键演示值
+  outside_temp: 26, remain_odometer: 620, electric_mode_remain_odometer: 180, fuel_mode_remain_odometer: 440,
+  cur_battery_power_percentage: 62, total_odometer: 12847, cur_journey_odometer: 86.4, gear_status: "P",
+  // MediaBean 演示（事件 520/522 推送节奏）
+  media: { name: "我和草原有个约定", singer: "凤凰传奇", album: "最炫民族风", duration: 232, progress: 111, playing: true, source: "酷我音乐", pkg: "cn.kuwo.kwmusiccar" },
+  // TBTHmiData + 大卡附加（vehicle_speed / 事件76 海拔 / NAV-04 家司地址）
+  navi: { nextRouteName: "滨河大道", residueDistance: 1200, arriveTime: "14:52", speed: 62, altitude: 84,
+    homeAddress: "家和苑南区 · 裕华区", companyAddress: "软件园 B12 · 黄河大道" },
+  // WeatherBean（事件 2016）
+  weather: { cityName: "石家庄", currentTmp: 26, maxTmp: 31, minTmp: 19, weatherTxt: "晴转多云", air: "优 38" },
+  tire: [2.3, 2.3, 2.4, 2.4], // car.basic.tpms_status
+  bt: { state: 1, name: "iPhone-YY" }, // SettingManager.getBTConnectState
+};
+const APPS = [
+  {n:"高德地图",i:"🗺",c:"#1a7f5a"},{n:"酷我音乐",i:"🎵",c:"#f70"},{n:"QQ音乐",i:"🎶",c:"#12c46a"},
+  {n:"蓝牙电话",i:"📞",c:"#2879ff"},{n:"收音机",i:"📻",c:"#8a6d3b"},{n:"车辆设置",i:"⚙️",c:"#5a6a7a"},
+  {n:"相册",i:"🖼",c:"#c56a2f"},{n:"视频",i:"🎬",c:"#7a4fd0"},{n:"行车记录",i:"🎥",c:"#3a6a8a"},
+  {n:"空调",i:"❄️",c:"#2a9ad0"},{n:"360影像",i:"🔘",c:"#4a4a5a"},{n:"空气监测",i:"🍃",c:"#4a9a3a"},
+  {n:"喜马拉雅",i:"🎧",c:"#e6564a"},{n:"天气预报",i:"🌤",c:"#3a7aca"},{n:"智能家居",i:"🏠",c:"#c78a3a"},{n:"应用商店",i:"🛍",c:"#8a5ad0"},
+];
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const stage=$("#stage");
+
+/* ===================== 缩放适配 ===================== */
+function fit(){const v=$("#viewport");const s=Math.min(innerWidth/1920,innerHeight/720);
+  stage.style.transform=`scale(${s})`;stage.style.transformOrigin="center center";}
+addEventListener("resize",fit);fit();
+setTimeout(()=>{const h=$("#hint");h.style.opacity=0;setTimeout(()=>h.remove(),600)},6000);
+
+/* ===================== Toast ===================== */
+let toastTimer;
+function toast(t){const el=$("#toast");el.textContent=t;el.classList.add("on");
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("on"),2400);}
+
+/* ===================== 时钟（TIME_TICK / TIME_SET / TIMEZONE_CHANGED） ===================== */
+function tickClock(){const d=new Date();
+  const hh=String(d.getHours()).padStart(2,"0"),mm=String(d.getMinutes()).padStart(2,"0");
+  const wd="日一二三四五六"[d.getDay()];
+  const t=`${hh}:${mm}`,s=`${d.getMonth()+1}月${d.getDate()}日 周${wd}`;
+  $("#sbTime").textContent=t;$("#clkBig").textContent=t;$("#clkBig2").textContent=t;
+  $("#clkSub").textContent=s;$("#pageClock").textContent=s;}
+tickClock();setInterval(tickClock,1000);
+
+/* ===================== 媒体卡（事件 522 CHANGE_PROGRESS 1s 推进） ===================== */
+let m=DEMO.media;
+function fmt(s){return `${String(Math.floor(s/60)).padStart(2,"0")}:${String(Math.floor(s%60)).padStart(2,"0")}`}
+function mediaUI(){$("#mName").textContent=m.name;$("#mArtist").textContent=`${m.singer} · 单曲循环`;
+  $("#mCur").textContent=fmt(m.progress);$("#mDur").textContent=fmt(m.duration);
+  $("#mFill").style.width=(m.progress/m.duration*100)+"%";$("#mKnob").style.left=(m.progress/m.duration*100)+"%";
+  $("#mPlayIco").innerHTML=m.playing?'<path d="M6.5 4.5h3.6v15H6.5zM13.9 4.5h3.6v15h-3.9z"/>':'<path d="M7 4.5v15l13-7.5z"/>';}
+mediaUI();
+setInterval(()=>{if(m.playing&&m.progress<m.duration){m.progress++;mediaUI()}},1000); // 事件522节奏
+$("#mPlay").onclick=e=>{e.stopPropagation();m.playing=!m.playing;mediaUI();toast(m.playing?"播放 · setValue(1,5)":"暂停 · setValue(1,6)")};
+$("#mPrev").onclick=e=>{e.stopPropagation();m.progress=0;mediaUI();toast("上一曲 · setValue(1,7)")};
+$("#mNext").onclick=e=>{e.stopPropagation();m.progress=0;mediaUI();toast("下一曲 · setValue(1,8)")};
+$("#mFav").onclick=e=>{e.stopPropagation();const f=$("#mFav");f.classList.toggle("on");f.textContent=f.classList.contains("on")?"♥":"♡";toast("收藏 · MediaBean.collected")};
+$("#mBar").onclick=e=>{e.stopPropagation();const r=e.currentTarget.getBoundingClientRect();
+  m.progress=Math.round((e.clientX-r.left)/r.width*m.duration);mediaUI();toast(`进度跳转 · setValue(1,10,${m.progress*1000}ms)`)};
+$("#mSrc").onclick=e=>{e.stopPropagation();toast("音源列表 · getMediaSourceList → key=26")};
+
+/* ===================== 最近应用条（AppRecentUseManager） ===================== */
+function appStrip(el,list){el.innerHTML="";list.forEach(a=>{const d=document.createElement("div");d.className="appicon";
+  d.style.background=a.c+"22";d.textContent=a.i;d.title=a.n;d.onclick=()=>toast(`启动 ${a.n} · LauncherApps.startMainApp`);el.appendChild(d);})}
+appStrip($("#recentStrip"),APPS.slice(0,9));
+appStrip($("#favStrip"),APPS.slice(3,11));
+
+/* ===================== 页面切换（视差 0.6：壁纸 0.4 位移） ===================== */
+const N=3;let cur=0;const track=$("#pagesTrack"),wps=$$(".wp");
+function renderDots(){const d=$("#pageDots");d.innerHTML="";for(let i=0;i<N;i++){const o=document.createElement("div");
+  o.className="dot"+(i===cur?" on":"");o.onclick=()=>go(i);d.appendChild(o);}}
+function go(i){cur=Math.max(0,Math.min(N-1,i));track.style.transform=`translateX(${-cur*1824}px)`;
+  $$(".page")[cur].style.transform=`translateX(0)`;
+  wps.forEach((w,k)=>{w.style.transform=`translateX(${-cur*1824*0.4}px)`});renderDots();}
+renderDots();
+addEventListener("keydown",e=>{if(e.key==="ArrowRight")go(cur+1);if(e.key==="ArrowLeft")go(cur-1);
+  if(e.key==="Escape")closeAll();});
+/* 拖动切页 */
+let sx=null;stage.addEventListener("pointerdown",e=>{if(e.target.closest(".card,.dbtn,.sheet,.btn"))return;sx=e.clientX});
+stage.addEventListener("pointerup",e=>{if(sx==null)return;const dx=e.clientX-sx;sx=null;
+  if(Math.abs(dx)>80)go(cur+(dx<0?1:-1))});
+/* 长按空白进入编辑态 */
+let lpTimer;stage.addEventListener("pointerdown",e=>{if(e.target.closest(".card,.dbtn,.sheet,.btn,#menuPop"))return;
+  lpTimer=setTimeout(()=>enterEdit(true),800)});
+["pointerup","pointerleave","pointermove"].forEach(ev=>stage.addEventListener(ev,()=>clearTimeout(lpTimer)));
+
+/* ===================== 行驶锁（car.basic.vehicle_speed > 5 禁用编辑/壁纸应用） ===================== */
+let driving=false;
+function setDrive(v){driving=v;$("#driveState").textContent=v?"开（车速>5km/h）":"关";
+  $("#btnEdit").disabled=v;$("#btnWp").disabled=v;
+  if(v&&stage.classList.contains("editing"))enterEdit(false);}
+$$('.qk').forEach(q=>q.onclick=()=>{q.classList.toggle("on");toast(q.classList.contains("on")?"车控开 · setData(ctl-04)":"车控关 · setData")});
+$$('[data-nav]').forEach(b=>b.onclick=e=>{e.stopPropagation();toast(`${b.dataset.nav} · setValue(2,${51+["回家","去公司","搜索"].indexOf(b.dataset.nav)})`)});
+
+/* ===================== 导航卡（Q6 大卡 · NaviV3View+MapTextureView 语义） ===================== */
+const NAVI={navigating:true};   // 事件 70 NAVI_KEY_CHANGE_STATE 驱动
+function renderNavi(){
+  $$(".navi").forEach(el=>el.classList.toggle("idle",!NAVI.navigating));
+  $$(".nvMapTag").forEach(e=>e.textContent=NAVI.navigating?"导航中 · 滨河大道":"未导航 · 直行");
+  $$(".nvArrTurn").forEach(e=>e.style.display=NAVI.navigating?"":"none");
+  $$(".nvArrGo").forEach(e=>e.style.display=NAVI.navigating?"none":"");
+  $$(".nvTgl").forEach(b=>b.textContent=NAVI.navigating?"⇄ 演示未导航":"⇄ 演示导航中");
+}
+$$(".nvTgl").forEach(b=>b.onclick=e=>{e.stopPropagation();NAVI.navigating=!NAVI.navigating;renderNavi();
+  toast(NAVI.navigating?"导航中 · 事件 70 NAVI_KEY_CHANGE_STATE":"未导航空态 · 事件 70 NAVI_KEY_CHANGE_STATE")});
+$$(".nvMap").forEach(m=>m.onclick=e=>{e.stopPropagation();
+  toast("唤醒地图 · NAV-05 NaviAgentManager / NAV-06 MapControl / NAV-07 AUTONAVI_*")});
+renderNavi();
+
+/* ===================== 编辑态 ===================== */
+function enterEdit(on){if(on&&driving){toast("行驶中，请停车后编辑（vehicle_speed>5）");return}
+  stage.classList.toggle("editing",on);if(on)toast("编辑态：拖动卡片换位，角部 × 删除，⤡ 切换尺寸")}
+$("#btnEdit").onclick=()=>enterEdit(!stage.classList.contains("editing"));
+$("#editDone").onclick=()=>{enterEdit(false);toast("布局已保存 · favorites 表（screen/cellX/cellY/spanX/spanY）")};
+$("#editAdd").onclick=()=>openSheet("gallerySheet");
+
+/* 卡片编辑：× 删除 / ⤡ 尺寸循环 / 拖动换格 */
+$$(".card").forEach(c=>{
+  const del=document.createElement("div");del.className="del";del.textContent="×";
+  del.onclick=e=>{e.stopPropagation();c.style.transition="transform .2s,opacity .2s";c.style.transform="scale(.6)";c.style.opacity=0;
+    setTimeout(()=>{c.remove();toast("已移除 · favorites.del=1")},220)};
+  const sz=document.createElement("div");sz.className="sizeh";sz.textContent="⤡";sz.title="切换尺寸";
+  sz.onclick=e=>{e.stopPropagation();cycleSize(c)};
+  c.appendChild(del);c.appendChild(sz);
+  if(c.dataset.key==="media"){c.style.gridColumn="1 / span 6";c.style.gridRow="2 / span 2";}
+});
+const SIZES={small:[2,1],med:[3,2],med4:[4,2],large:[6,2],tall:[6,4],wide:[12,1]};
+function cycleSize(c){const list=(c.dataset.sizes||"small").split(",");
+  const curCls=[...c.classList].find(k=>k.startsWith("sp-"));const cur=curCls?curCls.slice(3):list[0];
+  const idx=list.indexOf(cur);const next=list[(idx+1)%list.length];
+  // 保持在原起点，尝试应用新 span
+  const cs0=getComputedStyle(c);
+  const col=startOf(cs0.gridColumnStart),row=startOf(cs0.gridRowStart);
+  const [sx,sy]=SIZES[next]||SIZES[list[0]];
+  c.className=c.className.replace(/sp-\w+/,"");c.classList.add(next==="wide"?"sp-wide":"sp-"+next);
+  if(!tryPlace(c,col,row,sx,sy)){ /* 空间不足：回退档位，避免样式与占格不一致 */
+    c.className=c.className.replace(/sp-\w+/,"");c.classList.add(cur==="wide"?"sp-wide":"sp-"+cur);
+    toast("空间不足，保持原尺寸");}}
+function tryPlace(c,col,row,sx,sy){const page=c.closest(".page");if(!page)return false;
+  const cells=occ(page,c);const maxC=13-sx,maxR=5-sy;
+  for(let r=Math.min(row,maxR);r<=maxR;r++)for(let cc=Math.min(col,maxC);cc<=maxC;cc++){
+    let ok=true;for(let x=cc;x<cc+sx;x++)for(let y=r;y<r+sy;y++)if(cells.has(x+","+y)){ok=false}
+    if(ok){c.style.gridColumn=cc+" / span "+sx;c.style.gridRow=r+" / span "+sy;return true}}
+  return false}
+function occ(page,exclude){const s=new Set();[...page.querySelectorAll(".card")].forEach(o=>{if(o===exclude)return;
+  const cs=getComputedStyle(o);
+  const c0=startOf(cs.gridColumnStart),r0=startOf(cs.gridRowStart);
+  const cx=spanOf(cs.gridColumnStart,cs.gridColumnEnd),cy=spanOf(cs.gridRowStart,cs.gridRowEnd);
+  for(let x=c0;x<c0+cx;x++)for(let y=r0;y<r0+cy;y++)s.add(x+","+y)});return s}
+/* Chrome 会把 grid-column:span 12 报为 gridColumnStart="span 12"、End="auto"，两种位置都要兼容 */
+function startOf(v){const n=parseInt(v);return Number.isFinite(n)?n:1}
+function spanOf(start,end){
+  const mE=/span (\d+)/.exec(end||""),mS=/span (\d+)/.exec(start||"");
+  if(mE)return +mE[1]; if(mS)return +mS[1];
+  const e=parseInt(end),s=parseInt(start);
+  return (Number.isFinite(e)&&Number.isFinite(s)&&e>s)?e-s:1}
+/* 拖动换格（编辑态） */
+let dragCard=null;
+stage.addEventListener("pointerdown",e=>{if(!stage.classList.contains("editing"))return;
+  const c=e.target.closest(".card");if(!c||e.target.closest(".del,.sizeh"))return;
+  dragCard=c;c.classList.add("dragging");stage.setPointerCapture?.(e.pointerId)});
+stage.addEventListener("pointermove",e=>{if(!dragCard)return;
+  const page=dragCard.closest(".page")||$$(".page")[cur];
+  const pr=page.getBoundingClientRect(),sr=stage.getBoundingClientRect();
+  const k=sr.width/1920;
+  dragCard.style.position="absolute";
+  dragCard.style.left=(e.clientX-pr.left)/(pr.width/1824)-120+"px";
+  dragCard.style.top=(e.clientY-pr.top)/(pr.width/1824)-60+"px";
+  dragCard.style.zIndex=70;dragCard.style.width="560px";
+  const hot=$("#delHot");hot.classList.toggle("hot",(e.clientY-sr.top)/k<200)});
+stage.addEventListener("pointerup",e=>{if(!dragCard)return;const c=dragCard;dragCard=null;
+  const r=stage.getBoundingClientRect(),k=r.width/1920;
+  const px=(e.clientX-r.left)/k,py=(e.clientY-r.top)/k;
+  c.classList.remove("dragging");c.style.cssText=c.dataset.orig||c.style.cssText;
+  c.style.position="";c.style.left="";c.style.top="";c.style.zIndex="";c.style.width="";
+  if(py<180){c.remove();toast("已移除（DeleteDropTarget 语义）");return}
+  const page=$$(".page")[cur];
+  const gx=Math.round((px-48)/153),gy=Math.round((py-88)/128);
+  const cs=getComputedStyle(c);const cx=spanOf(cs.gridColumnStart,cs.gridColumnEnd),cy=spanOf(cs.gridRowStart,cs.gridRowEnd);
+  if(page&&gx>=0&&gy>=0&&gx<12&&gy<4&&tryPlace(c,Math.min(gx,13-cx),Math.min(gy,5-cy),cx,cy)){
+    if(!page.contains(c)){/* 跨页放置 */}
+    toast(`已移动到 第${cur+1}页 (${gx},${gy}) ${cx}×${cy}`);
+  }});
+
+/* ===================== 浮层开关 ===================== */
+function openSheet(id){closeAll();$("#mask").classList.add("on");$("#"+id).classList.add("on")}
+function closeAll(){$$(".sheet").forEach(s=>s.classList.remove("on"));$("#mask").classList.remove("on");
+  $("#menuPop").classList.remove("on");$("#cropScreen").classList.remove("on");$("#previewScreen").classList.remove("on")}
+$$("[data-close]").forEach(b=>b.onclick=()=>closeAll());
+$("#mask").onclick=()=>closeAll();
+$("#btnDrawer").onclick=()=>{openSheet("drawerSheet");renderDrawer("最近")};
+$("#btnWp").onclick=()=>{if(driving){toast("行驶中仅可浏览，停车后可修改");}openSheet("wpSheet")};
+$("#btnMenu").onclick=e=>{e.stopPropagation();$("#menuPop").classList.toggle("on")};
+stage.addEventListener("pointerdown",e=>{if(!e.target.closest("#menuPop,#btnMenu"))$("#menuPop").classList.remove("on");
+  if(!e.target.closest("#hvacPanel,#btnHvac"))$("#hvacPanel").classList.remove("on")});
+$("#voiceBtn").onclick=()=>{const v=$("#voiceBtn");v.classList.add("active");toast("语音助手 · com.gwm.voice.action.DOCK_CLICK");
+  setTimeout(()=>v.classList.remove("active"),1800)};
+$$("#menuPop .mi").forEach(mi=>mi.onclick=()=>{const k=mi.dataset.menu;$("#menuPop").classList.remove("on");
+  if(k==="home")toast("已发送 CHANGE_HOME_COMPONENT → 灵控球（可随时切回）");
+  if(k==="layout")toast("桌面设置：布局重置 / 导入灵控球布局（R4 可选工具）");
+  if(k==="drive"){setDrive(!driving);toast(driving?"行驶锁已开启：编辑/壁纸应用已禁用":"行驶锁已关闭")}
+  if(k==="about")toast("哈弗H6 专属桌面 · 设计原型 v1.0（对应 feature-design.md）")});
+
+/* ===================== P7 空调快捷面板（Q5 · car.hvac.* / EventConstantV3 10053-10066） ===================== */
+const hvac={on:true,dTemp:24.0,pTemp:24.0,fan:5,front:false,rear:false,seatHeat:0,seatVent:0,cycle:"aqs"};
+const CYCLE_TXT={inner:"内循环",outer:"外循环",aqs:"自动AQS"};
+function hvacUI(){
+  $("#acSwitch").classList.toggle("on",hvac.on);
+  $("#hvacBody").classList.toggle("off",!hvac.on);
+  $("#tDriver").innerHTML=hvac.dTemp.toFixed(1)+"<small>℃</small>";
+  $("#tPass").innerHTML=hvac.pTemp.toFixed(1)+"<small>℃</small>";
+  const fb=$("#fanBlocks");
+  if(!fb.children.length)for(let i=1;i<=7;i++){const b=document.createElement("i");b.dataset.f=i;
+    b.onclick=()=>{hvac.fan=+b.dataset.f;hvacUI();toast(`风量 ${hvac.fan}/7 · setData(car.hvac.fan_speed) · 事件10056`)};fb.appendChild(b)}
+  [...fb.children].forEach((b,i)=>b.classList.toggle("on",hvac.on&&i<hvac.fan));
+  $("#fanLabel").textContent=hvac.fan+"/7";
+  $$("#hvacPanel [data-cf]").forEach(b=>b.classList.toggle("on",hvac[b.dataset.cf]));
+  const heat=$$("#hvacPanel [data-seat=heat]")[0],vent=$$("#hvacPanel [data-seat=vent]")[0];
+  heat.classList.toggle("on",hvac.seatHeat>0);heat.textContent=`🪑 座椅加热${hvac.seatHeat?["","·低","·高"][hvac.seatHeat]:""}`;
+  vent.classList.toggle("on",hvac.seatVent>0);vent.textContent=`💨 座椅通风${hvac.seatVent?["","·低","·高"][hvac.seatVent]:""}`;
+  $$("#cycleSeg button").forEach(b=>b.classList.toggle("on",b.dataset.cy===hvac.cycle));
+  $("#hvacCur").textContent=`主驾 ${hvac.dTemp.toFixed(1)}℃ · 风量 ${hvac.fan} · ${CYCLE_TXT[hvac.cycle]}`;
+  /* Dock 快捷条同步（Q5 三次补充：与 P7 共享 hvac 状态） */
+  $("#dockHvac").classList.toggle("off",!hvac.on);
+  $("#qdT").firstChild.nodeValue=hvac.dTemp.toFixed(1)+"°";
+  $("#qpT").firstChild.nodeValue=hvac.pTemp.toFixed(1)+"°";
+  const qf=$("#qFan");
+  if(!qf.children.length)for(let i=1;i<=7;i++){const b=document.createElement("i");b.style.height=(6+i*2)+"px";qf.appendChild(b)}
+  [...qf.children].forEach((b,i)=>b.classList.toggle("on",hvac.on&&i<hvac.fan));
+  $("#qFanL").textContent="风量 "+hvac.fan;
+  $("#qCycle").textContent=hvac.cycle==="aqs"?"A◎ 自动AQS":hvac.cycle==="inner"?"↻ 内循环":"↺ 外循环";
+  $("#qCycle").classList.toggle("aqs",hvac.cycle==="aqs");}
+hvacUI();
+/* Dock 快捷条交互（与 P7 面板同 API 标注） */
+$$("#dockHvac [data-qt]").forEach(b=>b.onclick=()=>{const k=b.dataset.qt,lab=k==="dTemp"?"主驾":"副驾";
+  hvac[k]=Math.round(Math.min(32.5,Math.max(17,hvac[k]+parseFloat(b.dataset.d)))*2)/2;hvacUI();
+  toast(`${lab} ${hvac[k].toFixed(1)}℃ · setData(${k==="dTemp"?"car.hvac.driver_temperature":"car.hvac.passenger_temperature"})`)});
+$$("#dockHvac [data-qf]").forEach(b=>b.onclick=()=>{hvac.fan=Math.min(7,Math.max(1,hvac.fan+ +b.dataset.qf));hvacUI();
+  toast(`风量 ${hvac.fan}/7 · setData(car.hvac.fan_speed) · 事件10056`)});
+$("#qCycle").onclick=()=>{hvac.cycle={inner:"outer",outer:"aqs",aqs:"inner"}[hvac.cycle];hvacUI();
+  toast(hvac.cycle==="aqs"?"自动 AQS · EventConstantV3 AQS":`${CYCLE_TXT[hvac.cycle]} · EventConstantV3 CYCLE`)};
+$("#btnHvac").onclick=e=>{e.stopPropagation();
+  const p=$("#hvacPanel");p.classList.toggle("on");
+  if(p.classList.contains("on"))toast("空调快捷面板 · 行车可用（car.hvac.* SET_DATA）")};
+$("#acSwitch").onclick=()=>{hvac.on=!hvac.on;hvacUI();
+  toast(hvac.on?"A/C 开 · setData(car.hvac.power_mode=1) · 事件10053":"A/C 关 · setData(car.hvac.power_mode=0)")};
+$$("#hvacPanel [data-t]").forEach(b=>b.onclick=()=>{const k=b.dataset.t==="d"?"dTemp":"pTemp",lab=b.dataset.t==="d"?"主驾":"副驾";
+  hvac[k]=Math.round(Math.min(32.5,Math.max(17,hvac[k]+parseFloat(b.dataset.d)))*2)/2;hvacUI();
+  toast(`${lab} ${hvac[k].toFixed(1)}℃ · setData(${b.dataset.t==="d"?"car.hvac.driver_temperature":"car.hvac.passenger_temperature"}) · 事件1006${b.dataset.t==="d"?1:2}`)});
+$$("#hvacPanel [data-cf]").forEach(b=>b.onclick=()=>{const k=b.dataset.cf;hvac[k]=!hvac[k];
+  if(hvac[k])toast(`${k==="front"?"前":"后"}除霜开 · 事件10059 DEFROST（回读确认后生效）`);
+  hvacUI()});
+$$("#hvacPanel [data-seat]").forEach(b=>b.onclick=()=>{const k=b.dataset.seat==="heat"?"seatHeat":"seatVent";
+  hvac[k]=(hvac[k]+1)%3;hvacUI();
+  toast(`${b.dataset.seat==="heat"?"座椅加热":"座椅通风"} ${["关","低","高"][hvac[k]]} · car.comfort_setting · 事件10065`)});
+$$("#cycleSeg button").forEach(b=>b.onclick=()=>{hvac.cycle=b.dataset.cy;hvacUI();
+  toast(hvac.cycle==="aqs"?"自动 AQS · EventConstantV3 AQS":`${CYCLE_TXT[hvac.cycle]} · EventConstantV3 CYCLE（10053-10066 系列）`)});
+$("#hvacSetting").onclick=()=>toast("跳转系统空调设置 · com.gwm.app.hvac 深链（CTL-02）");
+
+/* ===================== P3 画廊 ===================== */
+const WIDGETS=[
+  {k:"media",n:"媒体播放",sz:["med","large"],tag:"媒体",prev:["♪ 凤凰传奇","我和草原有个约定","进度 01:51 / 03:52"]},
+  {k:"navi",n:"导航",sz:["med","tall"],tag:"信息",prev:["🗺 全高大卡：整卡地图+引导浮层","中卡：↰ 滨河大道 1.2km","回家 / 去公司 / 搜索"]},
+  {k:"weather",n:"天气",sz:["small","med"],tag:"信息",prev:["🌤 石家庄","26° 晴转多云","31°/19° · 优 38"]},
+  {k:"clock",n:"时钟",sz:["small","med"],tag:"信息",prev:["14:32","11月4日 周三","TIME_TICK 驱动"]},
+  {k:"vehicle",n:"车辆信息条",sz:["wide"],tag:"车辆",prev:["续航 620km · SOC 62%","总里程 12,847km","外温 26℃ · P 档"]},
+  {k:"tire",n:"胎压胎温",sz:["small"],tag:"车辆",prev:["四轮 2.3/2.3/2.4/2.4","tpms_status 订阅","异常自动高亮"]},
+  {k:"bt",n:"蓝牙电话",sz:["small","med"],tag:"信息",prev:["📱 iPhone-YY","已连接 42 分钟","HFP 来电全屏卡"]},
+  {k:"quick",n:"快捷开关",sz:["med"],tag:"快捷",prev:["除霜 / 座椅加热","氛围灯 / 方向盘加热","SET_DATA 写入"]},
+  {k:"scene",n:"场景模式",sz:["med"],tag:"快捷",prev:["回家 / 去公司 / 小憩","除雾 / 清凉 / 洗车","SceneManager 语义"]},
+  {k:"recent",n:"最近应用",sz:["small","med"],tag:"快捷",prev:["最近 8 个应用","AppRecentUseManager","点按即启动"]},
+];
+function renderGallery(){const g=$("#galleryGrid");g.innerHTML="";
+  WIDGETS.forEach(w=>{const d=document.createElement("div");d.className="gcard";
+    const sz=w.sz.map(s=>({small:"小",med:"中",large:"大",tall:"全高",wide:"条"}[s])).join("/");
+    d.innerHTML=`<div class="prev"><div class="mini"><div class="l1">${w.prev[0]}</div><div class="l2">${w.prev[1]}</div><div class="l3">${w.prev[2]}</div></div></div>
+      <div class="foot"><b>${w.n}</b><span class="sz">${sz}</span><button class="add">添加</button></div>`;
+    d.querySelector(".add").onclick=e=>{e.stopPropagation();addWidget(w)};
+    d.onclick=()=>addWidget(w);g.appendChild(d)})}
+renderGallery();
+$$("#gTabs .tab").forEach(t=>t.onclick=()=>{$$("#gTabs .tab").forEach(x=>x.classList.remove("on"));t.classList.add("on")});
+function addWidget(w){const page=$$(".page")[cur];
+  const cells=occ(page,null);
+  // 尺寸从小到大尝试，首个放得下的档位胜出
+  const order=[...w.sz].sort((a,b)=>(SIZES[a][0]*SIZES[a][1])-(SIZES[b][0]*SIZES[b][1]));
+  for(const sname of order){const [sx,sy]=SIZES[sname]||SIZES[w.sz[0]];
+    for(let r=1;r<=4;r++)for(let c=1;c<=12;c++){let ok=true;
+      for(let x=c;x<c+sx;x++)for(let y=r;y<r+sy;y++)if(cells.has(x+","+y))ok=false;
+      if(ok&&c+sx<=13&&r+sy<=5){
+        const d=document.createElement("div");d.className="card";d.dataset.key=w.k;d.dataset.sizes=w.sz.join(",");
+        d.classList.add(sx===12?"sp-wide":(sy===1?"sp-small":"sp-"+sname));
+        d.style.gridColumn=c+" / span "+sx;d.style.gridRow=r+" / span "+sy;
+        d.innerHTML=`<div class="smallcard"><div class="lab">${w.prev[0]}</div><div class="t2" style="font-size:20px">${w.prev[1]}</div><div class="t2">${w.prev[2]}</div></div>`;
+        wireCard(d);page.appendChild(d);closeAll();enterEdit(true);
+        toast(`已添加「${w.n}」(${sx}×${sy}) → 第${cur+1}页 格(${c-1},${r-1})`);return}}}
+  toast("当前页空间不足：请先腾出位置或切换到其他页")}
+function wireCard(c){const del=document.createElement("div");del.className="del";del.textContent="×";
+  del.onclick=e=>{e.stopPropagation();c.remove()};c.appendChild(del);
+  const sz=document.createElement("div");sz.className="sizeh";sz.textContent="⤡";
+  sz.onclick=e=>{e.stopPropagation();cycleSize(c)};c.appendChild(sz)}
+
+/* ===================== P4 壁纸 ===================== */
+const WALLS=[
+  {cls:"wp-light-1",n:"晨雾蓝（浅）",theme:"light"},{cls:"wp-light-2",n:"暖沙米（浅）",theme:"light"},
+  {cls:"wp-dark-1",n:"星夜深蓝（深）",theme:"dark"},
+];
+let wpSel=0;
+function activeWpTab(){return $("#wpTabs .tab.on").textContent.trim()}
+function renderWalls(){const g=$("#wpGrid");g.innerHTML="";
+  WALLS.forEach((w,i)=>{const d=document.createElement("div");d.className="wpitem"+(i===wpSel?" sel":"");
+    d.innerHTML=`<div class="${w.cls}" style="position:absolute;inset:0"></div><div class="nm">${w.n}</div>`;
+    d.onclick=()=>{wpSel=i;renderWalls();
+      activeWpTab()==="内置"?openPreview(i):openCrop(i)}; // 内置→预览；车机图片/U盘→裁剪流程
+    g.appendChild(d)})}
+renderWalls();
+$$("#wpTabs .tab").forEach(t=>t.onclick=()=>{$$("#wpTabs .tab").forEach(x=>x.classList.remove("on"));t.classList.add("on");
+  const k=t.textContent.trim();$("#wpEmpty").style.display=k==="U 盘"?"flex":"none";
+  $("#wpGrid").style.display=k==="U 盘"?"none":"grid";
+  if(k==="车机图片")toast("车机图片：MediaStore 相册（WP-10）演示以内置图代替")});
+$("#wpSetting").onclick=()=>toast("壁纸设置：深浅色（自动/浅/深）· 轮播（关/30min/每天）");
+function openPreview(i){closeAll();const pv=$("#previewScreen");pv.classList.add("on");
+  const layer=document.createElement("div");layer.className="wp on";layer.style.opacity=0;
+  layer.classList.add(WALLS[i].cls);pv.appendChild(layer);
+  requestAnimationFrame(()=>{layer.style.opacity=.92});
+  $("#prevBack").onclick=()=>{layer.remove();pv.classList.remove("on");openSheet("wpSheet")};
+  $("#prevApply").onclick=()=>{applyWall(i);layer.remove();pv.classList.remove("on")};
+  toast("所见即所得预览（叠加当前桌面）")}
+function applyWall(i){$$(".wp").forEach(w=>w.classList.remove("on"));
+  $$(".wp")[i].classList.add("on");
+  stage.dataset.theme=WALLS[i].theme;  // Palette 亮度判定 → 深浅色 token 热切换（WP-06）
+  toast(`壁纸已更新：${WALLS[i].n} · Palette 取色完成`)}
+
+/* ===================== P5 抽屉 ===================== */
+function renderDrawer(tab){const grid=$("#appGrid"),rec=$("#recentRow");grid.innerHTML="";rec.innerHTML="";
+  const list=tab==="常用"?APPS.slice(2,12):APPS;
+  if(tab==="最近"){rec.style.display="flex";APPS.slice(0,8).forEach(a=>rec.appendChild(appNode(a,true)))}
+  else rec.style.display="none";
+  list.forEach(a=>grid.appendChild(appNode(a)))}
+function appNode(a,small){const d=document.createElement("div");d.className="app";
+  d.innerHTML=`<div class="ic" style="background:${a.c}26">${a.i}</div><div class="nm">${a.n}</div>`;
+  d.onclick=()=>{closeAll();toast(`启动 ${a.n} · LauncherApps（APP-01）`)};return d}
+renderDrawer("最近");
+$$("#dTabs .tab").forEach(t=>t.onclick=()=>{$$("#dTabs .tab").forEach(x=>x.classList.remove("on"));t.classList.add("on");renderDrawer(t.textContent)});
+
+/* ===================== 裁剪模拟 ===================== */
+let cropIdx=0;
+function openCrop(i){cropIdx=i;closeAll();$("#cropScreen").classList.add("on");
+  const img=$("#cropImg");img.className=WALLS[i].cls;img.style.position="absolute";img.style.inset="0";
+  img.style.transform=`scale(${$("#cropZoom").value/100})`;img.style.transformOrigin="50% 40%"}
+$("#cropZoom").oninput=e=>{$("#cropImg").style.transform=`scale(${e.target.value/100})`};
+$("#cropCancel").onclick=()=>{$("#cropScreen").classList.remove("on");openSheet("wpSheet")};
+$("#cropOk").onclick=()=>{$("#cropScreen").classList.remove("on");applyWall(cropIdx)};
+/* 裁剪拖动平移 */
+(()=>{const f=$("#cropFrame"),im=$("#cropImg");let dn=false,px=0,py=0,ox=40,oy=30;
+  const apply=()=>im.style.transformOrigin=`${ox}% ${oy}%`;
+  f.addEventListener("pointerdown",e=>{dn=true;px=e.clientX;py=e.clientY});
+  addEventListener("pointermove",e=>{if(!dn)return;ox+=(e.clientX-px)/6;oy+=(e.clientY-py)/4;
+    ox=Math.max(0,Math.min(100,ox));oy=Math.max(0,Math.min(100,oy));px=e.clientX;py=e.clientY;apply()});
+  addEventListener("pointerup",()=>dn=false)})();
+/* 壁纸项路由已并入 renderWalls 的 onclick（内置→预览；车机图片/U盘→裁剪） */
+</script>
+</body>
+</html>

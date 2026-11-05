@@ -1,0 +1,39 @@
+# >>> Comet managed project state >>>
+!/.comet/
+/.comet/*
+!/.comet/config.yaml
+# <<< Comet managed project state <<<
+
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Build/sign logs
+*_out.txt
+
+# Local work, analysis evidence, toolchain archives (not source)
+.tmp-analysis/
+_work/
+.tools/
+
+# Machine-specific agent tooling
+.zcode/
+.agents/
+.codebuddy/
+.codex/
+.dsh/
+.qoder/
+.trae/
+.trae-cn/
+.workbuddy/
+
+# OS
+.DS_Store
+Thumbs.db

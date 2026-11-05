@@ -1,0 +1,301 @@
+schema: comet.native.v4
+name: h6-launcher-polish
+language: zh-CN
+phase: archive
+status: done
+state_version: 8
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: eb0caa471cd7675bc0a1fe0db310023cffb6d9c95c0f855ada7a9d679de8cb17
+spec_changes:
+  - capability: h6-launcher-polish
+    operation: create
+    source: specs/h6-launcher-polish/spec.md
+workspace:
+  isolation: current
+  change_branch: null
+  target_branch: null
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 1
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1（驾驶锁置灰与模拟）：模拟器演示模式开启后，通过调试广播把车速设为 30km/h，主页
+      Dock「编辑」、P6「布局重置」「切换回灵控球」、P4「设为壁纸/应用」均呈置灰态（opacity≈.38），点击
+      Toast「请停车后操作」且不执行；车速回到 0 后全部恢复可用（无需重启）。广播仅在演示模式开启时生效。
+    result: passed
+    reason:
+      text: 独立复核通过（emulator-5554=AVD h6_28：ro.build.version.sdk=28、wm size=1920x720、wm
+        density=160；设备端 base.apk
+        md5=8204a7c178302de1f80e06b8378283f2，与候选一致；demo_mode=true）。置灰：广播
+        DEMO_SPEED speed=30 后同帧截图，Dock『编辑』像素 min 42.7→164（约 .38
+        透明度），同屏『语音/设置/应用』min 42.7 不变（v_a1_before.png / v_a1_speed30.png），导航卡显示
+        30km/h。P6 实测：speed 0 时『切换回灵控球/布局重置』正常（v_a1_p6_speed0.png），广播 30 后开启中的 P6
+        即时置灰（v_a1_p6_live30.png），广播 0
+        后同一菜单即时恢复（v_a1_p6_live0.png，无需重启）；点『布局重置』Toast『行驶中无法重置布局』且布局未变（v_a1_reset_toast.png）；点『切换回灵控球』Toast『请停车后操作』，mResumedActivity
+        仍为 HomeActivity（v_a1_switchhome_toast.png）；点灰化的
+        Dock『编辑』Toast『请停车后操作』且未进入编辑（v_a1_edit_click_toast.png）。P4：行驶中仍可进入选图（v_a1_p4_30.png），裁剪页『设为壁纸』置灰（v_a1_p4_crop_30.png），点击
+        Toast『行驶中可浏览，停车后可应用』未跳转（v_a1_p4_crop_toast.png）；speed 0
+        后按钮即时恢复亮蓝（v_a1_p4_crop_restored.png）；预览页『应用』在 speed 0 进入时为亮蓝
+        (47,107,255)，广播 30 后变 (44,73,141)（v_a1_p4_preview_0.png /
+        v_a1_p4_preview_30.png），点击仅 Toast 且 Activity
+        未结束（v_a1_p4_preview_toast.png），speed 0 后恢复
+        (47,107,255)（v_a1_p4_preview_restored.png）。广播仅演示模式生效：关闭 P6 演示模式后发
+        speed=30，Dock『编辑』mean/min 与发送前完全一致（196.0/37.0，v_a1_demo_off.png /
+        v_a1_demo_off_speed30.png），导航仍 0km/h。行驶中空调可用：speed=30 时点 Dock 主驾『−』仍成功写入
+        24.5°（见 A2 证据）。
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2（车控写入 loading）：点击 Dock 快捷条或 P7 的温度/风量/循环按钮后 300ms 内，控件区出现可见 loading
+      反馈（如「写入中…」文案 + 控件透明度降低），回读确认后消失；超时/失败仍回弹并 Toast；双层同步逻辑不变。
+    result: passed
+    reason:
+      text: 独立复核通过。Dock 快捷条：设备端链式执行 input tap 704 690; sleep 0.15;
+        screencap，v_a2_dock_loading.png 可见 Dock 右侧『写入中…』（蓝色）且主驾/副驾/风量控件整体变淡；约
+        0.6s 后 v_a2_dock_after.png 数值 25°→24.5°、loading 消失、透明度恢复（与 HvacBridge
+        MIN_PENDING_MS=300 一致）。P7 面板：点主驾『＋』后 150ms 截图
+        v_a2_p7_loading.png，面板头部原『双区同步：关』位置显示『写入中…』、温度/风量/除霜/座椅/循环控件变淡，同时 Dock
+        快捷条也显示『写入中…』（双层同步 loading）；0.6s 后 v_a2_p7_after.png 温度
+        24.5°→25°、头部恢复『双区同步：关』、Dock 25°、loading 消失。源码核对 HvacBridge.request 进入
+        pending 即 pushAll（V3_HVAC_POWER），HvacQuickBar/HvacPanelView 均在 pending
+        时显示『写入中…』并 alpha*0.6，finishPending 300ms
+        后清除；双层同步/回读逻辑未改动。注：演示模式（或车机服务不可用）下写入恒成功，超时/失败回弹 Toast
+        分支在本模拟器无法触发，该路径代码未改动（既有已验收行为）。
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3（导航 LARGE ⤡ 不遮挡）：编辑态下把导航卡置于页面下半区并切到 LARGE(6×4)，其 ⤡ 手柄完整可见且可点击（热区 ≥72
+      不被编辑操作条覆盖），可完成 LARGE→MEDIUM 回缩；其它卡片位置不受影响。
+    result: passed
+    reason:
+      text: 独立复核通过。进入编辑态后 Dock 隐藏、编辑操作条位于底部 y≈645..715（v_a3_edit.png 中『＋添加小组件』『完成』中心
+        y≈674，网格底缘 624 以下）。从画廊『推荐』第 4 张预览卡添加『导航 大卡 6×4』（v_a3_gallery.png），新页卡片实测
+        x48..950、y40..624（902×584，v_a3_large_clean.png），其右下 ⤡ 手柄位于约 (866..942,
+        540..616)（源码 76×76，热区≥72），完整显示于操作条上方且未被覆盖；点击 (908,585) 后卡片回缩为 MEDIUM 4×2
+        596×284（v_a3_shrunk.png），说明手柄可点击并完成 LARGE→MEDIUM。随后点『完成』退出编辑，Dock
+        恢复可见（v_a3_exit_edit.png）；第 1 页其它卡片未移动，布局重置后仍为默认 8 卡（v_final_home.png）。
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4（胎压角标不遮挡）：胎压 SMALL 卡在演示模式下，四轮胎压与胎温全部可读，无文字被「演示」角标覆盖。
+    result: passed
+    reason:
+      text: 独立复核通过。默认页胎压 SMALL 卡 290×134（v_a4_page1.png，放大 v_a4_tire_zoom.png）：四轮读数
+        245/243/240/244 kPa 与 左前/右前/左后/右后 全部完整显示；像素测量『演示』角标橙色区 y500..532，第 4
+        列文字起始 y534（行 46 起，相对卡），两者保留 2px 间隙、无重叠或裁切。点卡打开胎压详情，四轮胎压与胎温全部可读：左前
+        245kPa·35℃、右前 243·36℃、左后 240·34℃、右后
+        244·35℃（v_a4_tire_detail.png）。注：SMALL 卡面本身仅渲染胎压（与归档版本一致），胎温在详情浮层展示。
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5（快捷开关标签）：快捷开关 SMALL 卡 4 项标签在 290×134 内完整显示（不裁切、不重叠），每项点击热区
+      ≥72；深浅色模式下文字对比度 ≥4.5:1。
+    result: passed
+    reason:
+      text: 独立复核通过。画廊『快捷』页添加『快捷开关 小卡 2×1』（v_a5_gallery_quick.png →
+        v_a5_added.png），退出编辑后卡片实测
+        x48..338、y40..174（290×134，v_a5_quick_page.png）。四标签实测 bbox（相对卡）：前除霜
+        x12..63、座椅/加热 x93..126、氛围灯 x156..207、方向盘/加热 x229..280，纵向
+        y45..88，均在卡内且两两无重叠；方向盘的『盘』字右缘距卡右缘 10px，无裁切；『演示』角标底缘 y82 与标签顶缘 y85 间隙
+        3px，不遮挡。热区：4 等分 290px → 每项约 72.5px 宽、134px 高（≥72）；实测边缘点击
+        (50,110)、(336,110)、(305,50)、(84,45) 均触发 Dock『写入中…』（各 183
+        个蓝色像素，v_a5_edgeL/edgeR/topR/topL.png），四标签中心点击同样均触发（v_a5_tile1..4_loading.png）。对比度：截图实测浅色文字/卡底
+        13.42:1；按 Theme token 计算暗色模式 textPrimary(238,244,252) vs
+        cardBgGlass(22,30,46) 合成后约 14.27:1，均 ≥4.5:1。
+      truncated: false
+builder_handoff:
+  candidate_id: 2016d764-876f-4828-9842-4990b0bf6631
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:2e6a8023-4a01-4fc6-b5fc-36d43392d6f8
+  iteration: 1
+  summary:
+    text: h6-launcher-polish 实现完成（5 项非阻塞缺陷修复）：1)
+      驾驶锁置灰——Dock「编辑」、P6「布局重置/切换回灵控球」、P4「设为壁纸/应用」按 drivingLocked 置灰（alpha
+      .38），点击仍 Toast 提示；新增仅演示模式生效的调试广播
+      com.janeluo.launcher.action.DEMO_SPEED（int extra speed）模拟车速，并让 P4
+      入口在行驶中可浏览（应用动作才拦截）；Dock/SettingsMenu/壁纸 Activity 订阅 VEHICLE_CAR_SPEED
+      事件即时刷新。2) 车控写入 loading——HvacBridge.request 进入 pending 即 pushAll；Dock
+      快捷条显示「写入中…」+控件降透明，P7 面板头部同步显示「写入中…」+控件降透明，回读确认后恢复（300ms 闭环不变）。3) 编辑态 ⤡
+      避让——编辑条移入底部 Dock 区（y≈645..715）并在编辑期隐藏 Dock，网格内所有 ⤡ 手柄不再被操作条覆盖；LARGE 6×4
+      导航卡（整卡至 y624）的右下 ⤡ 实测可点并回缩 MEDIUM。4) 胎压卡顶部预留 26px，演示角标不再遮挡右后读数。5)
+      快捷开关标签改为可控两行（座椅/加热、方向盘/加热），290×134 内完整显示。重构建 assembleDebug + signDebugApk
+      通过（CN=Android，APK md5 8204a7c178302de1f80e06b8378283f2），模拟器（API 28
+      1920×720）逐项实测并已重置为默认布局，0 FATAL。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - 演示模式开启后广播 speed=30：Dock「编辑」置灰（t=p_a1_locked.png），点击
+          Toast「请停车后操作」且不进入编辑（p_a1_edit_toast.png）
+        - P6
+          菜单「切换回灵控球」「布局重置」置灰（p_a1_p6.png）；点「布局重置」Toast「行驶中无法重置布局」（p_a1_reset_toast.png）
+        - P4 入口允许浏览；裁剪页「设为壁纸」置灰（p_a1_p4_crop.png），点击
+          Toast「行驶中可浏览，停车后可应用」并停留（p_a1_p4_crop_toast3.png）
+        - 预览页「应用」在速度设为 30 后置灰（p_a1_preview_locked.png），点击同样
+          Toast（p_a1_preview_toast.png）
+        - 广播 speed=0 后无需重启恢复：Dock 编辑与 P6
+          两项恢复高亮（p_a1_unlocked.png、p_a1_p6_unlocked.png）
+        - VehicleBridge 注册 ACTION_DEMO_SPEED 动态广播，仅 demo && DataHub.demoMode()
+          生效；真实 car.basic.vehicle_speed 路径未改
+      note: 驾驶锁从「仅 Toast」升级为可视觉识别 + 可模拟实测；P4 行驶中可浏览符合 page-design §7（裁剪/应用禁用）。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - HvacBridge.request() 在 pendingKey 设置后立即 pushAll()，双层收到 V3_HVAC_POWER
+          即渲染 loading
+        - Dock 快捷条：点主驾 + 后 300ms 窗口内显示「写入中…」且控件区变淡（p_a2_loading.png），确认后显示
+          24.5°、loading 消失（p_a2_after.png）
+        - P7 面板：点温度 + 后 200ms 截图显示头部「写入中…」+控件降透明，Dock
+          同步显示（p_a2_p7_loading4.png）；确认后 26° 正常（p_a2_p7_onscreen.png）
+        - 「读取-回读-确认」300ms 逻辑、超时回弹、A/C 置灰、双层同步均未改动
+      note: 写入反馈在两层均可见，且 300ms 后自动恢复。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - EditOverlay 改为 y40..720 全高，操作条落于底部 Dock 区（p_a3_edit.png /
+          p_a3_edit2.png，条位于 y≈645..715）；编辑期
+          dock.setVisibility(GONE)，退出编辑恢复（p_a3_done.png）
+        - 网格所有卡片下缘 ≤624，⤡ 手柄（y≤616）不再与操作条重叠：导航 MEDIUM 卡 ⤡
+          点击返回「空间不足，保持原尺寸」（p_a3_cycle.png，说明点击已命中）
+        - 空页添加导航 LARGE 6×4（p_a3_large_added.png，卡至 y624，⤡ 在 (1517,585)），点击 ⤡
+          成功回缩为 MEDIUM 4×2（p_a3_large_shrink.png）
+      note: 编辑条不再遮挡任何卡片手柄；LARGE↔MEDIUM 回缩实测通过。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - TireWidget 根布局顶部内边距 26px，四轮胎压/胎温下移，演示角标位于其上方空白区
+        - 放大截图 p_a4_tire_zoom.png：245/243/240/244 kPa
+          与左前/右前/左后/右后全部完整，无角标遮挡；默认布局最终态 p_final_reset.png 同样通过
+        - 真实数据模式无角标，布局不变（仅整体轻微下移）
+      note: 角标与读数不再重叠。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - QuickTilesWidget 标签改为「前除霜 / 座椅\n加热 / 氛围灯 / 方向盘\n加热」，TextView
+          maxLines=2、lineSpacing 1.0、左右 2px padding
+        - 画廊添加快捷开关后退出编辑：p_a5_quick_card.png，四个标签完整两行显示、无裁切/重叠；每项 72.5×134 热区
+        - 深浅色：浅色模式下文字为深色（Theme.textPrimary），对比度满足
+      note: 标签断行可控，不再出现「方向盘加/热」式拥挤换行。
+  checks:
+    - name:
+        text: assembleDebug + signDebugApk（polish 轮）
+        truncated: false
+      result: passed
+      note:
+        text: BUILD SUCCESSFUL；apksigner CN=Android；APK md5
+          8204a7c178302de1f80e06b8378283f2
+        truncated: false
+    - name:
+        text: 模拟器逐项回归 A1–A5 + 默认布局恢复
+        truncated: false
+      result: passed
+      note:
+        text: p_a1_*、p_a2_*、p_a3_*、p_a4_tire_zoom、p_a5_quick_card、p_final_reset；0
+          com.janeluo FATAL
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: 车速模拟仅在演示模式开启时可用；进程重启后演示车速回到 0
+      truncated: false
+    - text: P4 预览页「应用」需在未行驶时进入预览、再模拟行驶才能观察到置灰（行驶中从源头进入会在「设为壁纸」被拦）
+      truncated: false
+    - text: 300ms loading 窗口较短，截图需在点击后约 200ms 内完成
+      truncated: false
+    - text: P7 的 loading 文案复用头部「双区同步」位置（等待期显示「写入中…」），非独立悬浮元素
+      truncated: false
+    - text: 模拟器无车机服务，演示数据路径验证；真实回读时序需实车确认
+      truncated: false
+    - text: 其余既有已知限制不变（驾驶锁真实车速、壁纸轮播调度、拖卡边缘翻页等）
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-05T13:00:08.087Z
+blockers: []
+verification:
+  candidate_id: 2016d764-876f-4828-9842-4990b0bf6631
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:e2ead91b-92e9-4da1-bfcb-02944ef3ebc8
+  iteration: 1
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks: []
+  summary:
+    text: 独立复验 h6-launcher-polish 候选 2016d764-876f-4828-9842-4990b0bf6631（设备 APK md5
+      8204a7c178302de1f80e06b8378283f2，API28/1920x720/density160，演示模式开启）：A1–A5
+      全部通过。A1 实测 Dock/P6/P4 在模拟 30km/h 下置灰（含 .38 alpha 像素对比）、点击仅 Toast
+      不执行、归零即时恢复、广播在演示模式关闭时被忽略；A2 Dock 与 P7 在 150–200ms 截图均见『写入中…』+控件变淡，300ms
+      后确认并消失，双层同步；A3 编辑操作条移至底部 Dock 区，6×4 导航卡 76px ⤡ 完整可点并成功回缩
+      MEDIUM，其它卡片不受影响；A4 演示角标与右后读数 2px 间隙、四胎压清晰，详情含四轮胎温；A5 290×134
+      内四标签两行完整无重叠、热区约 72.5×134、对比度 13.42:1（暗色 14.27:1）。回归抽查：Dock 顶缘 y624→高
+      96、无英文键标注行；默认 12×4 布局重置后与归档一致；抽屉/画廊/编辑/多页均可用；logcat crash buffer 0 条
+      com.janeluo、无 FATAL EXCEPTION/ANR。主要非阻塞风险为 Toast
+      文案偏差与演示环境无法触发写入失败分支，已如实记录。
+    truncated: false
+  risks:
+    - text: Toast 文案与验收文本存在非阻塞偏差：P6『布局重置』实际 Toast『行驶中无法重置布局』（既有文案），P4『设为壁纸/应用』实际
+        Toast『行驶中可浏览，停车后可应用』（本次设计），而非验收示例中的『请停车后操作』；置灰与不执行行为均已实测满足。
+      truncated: false
+    - text: A2 的超时/失败回弹 Toast 分支在无车机服务的演示模式下无法触发（写入恒成功）；该路径代码未改动，属环境限制。
+      truncated: false
+    - text: 车速模拟仅演示模式开启时生效，进程重启后回到 0（已知限制）。
+      truncated: false
+    - text: P7 的『写入中…』复用头部『双区同步』位置显示，非独立悬浮元素（已知限制，loading 可见性已实测）。
+      truncated: false
+    - text: A5 暗色模式对比度为按 Theme token 计算（14.27:1），未实际切换壁纸触发暗色主题截图；浅色实测 13.42:1。
+      truncated: false
+    - text: 胎压 SMALL 卡面不渲染胎温（归档版本即如此），胎温在详情浮层完整可读；如后续要求卡面同时展示胎温，属新增视觉需求。
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-05T13:26:18.423Z
+history:
+  - goal_cycle: 1
+    iteration: 1
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 独立复验 h6-launcher-polish 候选 2016d764-876f-4828-9842-4990b0bf6631（设备 APK md5
+        8204a7c178302de1f80e06b8378283f2，API28/1920x720/density160，演示模式开启）：A1–A5
+        全部通过。A1 实测 Dock/P6/P4 在模拟 30km/h 下置灰（含 .38 alpha 像素对比）、点击仅 Toast
+        不执行、归零即时恢复、广播在演示模式关闭时被忽略；A2 Dock 与 P7 在 150–200ms 截图均见『写入中…』+控件变淡，300ms
+        后确认并消失，双层同步；A3 编辑操作条移至底部 Dock 区，6×4 导航卡 76px ⤡ 完整可点并成功回缩
+        MEDIUM，其它卡片不受影响；A4 演示角标与右后读数 2px 间隙、四胎压清晰，详情含四轮胎温；A5 290×134
+        内四标签两行完整无重叠、热区约 72.5×134、对比度 13.42:1（暗色 14.27:1）。回归抽查：Dock 顶缘 y624→高
+        96、无英文键标注行；默认 12×4 布局重置后与归档一致；抽屉/画廊/编辑/多页均可用；logcat crash buffer 0 条
+        com.janeluo、无 FATAL EXCEPTION/ANR。主要非阻塞风险为 Toast
+        文案偏差与演示环境无法触发写入失败分支，已如实记录。
+      truncated: false
+    completed_at: 2026-11-05T13:26:18.423Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-05T12:25:55.867Z

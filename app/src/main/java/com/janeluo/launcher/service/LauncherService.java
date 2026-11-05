@@ -1,0 +1,35 @@
+package com.janeluo.launcher.service;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.IBinder;
+
+import com.janeluo.launcher.data.DataHub;
+import com.janeluo.launcher.util.L;
+
+/** 常驻数据服务（SYS-04 语义）：持有数据订阅与最近应用记录，前台服务保活。 */
+public class LauncherService extends Service {
+    @Override public void onCreate() {
+        super.onCreate();
+        L.i("LauncherService onCreate");
+        // API 28 需通知渠道
+        android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null) {
+            android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                    "h6_launcher_service", getString(com.janeluo.launcher.R.string.app_name),
+                    android.app.NotificationManager.IMPORTANCE_MIN);
+            nm.createNotificationChannel(ch);
+        }
+        startForeground(1001, new android.app.Notification.Builder(this, "h6_launcher_service")
+                .setSmallIcon(android.R.drawable.ic_menu_more)
+                .setContentTitle(getString(com.janeluo.launcher.R.string.app_name))
+                .build());
+        DataHub.get().init(this);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_STICKY;
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

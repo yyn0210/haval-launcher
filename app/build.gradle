@@ -1,0 +1,136 @@
+plugins { id 'com.android.application' }
+
+def platformKey = project.findProperty('launcher.platformKey') ?: 'platform.pk8'
+def platformCert = project.findProperty('launcher.platformCert') ?: 'platform.x509.pem'
+def buildToolsDir = project.findProperty('launcher.buildTools') ?: ''
+project.ext.set('platformKey', platformKey)
+project.ext.set('platformCert', platformCert)
+project.ext.set('buildToolsDir', buildToolsDir)
+
+android {
+    namespace 'com.janeluo.launcher'
+    compileSdk 28
+    ndkVersion 'none'
+
+    defaultConfig {
+        applicationId 'com.janeluo.launcher'
+        minSdk 28
+        targetSdk 28
+        versionCode 10000
+        versionName '1.0.0'
+        resConfigs 'zh', 'en'
+    }
+
+    signingConfigs {
+        // 不使用 keystore：assemble 产出 unsigned APK，由 SignApk 任务经 apksigner --key/--cert 完成 platform 签名
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/*.kotlin_module']
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+// ---------- platform 签名（apksigner --key pk8 --cert x509），debug/release 同钥 ----------
+def signApk(variantName, unsignedFile, outFile) {
+    def key = project.platformKey
+    def cert = project.platformCert
+    def bt = project.buildToolsDir
+    def apksigner
+    if (bt?.trim()) {
+        apksigner = new File(bt, 'apksigner.bat')
+        if (!apksigner.exists()) apksigner = new File(bt, 'apksigner')
+    } else {
+        apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat")
+    }
+    def out = new ByteArrayOutputStream()
+    def err = new ByteArrayOutputStream()
+    def exec = project.exec {
+        if (apksigner.name.endsWith('.bat')) {
+            commandLine 'cmd', '/c', apksigner.absolutePath,
+                    'sign', '--key', key, '--cert', cert,
+                    '--min-sdk-version', '28', '--max-sdk-version', '28',
+                    '--out', outFile.absolutePath, unsignedFile.absolutePath
+        } else {
+            commandLine apksigner.absolutePath,
+                    'sign', '--key', key, '--cert', cert,
+                    '--min-sdk-version', '28', '--max-sdk-version', '28',
+                    '--out', outFile.absolutePath, unsignedFile.absolutePath
+        }
+        standardOutput = out
+        errorOutput = err
+    }
+    if (exec.exitValue != 0) throw new GradleException("apksigner failed: ${err.toString()}")
+    logger.lifecycle("signed -> ${outFile.absolutePath}")
+}
+
+android.applicationVariants.all { variant ->
+    def variantName = variant.name.capitalize()
+    def unsigned = new File(project.buildDir, "outputs/apk/${variant.name}/${variant.name}-unsigned.apk")
+    def signed = new File(project.buildDir, "outputs/apk/${variant.name}/com.janeluo.launcher-${variant.name}.apk")
+
+    // AGP 7.4 默认对 debug 也会尝试签名，这里统一改为输出 unsigned 后用 platform 密钥签
+    variant.outputs.all { output ->
+        output.outputFileName = "${variant.name}-unsigned.apk"
+    }
+
+    def signTask = tasks.register("sign${variantName}Apk") {
+        group = 'build'
+        description = "Platform-sign the ${variant.name} APK with user-provided pk8/x509 keys"
+        dependsOn variant.assembleProvider
+        inputs.file(unsigned)
+        outputs.file(signed)
+        doLast {
+            if (!unsigned.exists()) throw new GradleException("unsigned APK missing: $unsigned")
+            signed.parentFile.mkdirs()
+            signApk(variantName, unsigned, signed)
+        }
+    }
+
+    tasks.register("verify${variantName}Signature") {
+        group = 'verification'
+        description = 'apksigner verify — platform 证书校验（A1）'
+        dependsOn signTask
+        doLast {
+            def bt = project.buildToolsDir
+            def apksigner = (bt?.trim() ? new File(bt, 'apksigner.bat')
+                    : new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat"))
+            if (!apksigner.exists()) apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
+            def res = new ByteArrayOutputStream()
+            project.exec {
+                if (apksigner.name.endsWith('.bat')) {
+                    commandLine 'cmd', '/c', apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
+                } else {
+                    commandLine apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
+                }
+                standardOutput = res
+            }
+            logger.lifecycle('apksigner verify:\n' + res.toString())
+        }
+    }
+}
+
+dependencies {
+    // 约束：零第三方运行时依赖 — 仅 android.* 框架 API
+}

@@ -1,0 +1,8 @@
+// 哈弗三代 H6 车机桌面 — 根构建脚本
+plugins {
+    id 'com.android.application' version '7.4.2' apply false
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
