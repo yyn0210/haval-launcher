@@ -31,7 +31,7 @@ public class VehicleInfoWidget extends WidgetCard {
         content.addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         outside = item("外温");
-        remain = item("续航");
+        remain = item("续航 km");
         soc = item("电量");
         odo = item("总里程");
         journey = item("小计");
@@ -69,28 +69,58 @@ public class VehicleInfoWidget extends WidgetCard {
     private void render() {
         VehicleState s = DataHub.get().vehicle;
         for (TextView v : labels) v.setTextColor(Theme.textSecondary());
-        outside.setTextColor(Theme.textPrimary()); remain.setTextColor(Theme.textPrimary());
-        soc.setTextColor(Theme.textPrimary()); odo.setTextColor(Theme.textPrimary());
-        journey.setTextColor(Theme.textPrimary()); gear.setTextColor(Theme.textPrimary());
-        if (!s.hasData) {
+        boolean any = s.outsideTempValid || s.remainValid || s.evRangeValid || s.fuelRangeValid
+                || s.socValid || s.totalOdoValid || s.journeyValid || s.gearValid;
+        if (!any) {
+            // 清掉旧值，避免失败态的「最近数据灰显」把演示残留当成真实数据
+            clearItems();
             // R1：车机服务不可用且无演示数据 → 已上屏组件进入失败态（⚠+重试）
             if (!demoActive() && !DataHub.get().carAvailable()) { showState(ST_FAILED); return; }
             showState(ST_EMPTY);
             return;
         }
         showContent();
-        outside.setText(s.outside_temp + "°");
-        // PHEV 双条：电 + 油
-        if (s.cur_battery_power_percentage > 0 || s.fuel_mode_remain_odometer > 0) {
-            remain.setText(s.electric_mode_remain_odometer + "km ⚡ + " + s.fuel_mode_remain_odometer + "km ⛽");
+        setItem(outside, s.outsideTempValid, s.outside_temp + "°");
+        // PHEV 双条：电 + 油；缺项显示「—」，不伪造 0
+        if (s.evRangeValid || s.fuelRangeValid) {
+            // 紧凑格式：单位在标签「续航 km」，避免四位数 + 双单位撑爆 1/6 宽槽
+            String ev = s.evRangeValid ? String.valueOf(s.electric_mode_remain_odometer) : "—";
+            String fuel = s.fuelRangeValid ? String.valueOf(s.fuel_mode_remain_odometer) : "—";
+            setItem(remain, true, ev + "⚡ + " + fuel + "⛽");
+        } else if (s.remainValid) {
+            setItem(remain, true, s.remain_odometer + "km");
         } else {
-            remain.setText(s.remain_odometer + "km");
+            setItem(remain, false, "");
         }
-        soc.setText(s.cur_battery_power_percentage + "%");
-        odo.setText(s.total_odometer + "km");
-        journey.setText(s.cur_journey_odometer / 10f + "km · " + s.avg_fuel_hundred_km_consumption + "L");
-        gear.setText(s.gear_status);
+        setItem(soc, s.socValid, s.cur_battery_power_percentage + "%");
+        setItem(odo, s.totalOdoValid, s.total_odometer + "km");
+        if (s.journeyValid) {
+            String fuel = s.avgFuelValid ? s.avg_fuel_hundred_km_consumption + "L" : "—L";
+            setItem(journey, true, s.cur_journey_odometer / 10f + "km · " + fuel);
+        } else {
+            setItem(journey, false, "");
+        }
+        setItem(gear, s.gearValid, s.gear_status);
         setDemoBadge(demoActive());
+    }
+
+    private void clearItems() {
+        TextView[] all = {outside, remain, soc, odo, journey, gear};
+        for (TextView v : all) {
+            v.setText("—");
+            v.setTextColor(Theme.textSecondary());
+        }
+    }
+
+    /** 有值 → 主色文本；无值 → 次要色「—」 */
+    private void setItem(TextView v, boolean valid, String text) {
+        if (valid) {
+            v.setText(text);
+            v.setTextColor(Theme.textPrimary());
+        } else {
+            v.setText("—");
+            v.setTextColor(Theme.textSecondary());
+        }
     }
 
     @Override public void onThemeChanged() {

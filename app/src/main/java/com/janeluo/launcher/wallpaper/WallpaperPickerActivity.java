@@ -60,6 +60,7 @@ public class WallpaperPickerActivity extends Activity
         } catch (Throwable ignored) {}
         FrameLayout root = new FrameLayout(this);
         setContentView(root);
+        hideOriginalDock();
         rootView = root;
         root.setBackgroundColor(Color.BLACK);
         root.addView(buildSourcePage(), new FrameLayout.LayoutParams(-1, -1));
@@ -117,16 +118,16 @@ public class WallpaperPickerActivity extends Activity
         return sourcePage;
     }
 
-    /** ⚙ 显示设置：深浅色三态覆盖 + 轮播开关（关/30 分钟/每天，默认关） */
+    /** ⚙ 显示设置：桌面主题三态覆盖（自动跟随大灯）+ 轮播开关（关/30 分钟/每天，默认关） */
     private void showDisplaySettings() {
         android.content.SharedPreferences sp = getSharedPreferences("h6_launcher_settings", MODE_PRIVATE);
-        String[] modes = {"自动（跟随壁纸）", "浅色", "深色"};
-        int cur = sp.getInt("theme_override", 0);
+        String[] modes = {"自动（跟随大灯）", "浅色", "深色"};
+        int cur = Theme.override();
         new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle("深浅色")
+                .setTitle("桌面主题")
                 .setSingleChoiceItems(modes, cur, (d, which) -> {
-                    sp.edit().putInt("theme_override", which).apply();
                     Theme.setOverride(which);
+                    Theme.saveOverride(this, which);
                     com.janeluo.launcher.data.EventCenter.sendEvent(com.janeluo.launcher.data.EventConstant.EVENT_THEME_CHANGE);
                     d.dismiss();
                 })
@@ -523,9 +524,21 @@ public class WallpaperPickerActivity extends Activity
 
     private android.content.BroadcastReceiver usbReceiver;
 
+    /** 与 HomeActivity 一致：隐藏原车左侧 dock（SystemUI 导航栏窗口），保留顶部状态栏 */
+    private void hideOriginalDock() {
+        try {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+        } catch (Throwable ignored) {}
+    }
+
     /** U 盘/媒体挂载监听（P4 来源自动刷新） */
     @Override protected void onResume() {
         super.onResume();
+        hideOriginalDock();
         com.janeluo.launcher.data.EventCenter.register(this);
         refreshDrivingLock();
         if (sourcePage != null) refreshGrid();

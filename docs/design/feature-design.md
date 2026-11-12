@@ -289,7 +289,8 @@ z-order 自下而上：**壁纸层 → 网格/卡片层 → Dock → 状态栏�
 
 | 控件 | 行为 | API 映射（api-inventory） |
 |---|---|---|
-| A/C 总开关 | 开/关空调，关闭时其余控件置灰禁用 | `car.hvac.power_mode` SET_DATA（CTL-04）；事件 10053 (POWER) |
+| A/C 开关 | 只开关压缩机，不影响其余控件（置灰判定见下） | 功能 2（AptivCarHvacFunction）/ `car.hvac.ac_enable` |
+| 空调总开关 | 判定「空调是否开启」；关闭时温度/风量/循环置灰，操作时先按一次总开关再执行 | 功能 7 / `car.hvac.power_mode`；事件 10007 |
 | 主驾温度 +/- | 17-32.5℃，步进 0.5 | `car.hvac.driver_temperature(_stepless)`；事件 10061 |
 | 副驾温度 +/- | 同步主驾或独立（SYNC 键） | `car.hvac.passenger_temperature`；事件 10062 |
 | 风量等级 | 1-7 级方块 + 关 | `car.hvac.fan_speed`；事件 10056 (BLOWER) |

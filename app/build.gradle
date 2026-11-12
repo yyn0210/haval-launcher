@@ -40,6 +40,10 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    buildFeatures {
+        aidl true // 高德多屏地图 Surface AIDL（com.autosimilarwidget.view）
+    }
+
     packagingOptions {
         resources {
             excludes += ['META-INF/*.kotlin_module']
@@ -133,4 +137,8 @@ android.applicationVariants.all { variant ->
 
 dependencies {
     // 约束：零第三方运行时依赖 — 仅 android.* 框架 API
+    // 车机平台库 compileOnly：aptiv.core 由系统 <uses-library> 在实车提供；
+    // 模拟器等无此库环境由运行时 LinkageError 兜底降级（见 AptivFunctionClient）。
+    compileOnly files('libs/aptiv.core.jar')
+    compileOnly files('libs/android.car.jar')
 }

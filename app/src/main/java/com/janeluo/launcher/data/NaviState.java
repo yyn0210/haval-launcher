@@ -9,7 +9,8 @@ public class NaviState {
     public Bitmap turnBitmap;
     public int turnType;             // 0 直行 1 左转 2 右转 3 掉头 4 环岛（降级渲染箭头方向）
     public String nextRouteName = "";
-    public String residueDistance = "";  // 剩余距离显示串（如 "1.2km"）
+    public String residueDistance = "";  // 距下一转向点（TBT segmentRemainDistance，如 "1.2km"）
+    public String remainDistance = "";   // 全程剩余里程（naviRemainDistance，如 "36.8km"）
     public String arriveTime = "";       // 预计到达（如 "18:05"）
     public String speed = "";            // 车速（km/h）
     public String altitude = "";         // 海拔（m，事件 76）
@@ -19,7 +20,7 @@ public class NaviState {
 
     public void reset() {
         navigating = false; turnBitmap = null; turnType = 0; nextRouteName = "";
-        residueDistance = ""; arriveTime = ""; speed = ""; altitude = "";
+        residueDistance = ""; remainDistance = ""; arriveTime = ""; speed = ""; altitude = "";
         homeAddress = ""; companyAddress = ""; hasHome = false; hasCompany = false;
     }
 }

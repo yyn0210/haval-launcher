@@ -8,6 +8,7 @@ import android.widget.OverScroller;
 
 import com.janeluo.launcher.R;
 import com.janeluo.launcher.persist.LauncherDb;
+import com.janeluo.launcher.util.L;
 import com.janeluo.launcher.util.Ui;
 import com.janeluo.launcher.widget.WidgetCard;
 
@@ -32,6 +33,8 @@ public class Workspace extends ViewGroup {
     private float downX, downY, lastX;
     private boolean dragging, editMode;
     private ScrollListener listener;
+    private Runnable emptyClickListener;
+    private long downTime;
     private long edgeDwellStart;
     private int edgeDir;
 
@@ -41,6 +44,9 @@ public class Workspace extends ViewGroup {
     }
 
     public void setScrollListener(ScrollListener l) { listener = l; }
+
+    /** 空白单击（非拖拽/翻页）回调：编辑态用于「点空白退出」。 */
+    public void setOnEmptyClickListener(Runnable r) { emptyClickListener = r; }
 
     public void addPage(CellLayout page) {
         pages.add(page);
@@ -111,6 +117,7 @@ public class Workspace extends ViewGroup {
                 if (!dragging && Math.abs(ev.getX() - downX) > Ui.px(24)
                         && Math.abs(ev.getX() - downX) > Math.abs(ev.getY() - downY) * 1.4f) {
                     dragging = true;
+                    L.i("ws intercept drag start");
                     return true;
                 }
                 break;
@@ -125,6 +132,8 @@ public class Workspace extends ViewGroup {
         switch (ev.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
                 downX = lastX = ev.getX();
+                downY = ev.getY();
+                downTime = System.currentTimeMillis();
                 return true;
             case android.view.MotionEvent.ACTION_MOVE: {
                 if (!dragging) {
@@ -156,21 +165,39 @@ public class Workspace extends ViewGroup {
                 } else { edgeDwellStart = 0; edgeDir = dir; }
                 return true;
             }
-            case android.view.MotionEvent.ACTION_UP:
-            case android.view.MotionEvent.ACTION_CANCEL: {
+            case android.view.MotionEvent.ACTION_UP: {
                 tracker.computeCurrentVelocity(1000);
                 float vx = tracker.getXVelocity();
                 tracker.recycle(); tracker = null;
-                if (!dragging) return false;
+                if (!dragging) {
+                    // 短按空白（<450ms 且位移小）：编辑态点空白退出，避免和长按进编辑冲突
+                    boolean tap = System.currentTimeMillis() - downTime < 450
+                            && Math.abs(ev.getX() - downX) < Ui.px(12)
+                            && Math.abs(ev.getY() - downY) < Ui.px(12);
+                    if (tap && emptyClickListener != null) emptyClickListener.run();
+                    return true;
+                }
                 dragging = false;
                 int target;
                 float scrolled = (float) getScrollX() / getWidth();
                 if (Math.abs(vx) > 500) {
-                    target = vx < 0 ? (int) Math.floor(scrolled + 0.2f) : (int) Math.round(scrolled - 0.2f);
+                    // 快速滑动：不论拖动距离，按方向翻到相邻页
+                    // （原左滑 floor(scrolled+0.2) 需拖过 80% 屏宽，而右滑因边缘钳位总能返回）
+                    target = vx < 0 ? (int) Math.ceil(scrolled + 0.0001f)
+                            : (int) Math.floor(scrolled - 0.0001f);
+                    target = Math.max(0, Math.min(pages.size() - 1, target));
                 } else {
                     target = Math.round(scrolled);
                 }
+                L.i("workspace up dragging=" + dragging + " vx=" + (int) vx
+                        + " scrolled=" + scrolled + " -> target=" + target);
                 snapToPage(target);
+                return true;
+            }
+            case android.view.MotionEvent.ACTION_CANCEL: {
+                L.i("workspace CANCEL dragging=" + dragging);
+                if (tracker != null) { tracker.recycle(); tracker = null; }
+                dragging = false;
                 return true;
             }
             default: return false;
@@ -179,34 +206,39 @@ public class Workspace extends ViewGroup {
 
     public void setEditMode(boolean on) {
         editMode = on;
+        // 不持续抖动（2026-11 决策保留）：主流座舱编辑态用「静态缩放 + 角标操作层」表达；
+        // 本次升级：进入时卡片错峰缩放（12ms 阶梯）+ 结束后一次性呼吸脉冲提示「可编辑」
+        float scale = on ? 0.985f : 1f;
+        int idx = 0;
         for (CellLayout p : pages) {
             for (int i = 0; i < p.getChildCount(); i++) {
                 View v = p.getChildAt(i);
                 if (v instanceof WidgetCard) {
-                    if (on) {
-                        v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(150).start();
-                        // 卡片抖动（±1.5px 往复）
-                        android.animation.ObjectAnimator jitter = android.animation.ObjectAnimator.ofFloat(v, "translationX",
-                                -Ui.px(1.5f), Ui.px(1.5f));
-                        jitter.setDuration(90);
-                        jitter.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-                        jitter.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-                        v.setTag(R.id.tag_widget_type + 100000, jitter);
-                        jitter.start();
-                    } else {
-                        Object j = v.getTag(R.id.tag_widget_type + 100000);
-                        if (j instanceof android.animation.Animator) {
-                            ((android.animation.Animator) j).cancel();
-                            v.setTag(R.id.tag_widget_type + 100000, null);
-                            v.setTranslationX(0);
-                        }
-                        v.animate().cancel();
-                        v.animate().scaleX(1f).scaleY(1f).translationX(0).setDuration(150).start();
-                    }
+                    final View card = v;
+                    card.animate().cancel();
+                    card.animate().scaleX(scale).scaleY(scale)
+                            .setStartDelay(on ? Math.min(idx, 10) * 12L : 0)
+                            .setDuration(on ? 160 : 140)
+                            .setInterpolator(com.janeluo.launcher.util.Design.easeOut())
+                            .withEndAction(on ? () -> breathe(card) : null)
+                            .start();
+                    idx++;
                 }
             }
         }
         if (!on) removeEmptyPages();
+    }
+
+    /** 一次性呼吸脉冲（0.985→1.01→0.985，约 240ms）：只提示一次，不做持续抖动。 */
+    private void breathe(View v) {
+        if (!editMode) return;
+        v.animate().scaleX(1.01f).scaleY(1.01f)
+                .setDuration(110).setInterpolator(com.janeluo.launcher.util.Design.easeOut())
+                .withEndAction(() -> v.animate().scaleX(0.985f).scaleY(0.985f)
+                        .setDuration(130)
+                        .setInterpolator(com.janeluo.launcher.util.Design.easeOut())
+                        .start())
+                .start();
     }
 
     public boolean isEditMode() { return editMode; }

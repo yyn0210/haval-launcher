@@ -10,10 +10,12 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.ViewParent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.janeluo.launcher.R;
@@ -23,21 +25,32 @@ import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.adapter.GwmAdapterClient;
 import com.janeluo.launcher.persist.LauncherDb;
 import com.janeluo.launcher.service.LauncherService;
+import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.OverlayAnim;
+import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
+import com.janeluo.launcher.ui.edit.CardEditChrome;
+import com.janeluo.launcher.ui.edit.DragController;
+import com.janeluo.launcher.ui.edit.EditModeController;
+import com.janeluo.launcher.ui.edit.EditOverlay;
 import com.janeluo.launcher.wallpaper.WallpaperLayer;
 import com.janeluo.launcher.widget.WidgetCard;
 import com.janeluo.launcher.widget.WidgetFactory;
 import com.janeluo.launcher.widget.WidgetSpec;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 主页（HOME）：DragLayer 分层 —— 壁纸层(z0) < 卡片层(Workspace) < 页指示器 < Dock < 浮层 < 编辑控件 < Toast。
  * 状态栏区 0-40 不被浮层覆盖；长按空白 800ms 进入编辑态；驾驶锁（>5km/h）禁入编辑/壁纸应用/布局重置/HOME 切换。
+ *
+ * 编辑态职责拆分（2026-11-12 重构）：状态机与驾驶锁动态中断在 {@link EditModeController}，
+ * 拖拽全链路在 {@link DragController}；本类只保留装配触发（CardEditChrome/卡片重建）与持久化时机。
  */
-public class HomeActivity extends Activity {
+public class HomeActivity extends Activity implements EditModeController.Host {
     public static final int EV_CLOSE_OVERLAYS = 429;      // DockReceiver → 关闭浮层
     public static final int EV_LAYOUT_EXTERNAL = 430;     // 外部布局变更（快捷方式安装）
     public static final int EV_USB_REFRESH = 431;
@@ -50,18 +63,46 @@ public class HomeActivity extends Activity {
     private Workspace workspace;
     private PageIndicator pageIndicator;
     private Dock dock;
+    private View statusRail;
     private final Handler main = new Handler(Looper.getMainLooper());
     private View currentOverlay;
-    private boolean editMode;
     private ToastView toastView;
+
+    // 编辑态：状态机 + 拖拽控制器（2026-11-12 自本类迁出重构）
+    private EditModeController editController;
+    private DragController dragController;
+    private View editOverlayView;
+    private View lastAddedCard; // 连续添加落位感知：从画廊返回编辑态时脉冲指引视线
+
+    // 撤销队列（M5）：连续删除合并展示，一次撤销全部恢复
+    private final List<LauncherDb.Favorite> undoSnapshots = new ArrayList<>();
+    private View undoBar;
+    private int undoTimerToken;
+    /** 编辑拖拽调试广播（仅演示模式）：see {@link com.janeluo.launcher.util.EditDragDebug} */
+    private final android.content.BroadcastReceiver debugDragReceiver = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, android.content.Intent i) {
+            if (!DataHub.get().demoMode()) return;
+            float[] s = com.janeluo.launcher.util.EditDragDebug.parse(i.getStringExtra("start"));
+            float[] e = com.janeluo.launcher.util.EditDragDebug.parse(i.getStringExtra("edge"));
+            float[] t = com.janeluo.launcher.util.EditDragDebug.parse(i.getStringExtra("target"));
+            if (s == null || e == null || t == null) return;
+            if (!isEditMode()) tryEnterEdit();
+            main.postDelayed(() -> com.janeluo.launcher.util.EditDragDebug.run(
+                    s[0], s[1], e[0], e[1], t[0], t[1]), 400);
+        }
+    };
+
     private final EventCenter.EventInterface systemEvents = new EventCenter.EventInterface() {
         @Override public int[] getAcceptIds() {
             return new int[]{EV_CLOSE_OVERLAYS, EV_LAYOUT_EXTERNAL, EventConstant.EVENT_WALLPAPER,
-                    EventConstant.SETTING_CHANGE_STATE};
+                    EventConstant.SETTING_CHANGE_STATE, EventConstant.EVENT_TOAST};
         }
         @Override public void onReceive(EventCenter.Event e) {
             if (e.id == EV_CLOSE_OVERLAYS) closeOverlay();
             else if (e.id == EV_LAYOUT_EXTERNAL) rebuildPages();
+            else if (e.id == EventConstant.EVENT_TOAST) {
+                if (e.data != null) toast(String.valueOf(e.data));
+            }
             else if (e.id == EventConstant.EVENT_WALLPAPER) {
                 wallpaperLayer.loadActive(); // 含取色与深浅色 token 热切换
                 applyStatusBarColor();
@@ -79,6 +120,7 @@ public class HomeActivity extends Activity {
         dragLayer = new FrameLayout(this);
         setContentView(dragLayer);
         dragLayer.setBackgroundColor(Color.BLACK);
+        hideOriginalDock();
 
         // z0 壁纸层
         wallpaperLayer = new WallpaperLayer(this);
@@ -100,11 +142,16 @@ public class HomeActivity extends Activity {
             }
         });
         workspace.setOnLongClickListener(v -> {
-            if (!editMode) { main.postDelayed(this::tryEnterEdit, 0); return true; }
+            if (!isEditMode()) { main.postDelayed(this::tryEnterEdit, 0); return true; }
             return false;
         });
+        // 编辑态单击空白退出（主流桌面肌肉记忆）
+        workspace.setOnEmptyClickListener(() -> { if (isEditMode()) exitEdit(); });
         // 长按空白 800ms
         workspace.setOnTouchListener(new LongPressDetector());
+        // 编辑态控制器（状态机 + 拖拽），须先于 rebuildPages 创建（卡片交互回调依赖）
+        editController = new EditModeController(this);
+        dragController = new DragController(this, workspace, dragLayer);
         rebuildPages();
 
         // z2/z3 Dock（含右侧页指示器；96 高，栏体 72 垂直居中）
@@ -123,9 +170,31 @@ public class HomeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         EventCenter.register(systemEvents);
+        // 编辑拖拽调试手势广播（演示模式门禁，见 EditDragDebug）
+        try {
+            registerReceiver(debugDragReceiver,
+                    new android.content.IntentFilter("com.janeluo.launcher.action.DEBUG_EDIT_DRAG"));
+        } catch (Throwable t) {
+            L.e("register debug drag receiver", t);
+        }
         EventCenter.sendEvent(EventConstant.EVENT_THEME_CHANGE);
 
-        if (!DataHub.get().firstBootDone()) showFirstBootDialog();
+        if (!DataHub.get().firstBootDone()) {
+            showFirstBootDialog();
+        } else if (!com.janeluo.launcher.util.HomeSwitcher.wasAsked(this)) {
+            // 升级用户：以前只弹过「去系统设置」的引导，这里补一次真正的设为默认
+            main.postDelayed(() -> { if (!isFinishing()) showFirstBootDialog(); }, 600);
+        }
+        // 用户选过「设为默认」但偏好被 ROM 清掉时自愈；放到首帧之后避免拖慢启动
+        main.post(() -> {
+            try {
+                if (com.janeluo.launcher.util.HomeSwitcher.optedIn(this)
+                        && !com.janeluo.launcher.util.HomeSwitcher.isSelfDefault(this)) {
+                    com.janeluo.launcher.util.HomeSwitcher.setDefault(this,
+                            com.janeluo.launcher.util.HomeSwitcher.self(this));
+                }
+            } catch (Throwable ignored) {}
+        });
         GwmAdapterClient.getInstance().registerServiceStateListener(new GwmAdapterClient.ServiceStateListener() {
             @Override public void onServiceConnected() { EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE); }
             @Override public void onServiceDisconnected() { }
@@ -141,7 +210,7 @@ public class HomeActivity extends Activity {
             switch (e.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
                     downX = e.getX(); downY = e.getY();
-                    pending = () -> { if (!editMode && !DataHub.get().drivingLocked()) enterEdit(); };
+                    pending = () -> { if (!isEditMode()) tryEnterEdit(); };
                     main.postDelayed(pending, LONG_PRESS_MS);
                     break;
                 case android.view.MotionEvent.ACTION_MOVE:
@@ -162,6 +231,7 @@ public class HomeActivity extends Activity {
     // ================= 页面装配 =================
 
     public void rebuildPages() {
+        com.janeluo.launcher.widget.WidgetCard.resetEntrance();
         workspace.removeAllViews();
         workspace.pages().clear();
         workspace.snapToPage(0); // 重建后回到第 1 页（避免残留 currentPage 越界导致空白）
@@ -170,9 +240,22 @@ public class HomeActivity extends Activity {
         if (items.isEmpty()) {
             items = defaultLayout();
             for (LauncherDb.Favorite f : items) db.insertFavorite(f);
+            db.putSetting("ui_layout_version", String.valueOf(LAYOUT_VERSION));
+            items = db.loadFavorites();
+        } else if (migrateLayout(db, items)) {
+            // 旧默认布局 → v3「64px 仪表带 + 12×3」默认布局（仅当用户没改过布局时迁移）
             items = db.loadFavorites();
         }
-        int maxScreen = db.maxScreen();
+        // 状态轨已提升为常驻 chrome（与 Dock 同级），从网格数据中清掉历史记录
+        purgeStatusWidgets(db, items);
+        // 导航卡去重：AmapMapClient 是单 Surface 通道，两张导航卡必然一张拿不到纹理
+        // （实车复现：重复行导致首屏导航卡灰底、地图画给了另一页的幽灵卡）。
+        dedupNaviWidgets(db, items);
+        // 旧 12×4 / 自定义布局收敛到 12×3：裁剪越界跨度、消除重叠，放不下就开新页
+        normalizeLayout(db, items);
+
+        int maxScreen = 0;
+        for (LauncherDb.Favorite f : items) maxScreen = Math.max(maxScreen, f.screen);
         for (int s = 0; s <= maxScreen; s++) workspace.addPage(new CellLayout(this));
         for (LauncherDb.Favorite f : items) {
             if (f.screen >= workspace.pageCount()) continue;
@@ -183,6 +266,10 @@ public class HomeActivity extends Activity {
                 card = makeShortcutCard(f);
             }
             if (card == null) continue;
+            // 编辑态内重建（撤销删除等）：直接显示，不再重播错峰入场
+            if (isEditMode() && card instanceof com.janeluo.launcher.widget.WidgetCard) {
+                ((com.janeluo.launcher.widget.WidgetCard) card).suppressEntrance();
+            }
             card.setTag(R.id.tag_favorite, f);
             attachCardInteractions(card, f);
             CellLayout page = workspace.page(f.screen);
@@ -193,9 +280,292 @@ public class HomeActivity extends Activity {
         int savedPage = 0;
         try { savedPage = Integer.parseInt(db.getSetting("current_page", "0")); } catch (Throwable ignored) {}
         workspace.snapToPage(Math.min(savedPage, workspace.pageCount() - 1));
+        installStatusRail();
         if (pageIndicator != null) {
             pageIndicator.setPages(workspace.pageCount(), workspace.currentPageIndex(), p -> workspace.snapToPage(p));
         }
+        // 撤销/外部布局变更可能在编辑态内重建页面：重建后必须重新挂编辑操作层
+        if (isEditMode()) setResizeHandles(true);
+    }
+
+    /** 布局版本：4 = 12×3 网格 + 导航全高三档（2026-11-12 删 7×2 中卡，默认导航 4×3 纵向铺满）。 */
+    private static final int LAYOUT_VERSION = 4;
+
+    /**
+     * 旧默认布局一次性迁移到 v4：
+     * - v1（8 件：车辆条+媒体+导航+天气+时钟/胎压/蓝牙/最近）
+     * - v2（6 件：占满整行的状态轨 + 地图/媒体 + 能耗/胎压/最近）
+     * - v3（5 件：地图 7×2 + 媒体 5×2 + 能耗/胎压/最近，7×2 已随导航档位重构删除）
+     * 用户改过布局则保留，只做后续的 12×3 收敛，避免覆盖自定义。
+     */
+    private boolean migrateLayout(LauncherDb db, List<LauncherDb.Favorite> items) {
+        String version = db.getSetting("ui_layout_version", "0");
+        if (String.valueOf(LAYOUT_VERSION).equals(version)) return false;
+
+        boolean v1 = items.size() == 8
+                && has(items, WidgetSpec.TYPE_VEHICLE, 0, 0, 12, 1)
+                && has(items, WidgetSpec.TYPE_MEDIA, 0, 1, 6, 2)
+                && has(items, WidgetSpec.TYPE_NAVI, 6, 1, 3, 2)
+                && has(items, WidgetSpec.TYPE_WEATHER, 9, 1, 3, 2)
+                && has(items, WidgetSpec.TYPE_CLOCK, 0, 3, 2, 1)
+                && has(items, WidgetSpec.TYPE_TIRE, 2, 3, 2, 1)
+                && has(items, WidgetSpec.TYPE_BT, 4, 3, 2, 1)
+                && has(items, WidgetSpec.TYPE_RECENT, 6, 3, 4, 1);
+        boolean v2 = items.size() == 6
+                && has(items, WidgetSpec.TYPE_STATUS, 0, 0, 12, 1)
+                && has(items, WidgetSpec.TYPE_NAVI, 0, 1, 7, 2)
+                && has(items, WidgetSpec.TYPE_MEDIA, 7, 1, 5, 2)
+                && has(items, WidgetSpec.TYPE_ENERGY, 0, 3, 3, 1)
+                && has(items, WidgetSpec.TYPE_TIRE, 3, 3, 3, 1)
+                && has(items, WidgetSpec.TYPE_RECENT, 6, 3, 6, 1);
+        boolean v3 = items.size() == 5
+                && has(items, WidgetSpec.TYPE_NAVI, 0, 0, 7, 2)
+                && has(items, WidgetSpec.TYPE_MEDIA, 7, 0, 5, 2)
+                && has(items, WidgetSpec.TYPE_ENERGY, 0, 2, 3, 1)
+                && has(items, WidgetSpec.TYPE_TIRE, 3, 2, 3, 1)
+                && has(items, WidgetSpec.TYPE_RECENT, 6, 2, 6, 1);
+
+        db.putSetting("ui_layout_version", String.valueOf(LAYOUT_VERSION));
+        if (v1 || v2 || v3) {
+            db.clearFavorites();
+            for (LauncherDb.Favorite f : defaultLayout()) db.insertFavorite(f);
+            return true;
+        }
+        return false;
+    }
+
+    /** 状态轨已提升为常驻 chrome：清掉历史 favorites 中的状态轨记录。 */
+    private void purgeStatusWidgets(LauncherDb db, List<LauncherDb.Favorite> items) {
+        for (int i = items.size() - 1; i >= 0; i--) {
+            LauncherDb.Favorite f = items.get(i);
+            if (f.itemType == 0 && f.widgetType == WidgetSpec.TYPE_STATUS) {
+                db.deleteFavorite(f.id);
+                items.remove(i);
+            }
+        }
+    }
+
+    /**
+     * 导航卡去重（自愈）：全局只保留一张（页码最小者），多余的从库和列表中删除。
+     * 单 Surface 通道下多余导航卡只会是「永远灰底的幽灵卡」，没有任何可用形态。
+     */
+    private void dedupNaviWidgets(LauncherDb db, List<LauncherDb.Favorite> items) {
+        LauncherDb.Favorite keep = null;
+        List<LauncherDb.Favorite> removed = new ArrayList<>();
+        for (LauncherDb.Favorite f : items) {
+            if (f.itemType != 0 || f.widgetType != WidgetSpec.TYPE_NAVI) continue;
+            if (keep == null || f.screen < keep.screen) {
+                if (keep != null) removed.add(keep);
+                keep = f;
+            } else {
+                removed.add(f);
+            }
+        }
+        if (removed.isEmpty()) return;
+        for (LauncherDb.Favorite f : removed) {
+            if (f.id > 0) db.deleteFavorite(f.id);
+            items.remove(f);
+        }
+        L.w("navi dedup: removed " + removed.size() + " duplicate navi card(s)");
+    }
+
+    /** 把旧 12×4 / 自定义布局收敛到 12×3：裁剪跨度、消除越界与重叠，放不下就开新页。 */
+    private void normalizeLayout(LauncherDb db, List<LauncherDb.Favorite> items) {
+        fixNavBounds(db, items);
+        packLayoutV4(db, items);
+        int pages = 1;
+        for (LauncherDb.Favorite f : items) pages = Math.max(pages, Math.max(0, f.screen) + 1);
+        List<boolean[][]> occ = new ArrayList<>();
+        for (int i = 0; i < pages; i++) occ.add(new boolean[GridGeometry.ROWS][GridGeometry.COLS]);
+
+        for (LauncherDb.Favorite f : items) {
+            int sx = Math.max(1, Math.min(GridGeometry.COLS, f.spanX));
+            int sy = Math.max(1, Math.min(GridGeometry.ROWS, f.spanY));
+            int screen = Math.max(0, f.screen);
+            boolean changed = sx != f.spanX || sy != f.spanY || screen != f.screen;
+            int cx = f.cellX, cy = f.cellY;
+            if (!fits(occ.get(screen), cx, cy, sx, sy)) {
+                int[] spot = firstFree(occ, screen, sx, sy);
+                if (spot == null) {
+                    occ.add(new boolean[GridGeometry.ROWS][GridGeometry.COLS]);
+                    screen = occ.size() - 1;
+                    cx = 0; cy = 0;
+                } else {
+                    screen = spot[0]; cx = spot[1]; cy = spot[2];
+                }
+                changed = true;
+            }
+            if (changed) {
+                f.spanX = sx; f.spanY = sy; f.screen = screen; f.cellX = cx; f.cellY = cy;
+                if (f.id > 0) db.updateFavorite(f);
+            }
+            mark(occ.get(screen), cx, cy, sx, sy);
+        }
+    }
+
+    private static boolean fits(boolean[][] occ, int cx, int cy, int sx, int sy) {
+        if (cx < 0 || cy < 0 || cx + sx > GridGeometry.COLS || cy + sy > GridGeometry.ROWS) return false;
+        for (int y = cy; y < cy + sy; y++)
+            for (int x = cx; x < cx + sx; x++)
+                if (occ[y][x]) return false;
+        return true;
+    }
+
+    /**
+     * 导航卡档位与跨度跟随规格表（2026-11-12 全高三档：非法 sizeMode 收敛到 4×3）：
+     * 旧布局里大卡占更多列时，右侧同排的卡片左移补位，避免留下空洞。
+     */
+    private void fixNavBounds(LauncherDb db, List<LauncherDb.Favorite> items) {
+        for (LauncherDb.Favorite f : items) {
+            if (f.itemType != 0 || f.widgetType != WidgetSpec.TYPE_NAVI) continue;
+            // 7×2 中卡已删除：残留的非法档位（如 SIZE_MEDIUM）收敛到 4×3 纯地图，
+            // 再由下方跨度表接管（NaviWidget 构造器也做了同样的兜底）。
+            boolean sizeOk = false;
+            for (int s : WidgetSpec.supportedSizes(WidgetSpec.TYPE_NAVI)) {
+                if (s == f.sizeMode) sizeOk = true;
+            }
+            if (!sizeOk) {
+                f.sizeMode = WidgetSpec.SIZE_LARGE_TALL;
+                if (f.id > 0) db.updateFavorite(f);
+            }
+            int sx = WidgetSpec.spanXFor(f.widgetType, f.sizeMode);
+            int sy = WidgetSpec.spanYFor(f.widgetType, f.sizeMode);
+            if (f.spanX == sx && f.spanY == sy) continue;
+            int freed = f.spanX - sx;
+            f.spanX = sx;
+            f.spanY = sy;
+            if (f.id > 0) db.updateFavorite(f);
+            if (freed <= 0) continue;
+
+            boolean[][] occ = new boolean[GridGeometry.ROWS][GridGeometry.COLS];
+            for (LauncherDb.Favorite o : items)
+                if (o.screen == f.screen) mark(occ, o.cellX, o.cellY, o.spanX, o.spanY);
+            List<LauncherDb.Favorite> movers = new ArrayList<>();
+            for (LauncherDb.Favorite o : items) {
+                if (o == f || o.screen != f.screen) continue;
+                if (o.cellX < f.cellX + f.spanX) continue;   // 只看导航右侧
+                if (o.cellY >= f.cellY + f.spanY || o.cellY + o.spanY <= f.cellY) continue;
+                movers.add(o);
+            }
+            movers.sort((a, b) -> Integer.compare(a.cellX, b.cellX));
+            for (LauncherDb.Favorite o : movers) {
+                int target = o.cellX;
+                for (int nx = f.cellX + f.spanX; nx < o.cellX; nx++) {
+                    if (fitsIgnoring(occ, nx, o.cellY, o.spanX, o.spanY, o)) { target = nx; break; }
+                }
+                if (target == o.cellX) continue;
+                mark(occ, o.cellX, o.cellY, o.spanX, o.spanY, false);
+                o.cellX = target;
+                mark(occ, target, o.cellY, o.spanX, o.spanY);
+                if (o.id > 0) db.updateFavorite(o);
+            }
+        }
+    }
+
+    /** 与 fits 相同，但忽略 self 自身占用的格子（用于「原地左移多少格」试位）。 */
+    private static boolean fitsIgnoring(boolean[][] occ, int cx, int cy, int sx, int sy,
+                                        LauncherDb.Favorite self) {
+        if (cx < 0 || cy < 0 || cx + sx > GridGeometry.COLS || cy + sy > GridGeometry.ROWS) return false;
+        for (int y = cy; y < cy + sy; y++)
+            for (int x = cx; x < cx + sx; x++) {
+                boolean own = x >= self.cellX && x < self.cellX + self.spanX
+                        && y >= self.cellY && y < self.cellY + self.spanY;
+                if (occ[y][x] && !own) return false;
+            }
+        return true;
+    }
+
+    /**
+     * 一次性左对齐（布局 v4，只跑一次）：导航大卡 6→4 列后，把同页卡片按行左移补掉空列，
+     * 之后不再干预用户排布。
+     */
+    private void packLayoutV4(LauncherDb db, List<LauncherDb.Favorite> items) {
+        if ("1".equals(db.getSetting("ui_pack_version", "0"))) return;
+        db.putSetting("ui_pack_version", "1");
+        int pages = 1;
+        for (LauncherDb.Favorite f : items) pages = Math.max(pages, Math.max(0, f.screen) + 1);
+        for (int s = 0; s < pages; s++) {
+            List<LauncherDb.Favorite> pageItems = new ArrayList<>();
+            for (LauncherDb.Favorite f : items) if (f.screen == s) pageItems.add(f);
+            pageItems.sort((a, b) -> a.cellY != b.cellY
+                    ? Integer.compare(a.cellY, b.cellY) : Integer.compare(a.cellX, b.cellX));
+            boolean[][] occ = new boolean[GridGeometry.ROWS][GridGeometry.COLS];
+            for (LauncherDb.Favorite f : pageItems) {
+                int sx = Math.max(1, Math.min(GridGeometry.COLS, f.spanX));
+                int sy = Math.max(1, Math.min(GridGeometry.ROWS, f.spanY));
+                int nx = f.cellX, ny = f.cellY;
+                boolean placed = false;
+                // 先尝试本行最左的空位（补掉空列）；放不下再保留原位/找任意空位
+                for (int x = 0; x < f.cellX; x++) {
+                    if (fits(occ, x, f.cellY, sx, sy)) { nx = x; placed = true; break; }
+                }
+                if (!placed && fits(occ, f.cellX, f.cellY, sx, sy)) placed = true;
+                if (!placed) {
+                    for (int y = 0; y < GridGeometry.ROWS && !placed; y++)
+                        for (int x = 0; x + sx <= GridGeometry.COLS; x++)
+                            if (fits(occ, x, y, sx, sy)) { nx = x; ny = y; placed = true; break; }
+                }
+                if (!placed) continue; // 放不下：留给 normalizeLayout 分页兜底
+                if (nx != f.cellX || ny != f.cellY) {
+                    f.cellX = nx; f.cellY = ny;
+                    if (f.id > 0) db.updateFavorite(f);
+                }
+                f.spanX = sx;
+                f.spanY = sy;
+                mark(occ, nx, ny, sx, sy);
+            }
+        }
+    }
+
+    private static int[] firstFree(List<boolean[][]> occ, int fromScreen, int sx, int sy) {
+        for (int s = fromScreen; s < occ.size(); s++) {
+            boolean[][] page = occ.get(s);
+            for (int y = 0; y + sy <= GridGeometry.ROWS; y++)
+                for (int x = 0; x + sx <= GridGeometry.COLS; x++)
+                    if (fits(page, x, y, sx, sy)) return new int[]{s, x, y};
+        }
+        return null;
+    }
+
+    private static void mark(boolean[][] occ, int cx, int cy, int sx, int sy) {
+        mark(occ, cx, cy, sx, sy, true);
+    }
+
+    private static void mark(boolean[][] occ, int cx, int cy, int sx, int sy, boolean val) {
+        for (int y = cy; y < cy + sy; y++)
+            for (int x = cx; x < cx + sx; x++) occ[y][x] = val;
+    }
+
+    /** 仪表带是常驻 chrome：固定在状态栏下方、网格之上，不参与分页/编辑/持久化。 */
+    private void installStatusRail() {
+        if (statusRail != null) {
+            dragLayer.removeView(statusRail);
+            statusRail = null;
+        }
+        LauncherDb.Favorite railFav = new LauncherDb.Favorite();
+        railFav.itemType = 0;
+        railFav.widgetType = WidgetSpec.TYPE_STATUS;
+        railFav.sizeMode = WidgetSpec.SIZE_WIDE;
+        railFav.spanX = GridGeometry.COLS;
+        railFav.spanY = 1;
+        View rail = WidgetFactory.create(this, railFav);
+        if (rail == null) return;
+        statusRail = rail;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Ui.px(GridGeometry.GRID_W), Ui.px(GridGeometry.RAIL_H),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
+        rail.setVisibility(isEditMode() ? View.GONE : View.VISIBLE);
+        // 插在壁纸/工作区之上、Dock 与浮层之下
+        dragLayer.addView(rail, Math.min(2, dragLayer.getChildCount()), lp);
+    }
+
+    private static boolean has(List<LauncherDb.Favorite> items, int type, int x, int y, int sx, int sy) {
+        for (LauncherDb.Favorite f : items) {
+            if (f.itemType == 0 && f.widgetType == type
+                    && f.cellX == x && f.cellY == y && f.spanX == sx && f.spanY == sy) return true;
+        }
+        return false;
     }
 
     private View makeShortcutCard(LauncherDb.Favorite f) {
@@ -222,17 +592,19 @@ public class HomeActivity extends Activity {
         return card;
     }
 
-    /** 默认布局（spec §4）：车辆信息 WIDE + 媒体 LARGE + 导航/天气 3×2 + 时钟/胎压/蓝牙 SMALL + 最近应用 4×1 */
+    /**
+     * 默认布局（2026-11-12 导航全高三档版，12×3 完全排满无空洞）：
+     * 顶部 64px 仪表带（常驻 chrome，不入网格）
+     * 导航 4×3（纵向铺满，地图=高德绘制区宽度）｜媒体 4×2 + 天气 4×2｜能耗 3×1 + 胎压 3×1 + 最近 2×1
+     */
     public static java.util.ArrayList<LauncherDb.Favorite> defaultLayout() {
         java.util.ArrayList<LauncherDb.Favorite> out = new java.util.ArrayList<>();
-        out.add(fav(WidgetSpec.TYPE_VEHICLE, WidgetSpec.SIZE_WIDE, 0, 0, 12, 1));
-        out.add(fav(WidgetSpec.TYPE_MEDIA, WidgetSpec.SIZE_LARGE, 0, 1, 6, 2));
-        out.add(fav(WidgetSpec.TYPE_NAVI, WidgetSpec.SIZE_MEDIUM, 6, 1, 3, 2));
-        out.add(fav(WidgetSpec.TYPE_WEATHER, WidgetSpec.SIZE_MEDIUM, 9, 1, 3, 2));
-        out.add(fav(WidgetSpec.TYPE_CLOCK, WidgetSpec.SIZE_SMALL, 0, 3, 2, 1));
-        out.add(fav(WidgetSpec.TYPE_TIRE, WidgetSpec.SIZE_SMALL, 2, 3, 2, 1));
-        out.add(fav(WidgetSpec.TYPE_BT, WidgetSpec.SIZE_SMALL, 4, 3, 2, 1));
-        out.add(fav(WidgetSpec.TYPE_RECENT, WidgetSpec.SIZE_MEDIUM, 6, 3, 4, 1));
+        out.add(fav(WidgetSpec.TYPE_NAVI, WidgetSpec.SIZE_LARGE_TALL, 0, 0, 4, 3));
+        out.add(fav(WidgetSpec.TYPE_MEDIA, WidgetSpec.SIZE_MEDIUM, 4, 0, 4, 2));
+        out.add(fav(WidgetSpec.TYPE_WEATHER, WidgetSpec.SIZE_MEDIUM, 8, 0, 4, 2));
+        out.add(fav(WidgetSpec.TYPE_ENERGY, WidgetSpec.SIZE_SMALL, 4, 2, 3, 1));
+        out.add(fav(WidgetSpec.TYPE_TIRE, WidgetSpec.SIZE_SMALL, 7, 2, 3, 1));
+        out.add(fav(WidgetSpec.TYPE_RECENT, WidgetSpec.SIZE_SMALL, 10, 2, 2, 1));
         return out;
     }
 
@@ -245,68 +617,44 @@ public class HomeActivity extends Activity {
     }
 
     private void attachCardInteractions(View card, LauncherDb.Favorite f) {
-        card.setOnLongClickListener(v -> {
-            if (editMode) {
-                startDrag(card, f);
+        // 非编辑态长按任意卡片 → 进入编辑（主流车机肌肉记忆）；编辑态内由 WidgetCard 直接拖拽
+        if (card instanceof com.janeluo.launcher.widget.WidgetCard) {
+            ((com.janeluo.launcher.widget.WidgetCard) card)
+                    .setLongPressListener(c -> { if (!isEditMode()) tryEnterEdit(); });
+        } else {
+            card.setOnLongClickListener(v -> {
+                if (!isEditMode()) tryEnterEdit();
                 return true;
-            }
-            return false;
-        });
-        // 行驶锁：编辑态内卡片拖拽
+                // 编辑态快捷方式拖拽由 setResizeHandles 挂的 OnTouchListener 驱动（DragController）
+            });
+        }
     }
 
-    // ================= 编辑态 =================
+    // ================= 编辑态（状态机委托 EditModeController，拖拽委托 DragController） =================
 
-    public boolean isEditMode() { return editMode; }
+    public boolean isEditMode() { return editController != null && editController.isEditing(); }
 
     public void toggleEdit() {
-        if (editMode) exitEdit(); else tryEnterEdit();
+        if (isEditMode()) exitEdit(); else tryEnterEdit();
     }
 
     public void tryEnterEdit() {
-        if (editMode) return;
+        if (isEditMode()) return;
         if (DataHub.get().drivingLocked()) {
             toast(getString(R.string.toast_driving_lock));
             return;
         }
-        enterEdit();
+        editController.enter();
     }
 
-    private View editOverlayView;
+    public void enterEdit() { editController.enter(); }
 
-    public void enterEdit() {
-        editMode = true;
-        workspace.setEditMode(true);
-        wallpaperLayer.setEditDim(true); // 编辑态 10% 暗化
-        setResizeHandles(true);
-        // 编辑条移入底部 Dock 区（y624..720），隐藏 Dock 避免遮挡 ⤡ 手柄
-        if (dock != null) dock.setVisibility(View.GONE);
-        if (editOverlayView == null) {
-            editOverlayView = new com.janeluo.launcher.ui.edit.EditOverlay(this);
-            addOverlayInternal(editOverlayView);
-        }
-        currentOverlay = editOverlayView;
-    }
+    public void exitEdit() { editController.exit(); }
 
-    public void exitEdit() {
-        editMode = false;
-        setResizeHandles(false);
-        workspace.setEditMode(false);
-        wallpaperLayer.setEditDim(false);
-        if (editOverlayView != null) {
-            dragLayer.removeView(editOverlayView);
-            editOverlayView = null;
-        }
-        currentOverlay = null;
-        if (dock != null) dock.setVisibility(View.VISIBLE);
-        workspace.persistAll();
-        if (pageIndicator != null) {
-            pageIndicator.setPages(workspace.pageCount(), workspace.currentPageIndex(), p -> workspace.snapToPage(p));
-        }
-    }
+    // ---- EditModeController.Host 装配回调 ----
+    // workspace()/dock()/toast(String) 由本类既有同名公有方法直接满足（Dock 返回类型协变）。
 
-    /** 编辑态 ⤡ 档位循环手柄（导航仅 MEDIUM↔LARGE纵扩 两档；空间不足保持原档 Toast） */
-    public void setResizeHandles(boolean on) {
+    @Override public void setResizeHandles(boolean on) {
         for (CellLayout page : workspace.pages()) {
             for (int i = 0; i < page.getChildCount(); i++) {
                 View card = page.getChildAt(i);
@@ -315,32 +663,75 @@ public class HomeActivity extends Activity {
                 LauncherDb.Favorite f = (LauncherDb.Favorite) tag;
                 FrameLayout host = (card instanceof FrameLayout) ? (FrameLayout) card : null;
                 if (host == null) continue;
-                if (host instanceof com.janeluo.launcher.widget.WidgetCard) {
-                    ((com.janeluo.launcher.widget.WidgetCard) host).setEditDrag(on, editDragCb);
+                if (host instanceof WidgetCard) {
+                    ((WidgetCard) host).setEditDrag(on, dragController);
+                } else {
+                    // 快捷方式卡（非 WidgetCard）：编辑态用触摸监听驱动拖拽（原实现从未接通，本次补齐）
+                    card.setOnTouchListener(on ? dragController::handleShortcutTouch : null);
                 }
-                TextView handle = host.findViewWithTag("resize_handle");
+                View chrome = host.findViewWithTag("edit_chrome");
                 if (on) {
-                    if (handle == null) {
-                        handle = new TextView(this);
-                        handle.setTag("resize_handle");
-                        handle.setText("⤡");
-                        handle.setTextColor(Color.WHITE);
-                        handle.setTextSize(20 * Ui.scale);
-                        handle.setGravity(Gravity.CENTER);
-                        handle.setBackground(new WidgetCard.CardDrawable(Theme.accent(), Theme.accent(), Ui.px(16)));
-                        int s = Ui.px(76); // 卡片 0.96 缩放下实际热区 ≥72
-                        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s, s, Gravity.BOTTOM | Gravity.END);
-                        lp.rightMargin = Ui.px(8); lp.bottomMargin = Ui.px(8);
-                        host.addView(handle, lp);
-                        handle.setOnClickListener(v -> cycleSize(f, host, page));
+                    if (chrome == null) {
+                        CardEditChrome box = new CardEditChrome(this, f,
+                                () -> cycleSize(f, host, page),
+                                () -> removeFavorite(f, host));
+                        box.setTag("edit_chrome");
+                        host.addView(box, new FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                        chrome = box;
                     }
-                    handle.setVisibility(android.view.View.VISIBLE);
-                } else if (handle != null) {
-                    host.removeView(handle);
+                    chrome.setVisibility(View.VISIBLE);
+                } else if (chrome != null) {
+                    host.removeView(chrome);
                 }
             }
         }
     }
+
+    @Override public void setWallpaperDim(boolean on) { wallpaperLayer.setEditDim(on); }
+
+    @Override public View statusRail() { return statusRail; }
+
+    @Override public void ensureEditOverlay() {
+        if (editOverlayView == null) {
+            editOverlayView = new EditOverlay(this);
+            addOverlayInternal(editOverlayView);
+        }
+        currentOverlay = editOverlayView;
+    }
+
+    @Override public void removeEditOverlay() {
+        // 防御：编辑态内打开的次级浮层（画廊/抽屉）必须一并移除，避免 currentOverlay 清空后残留
+        if (currentOverlay != null && currentOverlay != editOverlayView
+                && currentOverlay.getParent() == dragLayer) {
+            dragLayer.removeView(currentOverlay);
+        }
+        if (editOverlayView != null) {
+            dragLayer.removeView(editOverlayView);
+            editOverlayView = null;
+        }
+        currentOverlay = null;
+    }
+
+    @Override public void persistLayout() { workspace.persistAll(); }
+
+    @Override public void refreshPageIndicator() {
+        if (pageIndicator != null) {
+            pageIndicator.setPages(workspace.pageCount(), workspace.currentPageIndex(),
+                    p -> workspace.snapToPage(p));
+        }
+    }
+
+    @Override public boolean drivingLocked() { return DataHub.get().drivingLocked(); }
+
+    @Override public String str(int resId) { return getString(resId); }
+
+    /** 拖拽控制器查询编辑条（删除区悬停反馈） */
+    public EditOverlay editOverlay() {
+        return editOverlayView instanceof EditOverlay ? (EditOverlay) editOverlayView : null;
+    }
+
+    // ---- 尺寸调整（装配型操作：重建卡片实例，保留在本类） ----
 
     private void cycleSize(LauncherDb.Favorite f, View card, CellLayout page) {
         int next = WidgetSpec.nextSize(f.widgetType, f.sizeMode);
@@ -348,7 +739,8 @@ public class HomeActivity extends Activity {
             toast(getString(R.string.toast_no_space_keep));
             return;
         }
-        int nsx = WidgetSpec.spanX(next), nsy = WidgetSpec.spanY(next);
+        int nsx = WidgetSpec.spanXFor(f.widgetType, next),
+                nsy = WidgetSpec.spanYFor(f.widgetType, next);
         CellLayout.CellLayoutParams lp = CellLayout.paramsOf(card);
         int oldX = lp.cellX, oldY = lp.cellY, osx = f.spanX, osy = f.spanY;
         // 先模拟摘除自身
@@ -357,172 +749,154 @@ public class HomeActivity extends Activity {
         // mark 中未排除自身——直接检查区域（含自身占位则回退）
         boolean free = page.isFreeWithSelf(lp.cellX, lp.cellY, nsx, nsy, card);
         if (free) {
-            f.sizeMode = next; f.spanX = nsx; f.spanY = nsy;
-            card.setLayoutParams(lp);
-            page.rebuildOccupied();
-            page.requestLayout();
-            workspace.persistAll();
+            com.janeluo.launcher.util.L.i("cycleSize " + f.widgetType + " -> " + next + " inPlace");
+            applySizeChange(page, card, f, next, lp.cellX, lp.cellY);
         } else {
             // 尝试从当前位置找新空位
             int[] pos = page.firstFreeExcluding(nsx, nsy, card);
             if (pos != null) {
-                f.sizeMode = next; f.spanX = nsx; f.spanY = nsy;
-                lp.cellX = pos[0]; lp.cellY = pos[1];
-                card.setLayoutParams(lp);
-                page.rebuildOccupied();
-                page.requestLayout();
-                workspace.persistAll();
+                com.janeluo.launcher.util.L.i("cycleSize -> " + next + " freeAt " + pos[0] + "," + pos[1]);
+                applySizeChange(page, card, f, next, pos[0], pos[1]);
+            } else if (page.canPlaceWithPush(card, oldX, oldY, nsx, nsy)) {
+                // 原位推挤腾位（与拖拽同语义：推得动就放，被推卡片带平移过渡）
+                com.janeluo.launcher.util.L.i("cycleSize -> " + next + " pushAt " + oldX + "," + oldY);
+                page.placeWithPush(card, oldX, oldY);
+                applySizeChange(page, card, f, next, oldX, oldY);
+            } else if (evictOverlappedAndResize(page, card, f, next, oldX, oldY, nsx, nsy)) {
+                // 页面排满推不动（导航全高三档在默认布局下必然如此）：
+                // 把新尺寸压到的卡片迁往其它页/新页，自身原位放大
+                com.janeluo.launcher.util.L.i("cycleSize -> " + next + " evicted, rebuilt");
             } else {
+                com.janeluo.launcher.util.L.w("cycleSize -> " + next + " no space, revert");
                 lp.cellX = oldX; lp.cellY = oldY; lp.spanX = f.spanX = osx; lp.spanY = f.spanY = osy;
                 page.rebuildOccupied();
-                toast(getString(R.string.toast_no_space_keep));
+                // 说清目标尺寸与原因：用户知道要挪走多少才能放大
+                toast(getString(R.string.edit_size_no_space, nsx, nsy));
             }
         }
     }
 
-    /** 编辑态拖拽（DragController 简化）：半透明跟手 + 落点推挤 + 顶部移除热区 */
-    private View dragGhost;
-    private LauncherDb.Favorite dragFav;
-    private View dragSource;
-
-    public void startDrag(View source, LauncherDb.Favorite f) {
-        dragSource = source;
-        dragFav = f;
-        if (dragGhost != null) dragLayer.removeView(dragGhost);
-        dragGhost = new View(this);
-        dragGhost.setBackground(new GradientDrawable());
-        dragGhost.setBackground(new WidgetCard.CardDrawable(Theme.accent(), Theme.accent(),
-                Ui.px(Theme.R_CARD_S)));
-        int w = GridGeometry.spanW(f.spanX), h = GridGeometry.spanH(f.spanY);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
-        lp.leftMargin = (int) (source.getX() + workspace.getLeft()); lp.topMargin = (int) (source.getY() + workspace.getTop());
-        dragGhost.setAlpha(0.55f);
-        dragLayer.addView(dragGhost, lp);
-        source.setAlpha(0.25f);
-        toast(getString(R.string.edit_hint_drag));
-        dragGhost.setOnTouchListener(new DragTouchListener());
-        dragGhost.setClickable(true);
-    }
-
-    /** 编辑态拖拽：由卡片手势转发（WidgetCard.EditDragCallback） */
-    private final com.janeluo.launcher.widget.WidgetCard.EditDragCallback editDragCb =
-            new com.janeluo.launcher.widget.WidgetCard.EditDragCallback() {
-                @Override public void onDragStart(com.janeluo.launcher.widget.WidgetCard card) {
-                    Object tag = card.getTag(R.id.tag_favorite);
-                    if (tag instanceof LauncherDb.Favorite) startDrag(card, (LauncherDb.Favorite) tag);
-                }
-                @Override public void onDragMove(float rawX, float rawY) { moveGhost(rawX, rawY); }
-                @Override public void onDragEnd(float rawX, float rawY) {
-                    if (dragGhost == null) return;
-                    if (rawY < Ui.px(64)) {
-                        removeFavorite(dragFav, dragSource);
-                    } else {
-                        dropDragged();
-                    }
-                    endDrag();
-                }
-                @Override public void onDragCancel() {
-                    if (dragSource != null) {
-                        dragSource.animate().alpha(1f).setDuration(120).start();
-                        // 取消拖拽：位置不落位，恢复原格
-                        Object tag = dragSource.getTag(R.id.tag_favorite);
-                        if (tag instanceof LauncherDb.Favorite) {
-                            CellLayout.CellLayoutParams lp = CellLayout.paramsOf(dragSource);
-                            LauncherDb.Favorite f2 = (LauncherDb.Favorite) tag;
-                            lp.cellX = f2.cellX; lp.cellY = f2.cellY;
-                            workspace.currentPage().requestLayout();
-                        }
-                    }
-                    endDrag();
-                }
-            };
-
-    private long edgeDwellStart; private int edgeDir;
-
-    private void moveGhost(float rawX, float rawY) {
-        if (dragGhost == null || dragFav == null) return;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) dragGhost.getLayoutParams();
-        lp.leftMargin = (int) rawX - GridGeometry.spanW(dragFav.spanX) / 2;
-        lp.topMargin = (int) rawY - GridGeometry.spanH(dragFav.spanY) / 2;
-        dragGhost.setLayoutParams(lp);
-        // 目标格高亮
-        int cx = Math.max(0, Math.min(GridGeometry.COLS - dragFav.spanX,
-                GridGeometry.toCellX(dragLayer.getWidth(), dragGhost.getX())));
-        int cy = Math.max(0, Math.min(GridGeometry.ROWS - dragFav.spanY, GridGeometry.toCellY(dragGhost.getY())));
-        workspace.currentPage().setHighlight(cx, cy, dragFav.spanX, dragFav.spanY);
-        // 拖卡至边缘 300ms 翻页
-        int dir = rawX < Ui.px(80) ? -1 : (rawX > Ui.px(1840) ? 1 : 0);
-        if (dir != 0 && dir == edgeDir) {
-            if (edgeDwellStart == 0) edgeDwellStart = System.currentTimeMillis();
-            else if (System.currentTimeMillis() - edgeDwellStart >= 300) {
-                workspace.snapToPage(workspace.currentPageIndex() + dir);
-                edgeDwellStart = 0;
-            }
-        } else { edgeDir = dir; edgeDwellStart = 0; }
-    }
-
-    private final class DragTouchListener implements View.OnTouchListener {
-        @Override public boolean onTouch(View v, android.view.MotionEvent e) {
-            if (dragGhost == null) return false;
-            switch (e.getActionMasked()) {
-                case android.view.MotionEvent.ACTION_MOVE: {
-                    moveGhost(e.getRawX(), e.getRawY());
-                    return true;
-                }
-                case android.view.MotionEvent.ACTION_UP: {
-                    // 顶部移除热区
-                    if (e.getRawY() < Ui.px(64)) {
-                        removeFavorite(dragFav, dragSource);
-                    } else {
-                        dropDragged();
-                    }
-                    endDrag();
-                    return true;
-                }
-                case android.view.MotionEvent.ACTION_CANCEL:
-                    endDrag();
-                    return true;
-                default: return false;
-            }
+    /**
+     * 页面排满时的放大兜底（2026-11-12 导航全高三档）：把新矩形压到的卡片整体迁移——
+     * 优先本页与其它已有页的空隙，放不下开新页；自身在新矩形原位放大。
+     * 纯数据层改完后 rebuildPages 一次重建（卡片由 WidgetFactory 按新 sizeMode 创建），
+     * 期间撤销队列不感知（尺寸切换可再 ⤡ 切回，非删除语义）。
+     */
+    private boolean evictOverlappedAndResize(CellLayout page, View card, LauncherDb.Favorite f,
+                                             int next, int nx, int ny, int nsx, int nsy) {
+        // 1. 新矩形压到的卡片（矩形相交，不含自身）
+        List<LauncherDb.Favorite> evicted = new ArrayList<>();
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View v = page.getChildAt(i);
+            if (v == card) continue;
+            Object tag = v.getTag(R.id.tag_favorite);
+            if (!(tag instanceof LauncherDb.Favorite)) continue;
+            LauncherDb.Favorite o = (LauncherDb.Favorite) tag;
+            if (o.cellX < nx + nsx && o.cellX + o.spanX > nx
+                    && o.cellY < ny + nsy && o.cellY + o.spanY > ny) evicted.add(o);
         }
+        if (evicted.isEmpty()) return false;
+
+        // 2. 全工作区占用快照：本页排除被迁卡片与自身；其它页照常；自身新位预占
+        List<CellLayout> pages = workspace.pages();
+        int selfScreen = Math.max(0, pages.indexOf(page));
+        List<boolean[][]> occ = new ArrayList<>();
+        for (int p = 0; p < pages.size(); p++) {
+            boolean[][] g = new boolean[GridGeometry.ROWS][GridGeometry.COLS];
+            CellLayout pl = pages.get(p);
+            for (int i = 0; i < pl.getChildCount(); i++) {
+                View v = pl.getChildAt(i);
+                Object tag = v.getTag(R.id.tag_favorite);
+                if (!(tag instanceof LauncherDb.Favorite)) continue;
+                if (pl == page && (v == card || evicted.contains(tag))) continue;
+                LauncherDb.Favorite fo = (LauncherDb.Favorite) tag;
+                mark(g, fo.cellX, fo.cellY, fo.spanX, fo.spanY);
+            }
+            occ.add(g);
+        }
+        mark(occ.get(selfScreen), nx, ny, nsx, nsy);
+
+        // 3. 被迁卡片依次找位：从本页起扫已有页空隙，扫不开新页
+        List<int[]> spots = new ArrayList<>();
+        for (LauncherDb.Favorite o : evicted) {
+            int[] spot = firstFree(occ, 0, o.spanX, o.spanY);
+            if (spot == null) {
+                occ.add(new boolean[GridGeometry.ROWS][GridGeometry.COLS]);
+                spot = new int[]{occ.size() - 1, 0, 0};
+            }
+            spots.add(spot);
+            boolean[][] g = occ.get(spot[0]);
+            mark(g, spot[1], spot[2], o.spanX, o.spanY);
+        }
+
+        // 4. 落库 + 整体重建（编辑操作层由 rebuildPages 重新挂载）
+        LauncherDb db = LauncherDb.get(this);
+        f.sizeMode = next;
+        f.spanX = nsx; f.spanY = nsy;
+        f.cellX = nx; f.cellY = ny;
+        if (f.id > 0) db.updateFavorite(f);
+        for (int i = 0; i < evicted.size(); i++) {
+            LauncherDb.Favorite o = evicted.get(i);
+            int[] s = spots.get(i);
+            o.screen = s[0]; o.cellX = s[1]; o.cellY = s[2];
+            if (o.id > 0) db.updateFavorite(o);
+        }
+        rebuildPages();
+        workspace.persistAll();
+        workspace.snapToPage(selfScreen);
+        return true;
     }
 
-    private void dropDragged() {
-        int cx = GridGeometry.toCellX(dragLayer.getWidth(), dragGhost.getX() - 0);
-        int cy = GridGeometry.toCellY(dragGhost.getY());
-        // 限制越界
-        cx = Math.min(GridGeometry.COLS - dragFav.spanX, cx);
-        cy = Math.min(GridGeometry.ROWS - dragFav.spanY, cy);
-        CellLayout page = workspace.currentPage();
-        if (page.areaFreeFor(cx, cy, dragFav.spanX, dragFav.spanY, dragSource)) {
-            CellLayout.CellLayoutParams lp = CellLayout.paramsOf(dragSource);
-            lp.cellX = cx; lp.cellY = cy;
+    /**
+     * 尺寸档位变更：组件内容/字号/地图宿主在构造期按 sizeMode 确定，必须重建卡片，
+     * 仅改 CellLayoutParams 会导致导航卡切到 LARGE 后仍无真实地图纹理。
+     */
+    private void applySizeChange(CellLayout page, View card, LauncherDb.Favorite f,
+                                 int sizeMode, int cellX, int cellY) {
+        f.sizeMode = sizeMode;
+        f.spanX = WidgetSpec.spanXFor(f.widgetType, sizeMode);
+        f.spanY = WidgetSpec.spanYFor(f.widgetType, sizeMode);
+        f.cellX = cellX; f.cellY = cellY;
+        View newCard = WidgetFactory.create(this, f);
+        if (newCard == null) {
+            // 快捷方式等非组件卡：无需重建，仅更新占位
+            CellLayout.CellLayoutParams lp = CellLayout.paramsOf(card);
+            lp.cellX = cellX; lp.cellY = cellY; lp.spanX = f.spanX; lp.spanY = f.spanY;
+            card.setLayoutParams(lp);
+            page.rebuildOccupied();
             page.requestLayout();
-            dragSource.animate().alpha(1f).setDuration(120).start();
-        } else if (page.placeWithPush(dragSource, cx, cy)) {
-            dragSource.animate().alpha(1f).setDuration(120).start();
-            // 推挤的其他卡片同步持久化
             workspace.persistAll();
-        } else {
-            toast(getString(R.string.toast_no_space_keep));
-            dragSource.animate().alpha(1f).setDuration(120).start();
+            return;
         }
+        newCard.setTag(R.id.tag_favorite, f);
+        attachCardInteractions(newCard, f);
+        // 原位换卡不做入场淡入：避免中途出现「卡片消失一帧」的空档
+        if (newCard instanceof WidgetCard) {
+            ((WidgetCard) newCard).suppressEntrance();
+        }
+        int idx = page.indexOfChild(card);
+        page.removeView(card);
+        page.addView(newCard, idx, new CellLayout.CellLayoutParams(cellX, cellY, f.spanX, f.spanY));
+        page.rebuildOccupied();
+        page.requestLayout();
+        // 尺寸切换过渡：新卡从 0.92 弹入（拖拽/落位同一套 easeOut 语义）
+        newCard.setScaleX(0.92f); newCard.setScaleY(0.92f); newCard.setAlpha(0f);
+        newCard.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(160).setInterpolator(Design.easeOut()).start();
+        if (isEditMode()) setResizeHandles(true); // 新卡重挂操作层与拖拽回调
+        workspace.persistAll();
     }
 
-    private void endDrag() {
-        for (CellLayout p : workspace.pages()) p.clearHighlight();
-        final View ghost = dragGhost;
-        dragGhost = null;
-        if (ghost != null) {
-            ghost.setOnTouchListener(null);
-            dragLayer.post(() -> {
-                try { if (ghost.getParent() != null) dragLayer.removeView(ghost); } catch (Throwable ignored) {}
-            });
-        }
-        dragSource = null; dragFav = null;
-    }
+    // ---- 删除与撤销（M5 撤销队列：连续删除合并，一次撤销全部恢复） ----
 
     public void removeFavorite(LauncherDb.Favorite f, View card) {
+        if (f == null || card == null) return;
+        final LauncherDb.Favorite snapshot = f.copy();
+        snapshot.id = 0;
+        final String label = f.itemType == 1
+                ? (f.title == null ? getString(R.string.edit_shortcut_default) : f.title)
+                : WidgetSpec.typeLabel(f.widgetType);
+
         ViewParent parent = card.getParent();
         if (parent instanceof ViewGroup) {
             ((ViewGroup) parent).removeView(card);
@@ -530,12 +904,111 @@ public class HomeActivity extends Activity {
         }
         LauncherDb.get(this).deleteFavorite(f.id);
         workspace.persistAll();
+        showUndo(label, snapshot);
+    }
+
+    /**
+     * 底部撤销条（4.2s 安全网）：连续删除时快照入队、计时刷新、文案合并为
+     * 「已移除 N 个组件」；点撤销一次恢复全部，超时统一提交（清空队列）。
+     */
+    private void showUndo(String label, LauncherDb.Favorite snapshot) {
+        undoSnapshots.add(snapshot);
+        hideUndo(false); // 只移除旧条视图，快照保留
+        String text = undoSnapshots.size() == 1
+                ? getString(R.string.edit_removed_one, label)
+                : getString(R.string.edit_removed_many, undoSnapshots.size());
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(Ui.px(20), 0, Ui.px(10), 0);
+        bar.setBackground(new SurfaceDrawable(Theme.LEVEL_PANEL, Ui.px(26)));
+        bar.setElevation(Ui.px(20));
+
+        TextView lbl = new TextView(this);
+        lbl.setText(text);
+        Design.body(lbl, 15f, Theme.ink());
+        lbl.setMaxLines(1);
+        lbl.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(lbl, new LinearLayout.LayoutParams(0, Ui.px(60), 1f));
+
+        TextView undo = new TextView(this);
+        undo.setText(R.string.edit_undo);
+        Design.label(undo, 15f, Theme.accent());
+        undo.setGravity(Gravity.CENTER);
+        undo.setPadding(Ui.px(18), 0, Ui.px(18), 0);
+        undo.setBackground(Design.ripple(Design.roundRect(Theme.accentSoft(0x24), Ui.px(18)),
+                Ui.px(18), 0x22FFFFFF));
+        undo.setOnClickListener(v -> {
+            hideUndo(true);
+            restoreUndo();
+        });
+        Design.press(undo, 0.94f);
+        bar.addView(undo, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.px(44)));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Ui.px(560), Ui.px(60), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = Ui.px(isEditMode() ? 96 : 104);
+        dragLayer.addView(bar, lp);
+        bar.bringToFront();
+        bar.setAlpha(0f);
+        bar.setTranslationY(Ui.px(12));
+        bar.animate().alpha(1f).translationY(0f)
+                .setDuration(Design.DUR_BASE).setInterpolator(Design.easeOut()).start();
+        undoBar = bar;
+        // 计时刷新：token 使旧计时失效，新删除重开 4.2s 窗口
+        final int token = ++undoTimerToken;
+        main.postDelayed(() -> {
+            if (undoTimerToken == token && undoBar == bar) {
+                hideUndo(false);
+                undoSnapshots.clear();
+            }
+        }, 4200);
+    }
+
+    private void restoreUndo() {
+        if (undoSnapshots.isEmpty()) return;
+        int targetScreen = -1;
+        LauncherDb db = LauncherDb.get(this);
+        for (LauncherDb.Favorite f : undoSnapshots) {
+            db.insertFavorite(f);
+            targetScreen = Math.max(targetScreen, f.screen);
+        }
+        undoSnapshots.clear();
+        rebuildPages();
+        if (targetScreen >= 0 && targetScreen < workspace.pageCount()) {
+            workspace.snapToPage(targetScreen);
+        }
+    }
+
+    private void hideUndo(boolean animate) {
+        final View bar = undoBar;
+        undoBar = null;
+        if (bar == null) return;
+        if (!animate) {
+            if (bar.getParent() == dragLayer) dragLayer.removeView(bar);
+            return;
+        }
+        bar.animate().alpha(0f).translationY(Ui.px(10))
+                .setDuration(150).setInterpolator(Design.easeOut())
+                .withEndAction(() -> { if (bar.getParent() == dragLayer) dragLayer.removeView(bar); })
+                .start();
     }
 
     /** 添加组件至当前页首个空位（无空位自动新页） */
     public void addWidget(LauncherDb.Favorite f) {
-        int sx = Math.max(f.spanX, WidgetSpec.spanX(f.sizeMode));
-        int sy = Math.max(f.spanY, WidgetSpec.spanY(f.sizeMode));
+        // 状态轨是常驻 chrome，已不再作为可添加组件
+        if (f.widgetType == WidgetSpec.TYPE_STATUS) return;
+        int sx, sy;
+        if (f.itemType == 1) {
+            // 快捷方式：抽屉按 1×1 落库，桌面上按 2×1 呈现，避免名字挤在单格里
+            sx = Math.max(2, Math.min(GridGeometry.COLS, f.spanX));
+            sy = Math.max(1, Math.min(GridGeometry.ROWS, f.spanY));
+        } else {
+            sx = WidgetSpec.spanXFor(f.widgetType, f.sizeMode);
+            sy = WidgetSpec.spanYFor(f.widgetType, f.sizeMode);
+        }
         f.spanX = sx; f.spanY = sy;
         // 驾驶安全：单页可交互卡片 ≤8（超限自动新页）
         if (workspace.currentPage().getChildCount() >= 8) {
@@ -564,71 +1037,210 @@ public class HomeActivity extends Activity {
         attachCardInteractions(card, f);
         page.addView(card, new CellLayout.CellLayoutParams(f.cellX, f.cellY, f.spanX, f.spanY));
         page.rebuildOccupied();
-        if (editMode) setResizeHandles(true); // 新卡在编辑态下也需 ⤡ 手柄
+        if (isEditMode()) setResizeHandles(true); // 新卡在编辑态下也需操作层与拖拽回调
         if (pageIndicator != null) {
             pageIndicator.setPages(workspace.pageCount(), workspace.currentPageIndex(), p -> workspace.snapToPage(p));
         }
+        // 连续添加（M4）：记住刚添加的卡片，画廊关闭返回编辑态时脉冲指引视线
+        lastAddedCard = card;
         toast(getString(R.string.toast_added));
     }
 
-    /** 布局重置（P6；行驶中禁用） */
+    /** 从画廊返回编辑态：刚添加的卡片脉冲一次（scale 1→1.04→1），把视线引到落位处。 */
+    private void pulseLastAdded() {
+        final View card = lastAddedCard;
+        lastAddedCard = null;
+        if (card == null || card.getParent() == null) return;
+        card.animate().cancel();
+        card.animate().scaleX(1.04f).scaleY(1.04f)
+                .setDuration(200).setInterpolator(Design.easeOut())
+                .withEndAction(() -> card.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(220).setInterpolator(Design.easeOut()).start())
+                .start();
+    }
+
+    /** 布局重置（P6；行驶中禁用；二次确认，主流安全网）。重置后撤销队列作废。 */
     public void resetLayout() {
         if (DataHub.get().drivingLocked()) {
             toast(getString(R.string.toast_reset_disabled));
             return;
         }
-        LauncherDb.get(this).clearFavorites();
-        rebuildPages();
-        workspace.snapToPage(0);
-        workspace.persistAll();
-        toast(getString(R.string.toast_layout_reset));
+        GlassDialog.confirm(this, getString(R.string.reset_dialog_title),
+                getString(R.string.reset_dialog_msg),
+                getString(R.string.reset_dialog_ok), () -> {
+                    if (DataHub.get().drivingLocked()) {
+                        toast(getString(R.string.toast_reset_disabled));
+                        return;
+                    }
+                    closeOverlayNow();
+                    undoSnapshots.clear();
+                    hideUndo(false);
+                    LauncherDb.get(this).clearFavorites();
+                    rebuildPages();
+                    workspace.snapToPage(0);
+                    workspace.persistAll();
+                    toast(getString(R.string.toast_layout_reset));
+                });
     }
 
     // ================= 浮层 =================
 
     public void showAllApps() {
-        closeOverlay();
+        closeOverlayNow();
         currentOverlay = new com.janeluo.launcher.ui.AllAppsView(this);
         addOverlayAbove(currentOverlay);
+        OverlayAnim.in(currentOverlay);
     }
 
     public void showGallery() {
-        closeOverlay();
+        closeOverlayNow();
         currentOverlay = new com.janeluo.launcher.ui.GalleryView(this);
         addOverlayAbove(currentOverlay);
+        OverlayAnim.in(currentOverlay);
+    }
+
+    /** 数据探针（设置 → 数据探针）：打开即启动手机下载服务。 */
+    public void showProbe() {
+        closeOverlayNow();
+        currentOverlay = new com.janeluo.launcher.ui.probe.ProbePanel(this);
+        addOverlayAbove(currentOverlay);
+        OverlayAnim.in(currentOverlay);
     }
 
     public void showSettingsMenu() {
-        closeOverlay();
+        closeOverlayNow();
         com.janeluo.launcher.ui.SettingsMenu menu = new com.janeluo.launcher.ui.SettingsMenu(this);
+        // 设置项可能超过「状态栏底 ~ Dock 上方」：套一层 ScrollView，
+        // 避免原车 80px 状态栏把标题和首行盖住（emulator 24px 时仍完整显示）。
+        int sb = com.janeluo.launcher.util.SystemPanel.statusBarHeight(this);
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int maxH = Math.max(Ui.px(260), screenH - Ui.px(120) - (sb + Ui.px(8)));
+        menu.measure(View.MeasureSpec.makeMeasureSpec(Ui.px(380), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int contentH = menu.getMeasuredHeight();
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        android.graphics.drawable.Drawable bg = menu.getBackground();
+        menu.setBackground(null);
+        scroll.setBackground(bg);
+        scroll.setElevation(Ui.px(20));
+        menu.setElevation(0);
+        scroll.addView(menu, new android.widget.ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         FrameLayout scrim = new FrameLayout(this);
-        scrim.setBackgroundColor(0x22000000);
+        scrim.setBackgroundColor(0x88000000);
         scrim.setClickable(true);
         scrim.setOnClickListener(v -> closeOverlay());
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(Ui.px(360), ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.START | Gravity.BOTTOM);
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
+                Ui.px(380), Math.min(contentH, maxH), Gravity.START | Gravity.BOTTOM);
         mlp.leftMargin = Ui.px(48);
         mlp.bottomMargin = Ui.px(120);   // 页设计：卡片锚定左下、距屏底 120（底栏上方）
-        scrim.addView(menu, mlp);
+        scrim.addView(scroll, mlp);
         currentOverlay = scrim;
         dragLayer.addView(scrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(180).start();
+        OverlayAnim.in(scroll);
+    }
+
+    /**
+     * 切换桌面主题：0=自动（跟随大灯，无车灯信号时回落壁纸亮度）/1=浅色/2=深色。
+     * 持久化后广播主题事件，WidgetCard/Dock/状态轨各自热刷新。
+     */
+    public void setThemeMode(int mode) {
+        Theme.setOverride(mode);
+        Theme.saveOverride(this, mode);
+        EventCenter.sendEvent(EventConstant.EVENT_THEME_CHANGE);
     }
 
     public void showHvacPanel() {
-        closeOverlay();
+        closeOverlayNow();
         currentOverlay = new com.janeluo.launcher.ui.hvac.HvacPanelView(this);
         addOverlayAbove(currentOverlay);
     }
 
-    public void closeOverlay() {
+    /** 顶部下拉控制中心（亮度/音量/蓝牙/Wi-Fi/静音）。 */
+    public void showControlCenter() {
+        if (currentOverlay instanceof ControlCenterView) return;
+        if (isEditMode()) exitEdit(); // 控制中心是全局系统层，先收起编辑态，避免两层编辑 UI 叠在下面
+        closeOverlayNow();
+        currentOverlay = new ControlCenterView(this);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP);
+        lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
+        dragLayer.addView(currentOverlay, lp);
+        OverlayAnim.in(currentOverlay);
+    }
+
+    /**
+     * 顶部下拉：整条状态栏就是把手（v5）。
+     *
+     * 旧实现是一条浮在 y40 的 72×6 胶囊把手，视觉上把状态栏又往下压了一截；
+     * v5 状态栏贴顶后，把手由 StatusRailWidget 的整条下滑手势承担，
+     * 顶部不再有悬空元素。车机系统状态栏自己的手势仍然优先生效（系统窗口在应用之上）。
+     */
+    public void openTopPanel() { onPullDown(); }
+
+    /** 顶部下拉：系统通知栏 / 桌面控制中心。 */
+    private void onPullDown() {
+        boolean system = DataHub.get().pullSystemPanel();
+        L.i("pull down: systemPanel=" + system);
+        if (system) openSystemPanel();
+        else showControlCenter();
+    }
+
+    /** 系统通知栏：本车 GwmSystemUI 只认状态栏手势，SystemPanel 负责注入/退回标准 API。 */
+    public void openSystemPanel() {
+        if (isEditMode()) exitEdit();
+        closeOverlayNow();
+        com.janeluo.launcher.util.SystemPanel.open(this, opened -> {
+            if (!opened) toast("系统通知栏不可用，请从屏幕顶部下拉");
+        });
+    }
+
+    /** Dock 主页键：关浮层、退编辑、回第 1 页。 */
+    public void goHome() {
+        if (currentOverlay != null) closeOverlayNow();
+        if (isEditMode()) exitEdit();
+        if (workspace.currentPageIndex() != 0) workspace.snapToPage(0);
+    }
+
+    /** Dock 导航键：唤醒地图；失败才提示。 */
+    public void openNavi() {
+        if (!DataHub.get().navi().wakeMap()) toast("地图服务不可用");
+    }
+
+    /** Dock 音乐键：拉起当前/上次/任一媒体应用。 */
+    public void openMusic() {
+        DataHub.get().media().startMediaApp(this);
+    }
+
+    /** 关闭当前浮层（带 180ms 下沉淡出）。 */
+    public void closeOverlay() { closeOverlay(true); }
+
+    /** 立即移除浮层，用于「打开另一个浮层」的切换，避免新旧两层叠加。 */
+    public void closeOverlayNow() { closeOverlay(false); }
+
+    private void closeOverlay(boolean animate) {
         if (currentOverlay != null && currentOverlay != editOverlayView) {
-            dragLayer.removeView(currentOverlay);
+            final View v = currentOverlay;
             currentOverlay = null;
+            if (animate) {
+                OverlayAnim.out(v, () -> { if (v.getParent() == dragLayer) dragLayer.removeView(v); });
+            } else if (v.getParent() == dragLayer) {
+                dragLayer.removeView(v);
+            }
         }
-        if (editMode && editOverlayView != null && editOverlayView.getParent() == null) {
-            dragLayer.addView(editOverlayView, overlayParams(editOverlayView));
+        // 从画廊/抽屉返回编辑态：编辑条仍在，重新挂回 currentOverlay，避免返回键状态丢失
+        if (isEditMode() && editOverlayView != null) {
+            if (editOverlayView.getParent() == null) {
+                dragLayer.addView(editOverlayView, overlayParams(editOverlayView));
+            }
             currentOverlay = editOverlayView;
+            pulseLastAdded(); // 连续添加落位感知：返回即指引刚添加的卡片
         }
     }
 
@@ -645,13 +1257,14 @@ public class HomeActivity extends Activity {
             lp.leftMargin = Ui.px(48);
             lp.bottomMargin = Ui.px(120);
         } else if (v instanceof AllAppsView || v instanceof GalleryView
+                || v instanceof com.janeluo.launcher.ui.probe.ProbePanel
                 || v instanceof com.janeluo.launcher.ui.edit.EditOverlay) {
-            // 全屏浮层（P3/P5/编辑态）：y40..720，覆盖底栏（不覆盖状态栏）
+            // 全屏浮层（P3/P5/编辑态）：y10..720，覆盖底栏（系统状态栏已透明，桌面贴顶）
             lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP);
             lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
         } else {
-            // 编辑态/空调面板：内容区 y40..624，底部 Dock 保持可见
+            // 编辑态/空调面板：内容区 y10..624，底部 Dock 保持可见
             lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     dockTop() - Ui.px(GridGeometry.STATUS_SAFE), Gravity.TOP);
             lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
@@ -668,12 +1281,22 @@ public class HomeActivity extends Activity {
         startActivity(new Intent(this, com.janeluo.launcher.wallpaper.WallpaperPickerActivity.class));
     }
 
-    /** 切回灵控球（SYS-02）+ 800ms 无响应引导系统默认桌面 */
+    /** 切回灵控球（SYS-02）：清掉 opt-in，直接把系统首选 HOME 写回原桌面；写失败才引导系统选择器。 */
     public void switchBackToLingkongqiu() {
+        // 撤销首页空调组件登记（home_widget_hvac_create=1），把空调面板行为还给灵控球
+        com.janeluo.launcher.data.HvacWidgetBridge.setHomeWidgetActive(this, false);
         try {
+            com.janeluo.launcher.util.HomeSwitcher.setOptIn(this, false);
+            boolean ok = com.janeluo.launcher.util.HomeSwitcher
+                    .setDefault(this, com.janeluo.launcher.util.HomeSwitcher.lingkongqiu());
+            // 兼容场景启动器（原桌面靠这条广播感知 HOME 变化）
             Intent it = new Intent("com.gwm.app.gwmscenelauncher.CHANGE_HOME_COMPONENT");
-            it.putExtra("component", new ComponentNameShim().value());
+            it.putExtra("component", com.janeluo.launcher.util.HomeSwitcher.lingkongqiu());
             sendBroadcast(it);
+            if (ok) {
+                toast("已切回灵控球");
+                return;
+            }
             toast(getString(R.string.toast_switch_home_sent));
             main.postDelayed(() -> {
                 try {
@@ -687,25 +1310,25 @@ public class HomeActivity extends Activity {
         }
     }
 
-    private static final class ComponentNameShim {
-        android.content.ComponentName value() {
-            return new android.content.ComponentName("com.gwm.dynamiclauncher", "com.gwm.dynamiclauncher.ball.ball.DynamicLauncherActivity");
+    /** 设为默认桌面（设置菜单/首启引导共用）：直接写系统首选 HOME；被 ROM 拒绝时靠开机拉起兜底。 */
+    public void setAsDefaultHome() {
+        if (com.janeluo.launcher.util.HomeSwitcher.setSelfAsDefault(this)) {
+            toast("已设为默认桌面，下次开机直接进入");
+        } else {
+            // 部分 ROM 把 SET_PREFERRED_APPLICATIONS 只留给系统应用：偏好写不进去，
+            // 但开机时仍会把简洛桌面拉到前台，用户看到的就是「开机进入简洛桌面」。
+            toast("已开启开机自动进入简洛桌面");
         }
     }
 
     // ================= 首启引导 =================
 
     private void showFirstBootDialog() {
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle(R.string.first_boot_dialog)
-                .setPositiveButton(R.string.first_boot_ok, (d, w) -> {
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_HOME_SETTINGS));
-                    } catch (Throwable ignored) {}
-                    DataHub.get().markFirstBootDone();
-                })
-                .setNegativeButton(R.string.first_boot_no, (d, w) -> DataHub.get().markFirstBootDone())
-                .show();
+        DataHub.get().markFirstBootDone();
+        com.janeluo.launcher.util.HomeSwitcher.markAsked(this);
+        GlassDialog.confirm(this, getString(R.string.first_boot_dialog),
+                "将「简洛桌面」设为系统默认桌面，下次开机直接进入。",
+                getString(R.string.first_boot_ok), this::setAsDefaultHome);
     }
 
     // ================= Toast =================
@@ -757,28 +1380,88 @@ public class HomeActivity extends Activity {
 
     // ================= 生命周期 =================
 
-    /** 状态栏建议色（取色主色，按模式压暗） */
+    /**
+     * 系统状态栏透明（v5 edge-to-edge）：桌面整幅绘制到 y0，状态栏内容从约 y22 起。
+     * 原车 GwmSystemUI 的状态栏窗口本身是 TRANSLUCENT，透明色不会产生可见条带；
+     * 若保留不透明色，0..40 会形成一条压暗死区，正是"离顶部太高"的观感来源。
+     */
     private void applyStatusBarColor() {
         try {
-            getWindow().setStatusBarColor(Theme.statusBarColor(WallpaperLayer.sMainColor));
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
         } catch (Throwable ignored) {}
     }
 
     @Override protected void onResume() {
         super.onResume();
+        hideOriginalDock();
         applyStatusBarColor();
+        // 对齐灵控球 SceneManagerV3V3E.openHvacWindow：写 home_widget_hvac_create=2。
+        // 原车 GwmVehicle 在 FUNCTION_HVAC_HMI_DISPLAY=2（空调被写入）时读这个键：
+        // =2 且非息屏/TOD → 不拉原车空调面板；!=2 → 拉面板（实车 2026-11-11 实证）。
+        // 登记是「首页空调组件存在」语义，只在切回灵控球时撤销，onPause 不撤销。
+        com.janeluo.launcher.data.HvacWidgetBridge.setHomeWidgetActive(this, true);
         EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE);
     }
 
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 从其它应用/弹窗返回时系统会恢复导航栏，重新隐藏
+        if (hasFocus) hideOriginalDock();
+    }
+
+    /**
+     * 隐藏原车左侧 dock：SystemUI 的 SideMenuManger 以 TYPE_NAVIGATION_BAR 窗口绘制
+     * （100dp 全高，车辆/导航/音乐/全部应用四键）。请求隐藏导航栏即可让系统收起它；
+     * 不加 SYSTEM_UI_FLAG_FULLSCREEN，顶部状态栏保持可见。
+     * LAYOUT_* 让本窗口按 1920×720 全幅绘制，不被 dock 宽度挤压。
+     */
+    private void hideOriginalDock() {
+        try {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+        } catch (Throwable t) {
+            L.w("hide original dock: " + t.getMessage());
+        }
+    }
+
     @Override protected void onDestroy() {
+        if (editController != null) editController.destroy(); // 注销车速事件订阅（驾驶锁动态中断）
+        try { unregisterReceiver(debugDragReceiver); } catch (Throwable ignored) {}
         EventCenter.unregister(systemEvents);
         super.onDestroy();
     }
 
     @Override public void onBackPressed() {
-        if (editMode) { exitEdit(); return; }
-        if (currentOverlay != null) { closeOverlay(); return; }
+        // 先关最上层浮层（编辑态内的画廊/抽屉 → 回到编辑），再退编辑，最后才是 HOME 不退出
+        if (currentOverlay != null && currentOverlay != editOverlayView) { closeOverlay(); return; }
+        if (isEditMode()) { exitEdit(); return; }
         // HOME 不退出
+    }
+
+    /** BACK 在 Activity 层统一收口：避免 GridView/输入框等子 View 吞掉返回键。 */
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP) onBackPressed();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && Intent.ACTION_MAIN.equals(intent.getAction())) {
+            handleHomeIntent();
+        }
+    }
+
+    /** HOME 键语义：关浮层 → 退编辑 → 回第 1 页。 */
+    private void handleHomeIntent() {
+        if (currentOverlay != null) closeOverlayNow();
+        if (isEditMode()) exitEdit();
+        if (workspace.currentPageIndex() != 0) workspace.snapToPage(0);
     }
 
     public Workspace workspace() { return workspace; }

@@ -70,9 +70,19 @@ public class WallpaperLayer extends View {
         invalidate();
     }
 
+    /** 编辑态 10% 暗化遮罩强度 0..1（淡入淡出，替代原瞬时切换的进出跳变） */
+    private float editDimAlpha = 0f;
+
     public void setEditDim(boolean on) {
         editDim = on;
-        invalidate();
+        android.animation.ValueAnimator va = android.animation.ValueAnimator
+                .ofFloat(editDimAlpha, on ? 1f : 0f);
+        va.setDuration(200);
+        va.addUpdateListener(a -> {
+            editDimAlpha = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        va.start();
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -101,8 +111,9 @@ public class WallpaperLayer extends View {
             canvas.drawBitmap(current, x, y, paint);
         }
         paint.setAlpha(255);
-        if (editDim) {
-            dim.setColor(0x1A000000);
+        if (editDimAlpha > 0f) {
+            dim.setColor(0xFF000000);
+            dim.setAlpha((int) (255 * 0.10f * editDimAlpha)); // 编辑态 10% 压暗（可渐变）
             canvas.drawRect(0, 0, w, h, dim);
         }
     }

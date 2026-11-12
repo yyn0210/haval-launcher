@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.janeluo.launcher.data.adapter.AptivHvacClient;
 import com.janeluo.launcher.data.adapter.GwmAdapterClient;
 import com.janeluo.launcher.util.L;
 
@@ -16,11 +17,15 @@ import com.janeluo.launcher.util.L;
 public class HvacBridge {
     private final Context ctx;
     private final GwmAdapterClient client = GwmAdapterClient.getInstance();
+    private final AptivHvacClient aptiv = AptivHvacClient.get();
     private final Handler main = new Handler(Looper.getMainLooper());
     protected volatile boolean demo;
     private volatile boolean started;
 
     // car.hvac.* 键（CTL-04 + §7.1）
+    /** 空调系统总开关（功能 7；V3 语义即 car.hvac.power_mode / 事件 10007） */
+    public static final String K_HVAC_ON = "car.hvac.hvac_on";
+    /** A/C 压缩机开关（功能 2；只影响 A/C 按钮本身，不决定其余控件可用性） */
     public static final String K_POWER = "car.hvac.power_mode";
     public static final String K_FAN = "car.hvac.fan_speed";
     public static final String K_DRIVER_TEMP = "car.hvac.driver_temperature_stepless";
@@ -29,6 +34,8 @@ public class HvacBridge {
     public static final String K_REAR_DEFROST = "car.hvac.rear_defrost";
     public static final String K_CYCLE = "car.hvac.cycle_mode";
     public static final String K_AQS = "car.hvac.aqs_enable";
+    /** 双区同步（UI 概念）：1=同步（单区） 0=分区（双区） */
+    public static final String K_DUAL = "car.hvac.dual_sync";
     public static final String K_SEAT_HEAT_D = "car.comfort_setting.driver_seat_heat_level";
     public static final String K_SEAT_HEAT_P = "car.comfort_setting.passenger_seat_heat_level";
     public static final String K_SEAT_VENT_D = "car.comfort_setting.driver_seat_ventilation_level";
@@ -47,6 +54,12 @@ public class HvacBridge {
     public void start() {
         if (started) return;
         started = true;
+        // Aptiv 优先源：实车无 GwmAdapter 时由 AptivCarHvac 接管读写
+        aptiv.attach(ctx);
+        aptiv.setListener(this::onAptivSnapshot);
+        aptiv.setAvailabilityListener(this::onAptivAvailable);
+        aptiv.start();
+        // adapter 保留为兜底源
         client.registerDataChangeListener(KEYS, new GwmAdapterClient.DataChangeListener() {
             @Override public void onChanged(String key, String value) { onReadBack(key, value); }
             @Override public void onChanged(String key, String value, android.os.Bundle b) { onReadBack(key, value); }
@@ -57,6 +70,8 @@ public class HvacBridge {
                 if (values[i] != null) onReadBack(KEYS[i], values[i]);
             }
         }
+        updateSupported();
+        refresh();
     }
 
     public void setDemo(boolean d) {
@@ -64,11 +79,101 @@ public class HvacBridge {
         if (d) {
             DataHub.get().hvac.supported = true;
             pushAll();
+        } else {
+            updateSupported();
+            refresh();
         }
     }
 
     public boolean realAvailable() {
-        return GwmAdapterClient.getInstance().isServiceConnected();
+        return aptiv.available() || GwmAdapterClient.getInstance().isServiceConnected();
+    }
+
+    /** 源可用性 → supported（UI 据此判断是否可操作） */
+    private void updateSupported() {
+        DataHub.get().hvac.supported = demo || aptiv.available() || client.isServiceConnected();
+    }
+
+    /** 主动刷新当前源（启动/源切换/写入后） */
+    public void refresh() {
+        if (aptiv.available()) {
+            AptivHvacClient.Snapshot s = aptiv.lastSnapshot();
+            if (s != null) applySnapshot(s);
+            else aptiv.kick();
+            return;
+        }
+        String[] values = client.getData(KEYS);
+        if (values != null) {
+            for (int i = 0; i < KEYS.length && i < values.length; i++) {
+                if (values[i] != null) applyWrite(KEYS[i], values[i]);
+            }
+            pushAll();
+        }
+        updateSupported();
+    }
+
+    private void onAptivAvailable() {
+        // 源可用性变化会影响 demoActive（演示→真实），统一走一次源重装配
+        DataHub.get().applySourceMode();
+        updateSupported();
+        aptiv.kick();
+    }
+
+    private void onAptivSnapshot(AptivHvacClient.Snapshot s) {
+        if (s == null || !s.valid) return;
+        updateSupported();
+        applySnapshot(s);
+    }
+
+    /** Aptiv 快照 → HvacState；pending 中的键不覆盖，避免写入期间被旧值闪回 */
+    private void applySnapshot(AptivHvacClient.Snapshot s) {
+        HvacState st = DataHub.get().hvac;
+        String pending = st.pendingKey;
+        boolean changed = false;
+        if (s.hvacOnValid && !K_HVAC_ON.equals(pending) && st.hvacOn != s.hvacOn) {
+            st.hvacOn = s.hvacOn;
+            changed = true;
+        }
+        if (s.acOnValid && !K_POWER.equals(pending) && st.acOn != s.acOn) { st.acOn = s.acOn; changed = true; }
+        if (s.driverTempValid && !K_DRIVER_TEMP.equals(pending) && st.driverTemp != s.driverTemp) {
+            st.driverTemp = s.driverTemp;
+            changed = true;
+        }
+        if (s.passTempValid && !K_PASS_TEMP.equals(pending) && st.passTemp != s.passTemp) {
+            st.passTemp = s.passTemp;
+            changed = true;
+        }
+        if (s.fanValid && !K_FAN.equals(pending) && st.fanSpeed != s.fan) { st.fanSpeed = s.fan; changed = true; }
+        if (s.cycleValid && !K_CYCLE.equals(pending) && st.cycle != s.cycle) { st.cycle = s.cycle; changed = true; }
+        if (s.frontDefrostValid && !K_FRONT_DEFROST.equals(pending) && st.frontDefrost != s.frontDefrost) {
+            st.frontDefrost = s.frontDefrost;
+            changed = true;
+        }
+        if (s.rearDefrostValid && !K_REAR_DEFROST.equals(pending) && st.rearDefrost != s.rearDefrost) {
+            st.rearDefrost = s.rearDefrost;
+            changed = true;
+        }
+        if (s.dualZoneValid && !K_DUAL.equals(pending) && st.dualSync != !s.dualZone) {
+            st.dualSync = !s.dualZone;
+            changed = true;
+        }
+        if (s.seatHeatDValid && !K_SEAT_HEAT_D.equals(pending) && st.seatHeatDriver != s.seatHeatD) {
+            st.seatHeatDriver = s.seatHeatD;
+            changed = true;
+        }
+        if (s.seatHeatPValid && !K_SEAT_HEAT_P.equals(pending) && st.seatHeatPass != s.seatHeatP) {
+            st.seatHeatPass = s.seatHeatP;
+            changed = true;
+        }
+        if (s.seatVentDValid && !K_SEAT_VENT_D.equals(pending) && st.seatVentDriver != s.seatVentD) {
+            st.seatVentDriver = s.seatVentD;
+            changed = true;
+        }
+        if (s.seatVentPValid && !K_SEAT_VENT_P.equals(pending) && st.seatVentPass != s.seatVentP) {
+            st.seatVentPass = s.seatVentP;
+            changed = true;
+        }
+        if (changed) pushAll();
     }
 
     // ================= 写入（读取-回读-确认闭环） =================
@@ -76,30 +181,91 @@ public class HvacBridge {
     /** 通用写入请求：进入 pending → setData → 轮询回读 → 确认/回弹 */
     public void request(String key, String writeValue, Runnable confirmed) {
         HvacState st = DataHub.get().hvac;
-        if (!st.supported) return;
-        // A/C 关闭时仅允许 A/C 总开关（设置入口在 UI 层深链，不经此通道）
-        if (!K_POWER.equals(key) && !st.acOn) return;
+        if (!st.supported) { toastUnavailable(); return; }
         st.pendingKey = key;
         st.pendingSinceMs = System.currentTimeMillis();
         pushAll(); // 立即推送，双层显示「写入中…」loading
-        boolean ok;
-        if (demo || !client.isServiceConnected()) {
-            // 演示路径：模拟回读（≥300ms 后确认），闭环节奏一致
-            ok = true;
-        } else {
-            ok = client.setData(key, writeValue);
+
+        // 1) Aptiv 优先
+        if (aptiv.available()) {
+            final String expected = AptivHvacClient.expectedValue(key, writeValue);
+            aptiv.write(key, writeValue, ok -> {
+                if (ok) {
+                    pollAptivConfirm(key, expected, confirmed, 0);
+                } else if (client.isServiceConnected()) {
+                    writeViaAdapter(key, writeValue, confirmed);
+                } else {
+                    L.w("hvac write failed on aptiv, no adapter: " + key);
+                    toastWriteFailed();
+                    bounce(key);
+                }
+            });
+            return;
         }
-        if (!ok) { bounce(key); return; }
-        final long start = st.pendingSinceMs;
-        final String v = writeValue;
-        pollConfirm(key, v, confirmed, 0, start);
+
+        // 2) 演示 / adapter 兜底
+        if (demo) {
+            pollConfirm(key, writeValue, confirmed, 0, st.pendingSinceMs);
+            return;
+        }
+        if (!client.isServiceConnected()) {
+            // 实车无任何可用源：不得按演示逻辑假确认（否则 UI 变了、车没变）
+            L.w("hvac write skipped, no source: " + key);
+            toastUnavailable();
+            bounce(key);
+            return;
+        }
+        writeViaAdapter(key, writeValue, confirmed);
+    }
+
+    /** adapter 兜底写入 → 200ms 轮询回读确认 */
+    private void writeViaAdapter(String key, String writeValue, Runnable confirmed) {
+        HvacState st = DataHub.get().hvac;
+        boolean ok = client.setData(key, writeValue);
+        if (!ok) {
+            L.w("hvac adapter write rejected: " + key);
+            toastWriteFailed();
+            bounce(key);
+            return;
+        }
+        pollConfirm(key, writeValue, confirmed, 0, st.pendingSinceMs);
+    }
+
+    /** Aptiv 写入后的回读确认（200ms × 8） */
+    private void pollAptivConfirm(String key, String expected, Runnable confirmed, int attempt) {
+        if (!key.equals(DataHub.get().hvac.pendingKey)) return; // 已被更新的写入取代
+        if (attempt > 15) {
+            L.w("aptiv hvac confirm timeout: " + key + " expected=" + expected);
+            toastWriteFailed();
+            bounce(key);
+            return;
+        }
+        main.postDelayed(() -> aptiv.readNow(key, actual -> {
+            if (expected.equals(actual)) {
+                applyWrite(key, expected);
+                finishPending(key, confirmed);
+            } else {
+                pollAptivConfirm(key, expected, confirmed, attempt + 1);
+            }
+        }), POLL_INTERVAL_MS);
+    }
+
+    private void toastUnavailable() {
+        EventCenter.sendEvent(EventConstant.EVENT_TOAST,
+                ctx.getString(com.janeluo.launcher.R.string.toast_car_service_unavailable));
+    }
+
+    private void toastWriteFailed() {
+        EventCenter.sendEvent(EventConstant.EVENT_TOAST,
+                ctx.getString(com.janeluo.launcher.R.string.toast_hvac_write_failed));
     }
 
     private void pollConfirm(final String key, final String expected, final Runnable confirmed, final int attempt, final long startMs) {
-        if (attempt > 8) { bounce(key); return; }
+        if (!key.equals(DataHub.get().hvac.pendingKey)) return; // 已被更新的写入取代
+        if (attempt > 15) { bounce(key); return; }
         main.postDelayed(() -> {
-            // 演示路径：无真实回读，直接确认
-            if (demo || !client.isServiceConnected()) {
+            // 演示路径：无真实回读，直接确认；真实路径必须回读一致
+            if (demo) {
                 applyWrite(key, expected);
                 finishPending(key, confirmed);
                 return;
@@ -130,6 +296,13 @@ public class HvacBridge {
         HvacState st = DataHub.get().hvac;
         main.postDelayed(() -> {
             st.pendingKey = null;
+            if (aptiv.available()) {
+                aptiv.readNow(key, v -> {
+                    if (v != null) applyWrite(key, v);
+                    pushAll();
+                });
+                return;
+            }
             String read = client.getData(key);
             if (read != null) onReadBack(key, read);
             pushAll();
@@ -140,6 +313,7 @@ public class HvacBridge {
     private void applyWrite(String key, String v) {
         HvacState st = DataHub.get().hvac;
         switch (key) {
+            case K_HVAC_ON: st.hvacOn = "1".equals(v); break;
             case K_POWER: st.acOn = "1".equals(v); break;
             case K_FAN: st.fanSpeed = clampInt(v, 1, 7); break;
             case K_DRIVER_TEMP: st.driverTemp = clampTemp(v); break;
@@ -147,6 +321,7 @@ public class HvacBridge {
             case K_FRONT_DEFROST: st.frontDefrost = "1".equals(v); if (st.frontDefrost) st.rearDefrost = false; break;
             case K_REAR_DEFROST: st.rearDefrost = "1".equals(v); if (st.rearDefrost) st.frontDefrost = false; break;
             case K_CYCLE: st.cycle = clampInt(v, 0, 2); break;
+            case K_DUAL: st.dualSync = "1".equals(v); break;
             case K_SEAT_HEAT_D: st.seatHeatDriver = clampInt(v, 0, 3); break;
             case K_SEAT_HEAT_P: st.seatHeatPass = clampInt(v, 0, 3); break;
             case K_SEAT_VENT_D: st.seatVentDriver = clampInt(v, 0, 3); break;
@@ -158,6 +333,7 @@ public class HvacBridge {
     /** 订阅回读：真实键值推送（任何来源的变更都同步到双层） */
     protected void onReadBack(String key, String value) {
         if (key == null || value == null) return;
+        if (aptiv.available()) return; // Aptiv 优先，adapter 回调不覆盖
         applyWrite(key, value);
         if (DataHub.get().hvac.pendingKey == null) pushAll();
     }
@@ -165,6 +341,8 @@ public class HvacBridge {
     // ================= 便捷操作 API（Dock 条 + P7 面板共用） =================
 
     public void setAcOn(boolean on) { request(K_POWER, on ? "1" : "0", null); }
+    /** 空调系统总开关（与灵控球 HvacPower 一致；普通 UI 不直接使用，写入前会自动上电） */
+    public void setHvacOn(boolean on) { request(K_HVAC_ON, on ? "1" : "0", null); }
     public void setDriverTemp(float t) {
         t = Math.max(HvacState.TEMP_MIN, Math.min(HvacState.TEMP_MAX, t));
         request(K_DRIVER_TEMP, formatTemp(t), null);
@@ -185,13 +363,14 @@ public class HvacBridge {
         if (DataHub.get().hvac.dualSync) setDriverTemp(nt);
     }
     public void stepFan(int delta) { int n = DataHub.get().hvac.fanSpeed + delta; n = Math.max(1, Math.min(7, n)); request(K_FAN, String.valueOf(n), null); }
-    public void toggleFrontDefrost() { boolean n = !DataHub.get().hvac.frontDefrost; request(K_FRONT_DEFROST, n ? "1" : "0", null); if (n) request(K_REAR_DEFROST, "0", null); }
-    public void toggleRearDefrost() { boolean n = !DataHub.get().hvac.rearDefrost; request(K_REAR_DEFROST, n ? "1" : "0", null); if (n) request(K_FRONT_DEFROST, "0", null); }
+    public void toggleFrontDefrost() { boolean n = !DataHub.get().hvac.frontDefrost; request(K_FRONT_DEFROST, n ? "1" : "0", null); }
+    public void toggleRearDefrost() { boolean n = !DataHub.get().hvac.rearDefrost; request(K_REAR_DEFROST, n ? "1" : "0", null); }
     public void setSeatHeat(int zone, int level) { request(zone == 0 ? K_SEAT_HEAT_D : K_SEAT_HEAT_P, String.valueOf(level), null); }
     public void setSeatVent(int zone, int level) { request(zone == 0 ? K_SEAT_VENT_D : K_SEAT_VENT_P, String.valueOf(level), null); }
     /** 内循环→外循环→自动 AQS 三态循环 */
     public void cycleToggle() { int n = (DataHub.get().hvac.cycle + 1) % 3; request(K_CYCLE, String.valueOf(n), null); }
-    public void setSync(boolean on) { DataHub.get().hvac.dualSync = on; pushAll(); }
+    /** 双区同步（写入功能通道 5：单区/双区） */
+    public void setSync(boolean on) { request(K_DUAL, on ? "1" : "0", null); }
 
     private void pushAll() {
         EventCenter.sendEvent(EventConstant.V3_HVAC_POWER, DataHub.get().hvac);

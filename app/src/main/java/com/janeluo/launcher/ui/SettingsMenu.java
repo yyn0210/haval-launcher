@@ -1,37 +1,61 @@
 package com.janeluo.launcher.ui;
 
 import android.content.Context;
-import android.graphics.Color;
+import android.net.wifi.WifiManager;
 import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import com.janeluo.launcher.R;
 import com.janeluo.launcher.data.DataHub;
+import com.janeluo.launcher.data.adapter.AdbWifiClient;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * 桌面设置菜单（P6，Dock ⋯ 弹出 360px 宽卡片）：
- * 「切换回灵控球」（CHANGE_HOME_COMPONENT，无响应 800ms 引导系统默认桌面）、「演示模式」开关（默认关）、
- * 「布局重置」（行驶中禁用）、「关于」。
+ * 桌面设置菜单（P6，2026-11-06 重构）：360px 玻璃面板，图标 + 文案 + 尾部状态。
+ * 演示模式用「开/关」胶囊代替系统 Switch，整行可点；行驶锁只置灰必要项。
  */
 public class SettingsMenu extends LinearLayout
         implements com.janeluo.launcher.data.EventCenter.EventInterface {
     private final HomeActivity home;
-    private TextView switchHomeItem, resetItem;
+    private View switchHomeItem, resetItem, editItem;
+    private TextView demoTrailing;
+    private TextView pullTrailing;
+    private TextView themeTrailing;
+    private TextView adbTrailing;
+    private boolean demo;
 
     public SettingsMenu(HomeActivity home) {
         super(home);
         this.home = home;
         setOrientation(VERTICAL);
-        int pad = Ui.px(16);
-        setPadding(pad, pad, pad, pad);
-        setBackgroundResource(R.drawable.bg_panel);
-        setElevation(Ui.px(24));
+        setPadding(Ui.px(12), Ui.px(10), Ui.px(12), Ui.px(12));
+        setBackground(new SurfaceDrawable(Theme.LEVEL_PANEL, Ui.px(24)));
+        setElevation(Ui.px(20));
+        demo = DataHub.get().demoMode();
 
-        switchHomeItem = menu(R.string.menu_switch_home, v -> {
+        TextView title = new TextView(home);
+        title.setText("桌面设置");
+        Design.label(title, 14f, Theme.inkTertiary());
+        title.setPadding(Ui.px(14), Ui.px(8), Ui.px(14), Ui.px(8));
+        addView(title);
+
+        // 默认桌面：与灵控球一致——点一下直接写系统首选 HOME，不再只打开系统设置
+        row(Icons.HOME, "设为默认桌面", chevron(), v -> {
+            home.closeOverlayNow();
+            home.setAsDefaultHome();
+        });
+        addDivider();
+
+        switchHomeItem = row(Icons.HOME, home.getString(R.string.menu_switch_home), chevron(), v -> {
             if (DataHub.get().drivingLocked()) {
                 home.toast(home.getString(R.string.toast_driving_lock));
                 return;
@@ -40,45 +64,205 @@ public class SettingsMenu extends LinearLayout
             home.closeOverlay();
         });
 
-        // 演示模式开关
-        LinearLayout demoRow = new LinearLayout(getContext());
-        demoRow.setOrientation(HORIZONTAL);
-        demoRow.setGravity(Gravity.CENTER_VERTICAL);
-        demoRow.setPadding(0, Ui.px(20), 0, Ui.px(20));
-        TextView demoLabel = new TextView(getContext());
-        demoLabel.setText(R.string.menu_demo_mode);
-        demoLabel.setTextColor(Theme.onDarkPrimary());
-        demoLabel.setTextSize(Theme.T_MAIN * Ui.scale);
-        demoLabel.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        Switch demoSwitch = new Switch(getContext());
-        demoSwitch.setMinWidth(Ui.px(72));
-        demoSwitch.setMinHeight(Ui.px(72));
-        demoSwitch.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.px(72)));
-        demoSwitch.setChecked(DataHub.get().demoMode());
-        demoSwitch.setOnCheckedChangeListener((b, checked) -> {
-            DataHub.get().setDemoMode(checked);
-            home.toast(home.getString(checked ? R.string.toast_demo_on : R.string.toast_demo_off));
+        editItem = row(Icons.EDIT, "编辑桌面", chevron(), v -> {
+            home.closeOverlayNow();
+            home.tryEnterEdit();
         });
-        demoRow.addView(demoLabel);
-        demoRow.addView(demoSwitch);
+        addDivider();
+
+        // 下拉通知栏：系统默认（GwmSystemUI）/ 桌面控制中心
+        LinearLayout pullRow = rowBase(Icons.BELL, "下拉通知栏");
+        pullTrailing = new TextView(home);
+        Design.label(pullTrailing, 12f, Theme.accent());
+        pullTrailing.setPadding(Ui.px(12), Ui.px(5), Ui.px(12), Ui.px(5));
+        addRowTrailing(pullRow, pullTrailing);
+        pullRow.setOnClickListener(v -> {
+            boolean system = !DataHub.get().pullSystemPanel();
+            DataHub.get().setPullSystemPanel(system);
+            home.toast("下拉通知栏：" + (system ? "系统默认" : "桌面控制中心"));
+            renderPullPanel();
+        });
+        addView(pullRow);
+        addDivider();
+
+        // 桌面主题：浅色 / 深色 / 自动（自动跟随大灯，与灵控球一致）
+        LinearLayout themeRow = rowBase(Icons.SUN, "桌面主题");
+        themeTrailing = new TextView(home);
+        Design.label(themeTrailing, 12f, Theme.accent());
+        themeTrailing.setPadding(Ui.px(12), Ui.px(5), Ui.px(12), Ui.px(5));
+        addRowTrailing(themeRow, themeTrailing);
+        themeRow.setOnClickListener(v -> showThemePicker());
+        addView(themeRow);
+        addDivider();
+
+        LinearLayout demoRow = rowBase(Icons.GAUGE, home.getString(R.string.menu_demo_mode));
+        demoTrailing = new TextView(home);
+        Design.label(demoTrailing, 12f, Theme.accent());
+        demoTrailing.setPadding(Ui.px(12), Ui.px(5), Ui.px(12), Ui.px(5));
+        addRowTrailing(demoRow, demoTrailing);
+        demoRow.setOnClickListener(v -> {
+            demo = !demo;
+            DataHub.get().setDemoMode(demo);
+            home.toast(home.getString(demo ? R.string.toast_demo_on : R.string.toast_demo_off));
+            renderDemo();
+        });
         addView(demoRow);
+        addDivider();
 
-        resetItem = menu(R.string.menu_reset_layout, v -> {
-            home.resetLayout();
-        });
-
-        menu(R.string.menu_about, v -> showAbout());
-
-        // 壁纸设置入口（P4）
-        menuLabel("更换壁纸", v -> {
+        resetItem = row(Icons.REFRESH, home.getString(R.string.menu_reset_layout), null, v -> home.resetLayout());
+        addDivider();
+        row(Icons.IMAGE, "更换壁纸", chevron(), v -> {
             home.closeOverlay();
             home.openWallpaperPicker();
         });
+        addDivider();
 
-        setMinimumWidth(Ui.px(360));
+        // WiFi ADB 调试：走 aptiv.system 的 SettingFactoryUSBMode(2)，一键让 adbd 监听 5555
+        LinearLayout adbRow = rowBase(Icons.WIFI, "WiFi ADB 调试");
+        adbTrailing = new TextView(home);
+        Design.label(adbTrailing, 12f, Theme.accent());
+        adbTrailing.setPadding(Ui.px(12), Ui.px(5), Ui.px(12), Ui.px(5));
+        addRowTrailing(adbRow, adbTrailing);
+        adbRow.setOnClickListener(v -> enableWifiAdb());
+        addView(adbRow);
+        addDivider();
+        // 数据探针：实车联调快照 + 事件/日志 + 手机扫码下载
+        row(Icons.PROBE, "数据探针", chevron(), v -> {
+            home.closeOverlayNow();
+            home.showProbe();
+        });
+        addDivider();
+        row(Icons.INFO, home.getString(R.string.menu_about), chevron(), v -> showAbout());
+
+        setMinimumWidth(Ui.px(380));
         setClickable(true);
+        renderDemo();
+        renderPullPanel();
+        renderTheme();
+        renderWifiAdb();
         refreshDrivingLock();
+    }
+
+    private TextView chevron() {
+        TextView t = new TextView(getContext());
+        t.setText("›");
+        Design.body(t, 20f, Theme.inkTertiary());
+        return t;
+    }
+
+    private LinearLayout row(String icon, String label, View trailing, OnClickListener l) {
+        LinearLayout row = rowBase(icon, label);
+        if (trailing != null) addRowTrailing(row, trailing);
+        row.setOnClickListener(l);
+        addView(row);
+        return row;
+    }
+
+    private LinearLayout rowBase(String icon, String label) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.px(10), 0, Ui.px(10), 0);
+        row.setMinimumHeight(Ui.px(68));
+        row.setBackground(Design.ripple(Design.roundRect(0x00000000, Ui.px(16)),
+                Ui.px(16), 0x14FFFFFF));
+
+        FrameLayout chip = new FrameLayout(getContext());
+        chip.setBackground(Design.roundRect(0x1AFFFFFF, Ui.px(17)));
+        row.addView(chip, new LinearLayout.LayoutParams(Ui.px(36), Ui.px(36)));
+        IconView iv = new IconView(getContext());
+        iv.icon(icon).stroke(1.7f).color(Theme.accent()).iconScale(0.52f);
+        chip.addView(iv, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        TextView t = new TextView(getContext());
+        t.setText(label);
+        Design.body(t, 17f, Theme.ink());
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Ui.px(12);
+        row.addView(t, tlp);
+        Design.press(row, 0.985f);
+        return row;
+    }
+
+    private void addRowTrailing(LinearLayout row, View trailing) {
+        row.addView(trailing, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addDivider() {
+        View d = new View(getContext());
+        d.setBackgroundColor(Theme.surfaceBorder());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Math.max(1, Ui.px(1)));
+        lp.leftMargin = Ui.px(56);
+        lp.rightMargin = Ui.px(10);
+        addView(d, lp);
+    }
+
+    private void renderDemo() {
+        demoTrailing.setText(demo ? "已开启" : "已关闭");
+        demoTrailing.setTextColor(demo ? Theme.accent() : Theme.inkTertiary());
+        demoTrailing.setBackground(Design.roundRect(
+                demo ? Theme.accentSoft(0x2A) : Theme.chipBg(), Ui.px(11)));
+    }
+
+    private void renderPullPanel() {
+        boolean system = DataHub.get().pullSystemPanel();
+        pullTrailing.setText(system ? "系统默认" : "控制中心");
+        pullTrailing.setTextColor(system ? Theme.accent() : Theme.inkTertiary());
+        pullTrailing.setBackground(Design.roundRect(
+                system ? Theme.accentSoft(0x2A) : Theme.chipBg(), Ui.px(11)));
+    }
+
+    private void showThemePicker() {
+        String[] labels = {"自动（跟随大灯）", "浅色", "深色"};
+        final int cur = Theme.override();
+        GlassDialog.menu(getContext(), "桌面主题", labels, cur, which -> {
+            home.closeOverlayNow();
+            home.setThemeMode(which);
+            home.toast("桌面主题：" + (which == Theme.MODE_LIGHT ? "浅色"
+                    : which == Theme.MODE_DARK ? "深色" : "自动"));
+        });
+    }
+
+    private void renderTheme() {
+        int mode = Theme.override();
+        themeTrailing.setText(mode == Theme.MODE_LIGHT ? "浅色"
+                : mode == Theme.MODE_DARK ? "深色" : "自动");
+        themeTrailing.setTextColor(Theme.accent());
+        themeTrailing.setBackground(Design.roundRect(Theme.accentSoft(0x2A), Ui.px(11)));
+    }
+
+    private void enableWifiAdb() {
+        if (!AdbWifiClient.available()) {
+            L.w("wifi adb: aptiv.system unavailable");
+            home.toast("当前车机不支持 WiFi ADB 快捷开启");
+            renderWifiAdb();
+            return;
+        }
+        if (!AdbWifiClient.enable()) {
+            home.toast("WiFi ADB 开启失败，请检查车机服务");
+            renderWifiAdb();
+            return;
+        }
+        WifiManager wm = (WifiManager) home.getApplicationContext()
+                .getSystemService(Context.WIFI_SERVICE);
+        String ip = AdbWifiClient.localIpv4(wm);
+        home.toast(ip != null
+                ? "WiFi ADB 已开启 · " + ip + ":" + AdbWifiClient.PORT
+                : "WiFi ADB 已开启 · 端口 " + AdbWifiClient.PORT);
+        renderWifiAdb();
+    }
+
+    private void renderWifiAdb() {
+        boolean supported = AdbWifiClient.available();
+        boolean on = supported && AdbWifiClient.configured();
+        adbTrailing.setText(!supported ? "不可用" : on ? "已开启" : "一键开启");
+        adbTrailing.setTextColor(supported ? Theme.accent() : Theme.inkTertiary());
+        adbTrailing.setBackground(Design.roundRect(
+                supported ? Theme.accentSoft(0x2A) : Theme.chipBg(), Ui.px(11)));
     }
 
     @Override public int[] getAcceptIds() {
@@ -87,11 +271,11 @@ public class SettingsMenu extends LinearLayout
 
     @Override public void onReceive(com.janeluo.launcher.data.EventCenter.Event e) { refreshDrivingLock(); }
 
-    /** 行驶锁：布局重置 / 切换回灵控球 置灰（点击仍 Toast 提示） */
     private void refreshDrivingLock() {
         float alpha = DataHub.get().drivingLocked() ? 0.38f : 1f;
         if (switchHomeItem != null) switchHomeItem.setAlpha(alpha);
         if (resetItem != null) resetItem.setAlpha(alpha);
+        if (editItem != null) editItem.setAlpha(alpha);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -105,38 +289,9 @@ public class SettingsMenu extends LinearLayout
         super.onDetachedFromWindow();
     }
 
-    private TextView menu(int res, OnClickListener l) {
-        TextView t = new TextView(getContext());
-        t.setText(res);
-        t.setTextColor(Theme.onDarkPrimary());
-        t.setTextSize(Theme.T_MAIN * Ui.scale);
-        t.setPadding(0, Ui.px(20), 0, Ui.px(20));
-        t.setMinimumHeight(Ui.px(72));
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setOnClickListener(l);
-        addView(t);
-        return t;
-    }
-
-    private void menuLabel(String label, OnClickListener l) {
-        TextView t = new TextView(getContext());
-        t.setText(label);
-        t.setTextColor(Theme.onDarkPrimary());
-        t.setTextSize(Theme.T_MAIN * Ui.scale);
-        t.setPadding(0, Ui.px(20), 0, Ui.px(20));
-        t.setMinimumHeight(Ui.px(72));
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setOnClickListener(l);
-        addView(t);
-    }
-
     private void showAbout() {
-        home.closeOverlay();
-        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(getContext(),
-                android.R.style.Theme_Material_Light_Dialog_Alert);
-        b.setTitle(R.string.app_name)
-                .setMessage(home.getString(R.string.about_version) + "\n" + home.getString(R.string.about_desc))
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+        home.closeOverlayNow();
+        GlassDialog.info(getContext(), home.getString(R.string.app_name),
+                home.getString(R.string.about_version) + "\n" + home.getString(R.string.about_desc));
     }
 }

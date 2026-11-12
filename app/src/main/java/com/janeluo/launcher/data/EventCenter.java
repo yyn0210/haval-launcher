@@ -52,6 +52,7 @@ public final class EventCenter {
     }
 
     private static void dispatch(List<EventInterface> targets, int id, Object data) {
+        com.janeluo.launcher.util.ProbeLog.event(id, data);
         for (EventInterface r : targets) {
             int[] ids = r.getAcceptIds();
             if (ids == null) continue;

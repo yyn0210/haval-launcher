@@ -19,6 +19,9 @@ public final class WidgetFactory {
             case WidgetSpec.TYPE_BT: return new BtWidget(c, f);
             case WidgetSpec.TYPE_RECENT: return new RecentAppsWidget(c, f);
             case WidgetSpec.TYPE_QUICK: return new QuickTilesWidget(c, f);
+            case WidgetSpec.TYPE_OFFROAD: return new OffroadWidget(c, f);
+            case WidgetSpec.TYPE_STATUS: return new StatusRailWidget(c, f);
+            case WidgetSpec.TYPE_ENERGY: return new EnergyWidget(c, f);
             default: return null;
         }
     }

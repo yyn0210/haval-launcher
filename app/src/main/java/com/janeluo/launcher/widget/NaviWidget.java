@@ -1,135 +1,653 @@
 package com.janeluo.launcher.widget;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.SurfaceTexture;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.janeluo.launcher.R;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.NaviState;
+import com.janeluo.launcher.data.adapter.AmapMapClient;
 import com.janeluo.launcher.persist.LauncherDb;
+import com.janeluo.launcher.ui.GridGeometry;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * 导航组件（Q6）：MEDIUM 3×2 简版 ↔ LARGE(6×4 全高) 两档循环；
- * LARGE 任何时候整卡只显示沉浸式地图（降级渲染/真机纹理），不设文字信息列；
- * 导航态底部引导浮层（转向图+路名+剩余距离/ETA+车速海拔）、未导航态地址浮层
- * （家/公司地址 + 回家/去公司/搜索三键）同位置切换；点击地图区走唤醒链。
+ * 导航卡（2026-11-12 二次改版，纵向铺满工作区）：
+ * 纯地图 4×3(596×542) / 纯地图 6×3(902×542) / 全幅驾驶台 12×3(1820×542)。7×2 中卡已删除。
+ *
+ * 地图窗格（mapPane）：4×3 / 6×3 档卡片=整幅地图；12×3 档窗格恒为 596px 宽（4 列），
+ * 右侧交给驾驶台。信息栏实车反馈删除（2026-11-12 二次改版）。
+ *
+ * 视觉结构：
+ * - 地图窗格：真实高德纹理满铺（降级自绘夜景兜底）→ 左上状态 chip → 左下导航信息胶囊
+ *   → 右下悬浮球（展开：地图/搜索/公司/回家）。
+ * - 驾驶台（12×3）：转向主视觉（大图标+大距离）｜ETA/剩余/车速｜2×2 功能块。
  */
 public class NaviWidget extends WidgetCard {
-    private final boolean large;
+    private static final int MAP_SURFACE_TYPE = AmapMapClient.TYPE_3X2_DYNAMIC;
+    /** 12×3 驾驶台档的地图窗格固定 4 列宽（596），右侧留给驾驶台 */
+    private static final int MAP_PANE_SPAN_X = 4;
+    /**
+     * 地图画布恒 6 列×3 行（902×542）：实车实测该缓冲下高德 100% 铺满且车标居中。
+     * 596×542 的小缓冲会触发高德按更大的内部布局锚左上角绘制，车标偏出中心。
+     */
+    private static final int MAP_CANVAS_SPAN_X = 6, MAP_CANVAS_SPAN_Y = 3;
+
+    /** 地图画布 LayoutParams：固定 902×542、在窗格内居中（窗格窄时被卡片裁成车标居中窗口）。 */
+    private LayoutParams mapCanvasLp() {
+        return new LayoutParams(GridGeometry.spanW(MAP_CANVAS_SPAN_X),
+                GridGeometry.spanH(MAP_CANVAS_SPAN_Y), Gravity.CENTER);
+    }
+
+    private final int sizeMode;
+    /** 4×3 纯地图：卡片=地图窗格，无右侧面板 */
+    private final boolean pureMap;
+    /** 12×3 全幅驾驶台（4×3 / 6×3 均为整幅地图，无右侧面板） */
+    private final boolean cockpit;
     private NaviMapView mapView;
-    private final LinearLayout overlay;
-    private final TextView turnName, dist, eta, speedAlt, addrLine1, addrLine2;
-    private final LinearLayout btnRow;
-    private final TurnIconView turnIcon;
+    private TextureView mapTexture;
+    private Surface mapSurface;
+    /** 上一次下发给高德画布的纹理尺寸（仅日志核对，不据此重挂） */
+    private int mapBoundW, mapBoundH;
+
+    /** 地图窗格：纹理/降级图/悬浮层都收在这里，右侧面板独立于它 */
+    private final FrameLayout mapPane;
+
+    /** 悬浮球直径 / 展开胶囊高度 / 导航信息条高度（设计像素，经 Ui.px 缩放） */
+    private static final float BALL_D = 56f, ACTION_H = 42f, GUIDE_H = 64f;
+    /** 与卡片边缘、球与胶囊之间的呼吸 */
+    private static final float EDGE = 14f, GAP = 12f;
+    /** 悬浮球/胶囊底色：半透明玻璃，底下的地图仍然透得出来 */
+    private static final int BALL_BG = 0xB3101622, ACTION_BG = 0xC7111824;
+
+    private final FrameLayout overlay;
+    private final LinearLayout statusChip;
+    private final TextView statusText;
+    private final FrameLayout guideBar;
+    private final TurnIcon turnIcon;
+    private final TextView turnDist, turnRoad, arrive, remain, speedChip;
+    private final IconView dot;
+
+    // ---- 悬浮球：所有功能按钮都收在这里，地图上不留常驻按钮 ----
+    private final View fabScrim;
+    private final FrameLayout ball;
+    private final IconView ballIcon;
+    private final LinearLayout fabRail;
+    private final TextView hint;
+    private final List<FrameLayout> actionPills = new ArrayList<>();
+    private final List<IconView> actionIcons = new ArrayList<>();
+    private final List<TextView> actionTexts = new ArrayList<>();
+    private boolean fabOpen;
+
+    // ---- 12×3 驾驶台面板字段（其余档位为 null，读数方法按 null 跳过）----
+    private TurnIcon panelTurn;
+    private TextView panelDist, panelRoad, panelArrive, panelRemain, panelSpeed, panelSpeedUnit;
+    private TextView panelEtaLabel, panelIdleTitle, panelIdleSub;
+    private final List<View> panelActionRows = new ArrayList<>();
+    private final List<IconView> panelActionIcons = new ArrayList<>();
+    private final List<TextView> panelActionTexts = new ArrayList<>();
+    private final List<View> panelSurfaces = new ArrayList<>();
 
     public NaviWidget(Context c, LauncherDb.Favorite fav) {
         super(c, fav);
-        large = fav.sizeMode == WidgetSpec.SIZE_LARGE_TALL;
-        content.addView(new NaviMapView(c), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        mapView = (NaviMapView) content.getChildAt(0);
+        int m = fav.sizeMode;
+        int[] supported = WidgetSpec.supportedSizes(WidgetSpec.TYPE_NAVI);
+        boolean ok = false;
+        for (int s : supported) if (s == m) ok = true;
+        sizeMode = ok ? m : WidgetSpec.SIZE_LARGE_TALL;
+        // 2026-11-12 二次改版：4×3 与 6×3 都是纯地图（卡片=地图，无右侧面板），
+        // 只有 12×3 保留驾驶台。6×3 的信息栏实车反馈删除。
+        pureMap = sizeMode == WidgetSpec.SIZE_LARGE_TALL || sizeMode == WidgetSpec.SIZE_LARGE;
+        cockpit = sizeMode == WidgetSpec.SIZE_WIDE;
 
-        // 底部浮层（玻璃拟态深底 rgba(7,13,24,.66) 圆角 18，左右缩进 14 距底 14）
-        overlay = new LinearLayout(c);
-        overlay.setOrientation(LinearLayout.VERTICAL);
-        overlay.setGravity(Gravity.CENTER);
-        overlay.setBackgroundResource(R.drawable.bg_float);
-        FrameLayout.LayoutParams olp = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        olp.leftMargin = Ui.px(14); olp.rightMargin = Ui.px(14); olp.bottomMargin = Ui.px(14);
-        olp.gravity = Gravity.BOTTOM;
-        int pad = Ui.px(18);
-        overlay.setPadding(pad, Ui.px(10), pad, Ui.px(10));
-        content.addView(overlay, olp);
+        // 所有档位都带真实地图纹理：卡片入场淡入/位移时首帧地图可能闪到错误位置
+        // （实车表现为「刚进桌面就看到地图自己弹出来」）。全部直接以最终状态出现。
+        suppressEntrance();
+
+        // 地图窗格：4×3 / 6×3 满铺整卡；12×3 档固定 4 列宽，右侧留给驾驶台
+        mapPane = new FrameLayout(c);
+        if (pureMap) {
+            content.addView(mapPane, new LayoutParams(
+                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        } else {
+            LayoutParams lp = new LayoutParams(GridGeometry.spanW(MAP_PANE_SPAN_X),
+                    LayoutParams.MATCH_PARENT);
+            content.addView(mapPane, lp);
+        }
+        // 地图画布恒 902×542（6×3 整卡尺寸）：实车实测该缓冲下高德 100% 铺满且车标居中；
+        // 596×542 的小缓冲会让高德按自己更大的内部布局（≈856×674）锚左上角绘制，
+        // 车标偏到 72%/62%（2026-11-12 实车实测）。窗格比画布窄时（4×3 / 12×3）
+        // TextureView 以 gravity CENTER 居中放置、超出被卡片圆角裁掉——
+        // 露出的正好是以车标为中心的窗口，等价于「放大居中的地图」。
+        mapTexture = new TextureView(c);
+        mapTexture.setSurfaceTextureListener(surfaceListener);
+        mapPane.addView(mapTexture, mapCanvasLp());
+        mapView = new NaviMapView(c);
+        mapPane.addView(mapView, mapCanvasLp());
+
+        overlay = new FrameLayout(c);
+        mapPane.addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        // 左上：状态 chip（信息，不是按钮）
+        statusChip = new LinearLayout(c);
+        statusChip.setOrientation(LinearLayout.HORIZONTAL);
+        statusChip.setGravity(Gravity.CENTER_VERTICAL);
+        statusChip.setPadding(Ui.px(12), Ui.px(6), Ui.px(14), Ui.px(6));
+        statusChip.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(16)));
+        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        chipLp.leftMargin = Ui.px(EDGE);
+        chipLp.topMargin = Ui.px(EDGE);
+        overlay.addView(statusChip, chipLp);
+        dot = new IconView(c);
+        dot.icon(Icons.DROP).stroke(1.9f).color(Theme.accent());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.px(12), Ui.px(12));
+        dlp.rightMargin = Ui.px(6);
+        statusChip.addView(dot, dlp);
+        statusText = new TextView(c);
+        Design.label(statusText, 13f, Theme.ink());
+        statusChip.addView(statusText);
+
+        // 左下：导航信息胶囊（只放信息；点击打开地图）
+        guideBar = new FrameLayout(c);
+        guideBar.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(20)));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(GUIDE_H));
+        blp.leftMargin = Ui.px(EDGE);
+        blp.bottomMargin = Ui.px(EDGE);
+        blp.gravity = Gravity.BOTTOM | Gravity.START;
+        overlay.addView(guideBar, blp);
+        guideBar.setOnClickListener(v -> onMapTap());
+        Design.press(guideBar, 0.98f);
 
         LinearLayout guide = new LinearLayout(c);
         guide.setOrientation(LinearLayout.HORIZONTAL);
         guide.setGravity(Gravity.CENTER_VERTICAL);
-        // 转向图 64×64（导航态，随 TBTHmiData.img/转向语义切换）
-        turnIcon = new TurnIconView(c);
-        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(Ui.px(64), Ui.px(64));
-        tiLp.setMargins(0, 0, Ui.px(12), 0);
-        guide.addView(turnIcon, tiLp);
-        turnName = new TextView(c);
-        turnName.setTextColor(Theme.onDarkPrimary());
-        turnName.setTextSize((large ? 30f : Theme.T_MAIN) * Ui.scale);
-        turnName.setTypeface(Typeface.DEFAULT_BOLD);
-        turnName.setMaxLines(1);
-        dist = new TextView(c);
-        dist.setTextColor(Theme.onDarkPrimary());
-        dist.setTextSize(20 * Ui.scale);
-        eta = new TextView(c);
-        eta.setTextColor(Theme.onDarkSecondary());
-        eta.setTextSize(18 * Ui.scale);
-        speedAlt = new TextView(c);
-        speedAlt.setTextColor(Theme.onDarkSecondary());
-        speedAlt.setTextSize(18 * Ui.scale);
-        speedAlt.setGravity(Gravity.END);
+        guide.setPadding(Ui.px(11), 0, Ui.px(18), 0);
+        guideBar.addView(guide, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        turnIcon = new TurnIcon(c);
+        guide.addView(turnIcon, new LinearLayout.LayoutParams(Ui.px(42), Ui.px(42)));
+        LinearLayout gtext = new LinearLayout(c);
+        gtext.setOrientation(LinearLayout.VERTICAL);
+        gtext.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        glp.leftMargin = Ui.px(10);
+        guide.addView(gtext, glp);
+        turnDist = new TextView(c);
+        Design.type(turnDist, 21f, Theme.ink(), Design.medium(), -0.01f);
+        turnDist.setMaxLines(1);
+        turnDist.setMaxWidth(Ui.px(130));
+        turnDist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        gtext.addView(turnDist);
+        turnRoad = new TextView(c);
+        Design.body(turnRoad, 12.5f, Theme.inkSecondary());
+        turnRoad.setMaxLines(1);
+        turnRoad.setMaxWidth(Ui.px(190));
+        turnRoad.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        trlp.topMargin = Ui.px(1);
+        gtext.addView(turnRoad, trlp);
+        LinearLayout etaBox = new LinearLayout(c);
+        etaBox.setOrientation(LinearLayout.VERTICAL);
+        etaBox.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        elp.leftMargin = Ui.px(22);
+        guide.addView(etaBox, elp);
+        arrive = new TextView(c);
+        Design.type(arrive, 16f, Theme.ink(), Design.medium(), 0f);
+        arrive.setGravity(Gravity.END);
+        etaBox.addView(arrive);
+        remain = new TextView(c);
+        Design.body(remain, 10.5f, Theme.inkTertiary());
+        remain.setGravity(Gravity.END);
+        etaBox.addView(remain);
+        speedChip = new TextView(c);
+        Design.label(speedChip, 11f, Theme.inkSecondary());
+        speedChip.setGravity(Gravity.CENTER);
+        speedChip.setPadding(Ui.px(9), Ui.px(4), Ui.px(9), Ui.px(4));
+        speedChip.setBackground(Design.roundRect(Theme.chipBg(), Ui.px(11)));
+        LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        sclp.leftMargin = Ui.px(14);
+        guide.addView(speedChip, sclp);
+        speedChip.setVisibility(GONE);
 
-        LinearLayout mid = new LinearLayout(c);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams midLp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        midLp.leftMargin = Ui.px(16);
-        mid.addView(dist); mid.addView(eta);
-        guide.addView(turnName);
-        guide.addView(mid, midLp);
-        guide.addView(speedAlt);
-        overlay.addView(guide);
+        // ---------- 未导航引导：「去哪儿？」（点开功能球，本身不是功能按钮） ----------
+        hint = new TextView(c);
+        hint.setText("去哪儿？");
+        Design.label(hint, 13f, 0xFFDCE4F0);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(Ui.px(14), 0, Ui.px(14), 0);
+        hint.setBackground(Design.ripple(glass(0xB3101622, 15), Ui.px(15), 0x2EFFFFFF));
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(30));
+        hlp.rightMargin = Ui.px(EDGE + BALL_D + 10);
+        hlp.bottomMargin = Ui.px(EDGE + (BALL_D - 30) / 2f);
+        hlp.gravity = Gravity.BOTTOM | Gravity.END;
+        overlay.addView(hint, hlp);
+        hint.setOnClickListener(v -> setFabOpen(true));
 
-        LinearLayout addr = new LinearLayout(c);
-        addr.setOrientation(LinearLayout.VERTICAL);
-        addrLine1 = new TextView(c);
-        addrLine1.setTextColor(Theme.onDarkPrimary());
-        addrLine1.setTextSize(20 * Ui.scale);
-        addrLine2 = new TextView(c);
-        addrLine2.setTextColor(Theme.onDarkPrimary());
-        addrLine2.setTextSize(20 * Ui.scale);
-        addr.addView(addrLine1); addr.addView(addrLine2);
-        overlay.addView(addr);
+        // ---------- 展开态遮罩：点地图空白收起（收起态不存在，不吞地图点击） ----------
+        fabScrim = new View(c);
+        fabScrim.setVisibility(GONE);
+        fabScrim.setOnClickListener(v -> setFabOpen(false));
+        overlay.addView(fabScrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        btnRow = new LinearLayout(c);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER);
-        overlay.addView(btnRow);
-        navBtn(c, "回家", v -> DataHub.get().navi().goHome());
-        navBtn(c, "去公司", v -> DataHub.get().navi().goCompany());
-        navBtn(c, "搜索", v -> DataHub.get().navi().openSearch());
+        // ---------- 展开的功能胶囊：在球左侧水平排开，离球最近的放最右 ----------
+        fabRail = new LinearLayout(c);
+        fabRail.setOrientation(LinearLayout.HORIZONTAL);
+        fabRail.setGravity(Gravity.CENTER_VERTICAL);
+        fabRail.setVisibility(GONE);
+        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(ACTION_H));
+        rlp.rightMargin = Ui.px(EDGE + BALL_D + GAP);
+        rlp.bottomMargin = Ui.px(EDGE + (BALL_D - ACTION_H) / 2f);
+        rlp.gravity = Gravity.BOTTOM | Gravity.END;
+        overlay.addView(fabRail, rlp);
+        actionPill(Icons.NAV, "地图", this::onMapTap);
+        actionPill(Icons.SEARCH, "搜索", () -> DataHub.get().navi().openSearch());
+        actionPill(Icons.WORK, "公司", () -> DataHub.get().navi().goCompany());
+        actionPill(Icons.HOME, "回家", () -> DataHub.get().navi().goHome());
 
-        content.setOnClickListener(v -> onMapTap());
-        showState(ST_LOADING);
+        // ---------- 悬浮球 ----------
+        ball = new FrameLayout(c);
+        ball.setBackground(Design.ripple(glass(BALL_BG, BALL_D / 2f), Ui.px(BALL_D / 2f), 0x33FFFFFF));
+        FrameLayout.LayoutParams ballLp = new FrameLayout.LayoutParams(Ui.px(BALL_D), Ui.px(BALL_D));
+        ballLp.rightMargin = Ui.px(EDGE);
+        ballLp.bottomMargin = Ui.px(EDGE);
+        ballLp.gravity = Gravity.BOTTOM | Gravity.END;
+        overlay.addView(ball, ballLp);
+        ballIcon = new IconView(c);
+        ballIcon.icon(Icons.PLUS).stroke(2.0f).color(0xFFF3F6FB).iconScale(0.42f);
+        ball.addView(ballIcon, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        ball.setOnClickListener(v -> setFabOpen(!fabOpen));
+        Design.press(ball, 0.92f);
+
+        // ---------- 右侧面板：仅 12×3 有驾驶台（4×3 / 6×3 卡片=整幅地图） ----------
+        if (cockpit) {
+            buildCockpit();
+            // 面板贴着地图窗格右侧：MATCH_PARENT + 左边距 = 窗格宽，占满剩余宽度
+            LayoutParams plp = new LayoutParams(
+                    LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
+            plp.leftMargin = GridGeometry.spanW(MAP_PANE_SPAN_X);
+            content.addView(cockpitPanel, plp);
+        }
+
+        // 点地图（而非右侧面板）= 展开态收起 / 打开高德
+        mapPane.setOnClickListener(v -> {
+            if (fabOpen) setFabOpen(false);
+            else onMapTap();
+        });
+        showContent();
         render();
     }
 
-    private void navBtn(Context c, String label, OnClickListener l) {
-        TextView b = new TextView(c);
-        b.setText(label);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(Theme.T_SUB * Ui.scale);
-        b.setGravity(Gravity.CENTER);
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(Theme.accent());
-        g.setCornerRadius(Ui.px(12));
-        // 视觉 52 高、点击热区 72 高（InsetDrawable 上下内缩 10）
-        b.setBackground(new android.graphics.drawable.InsetDrawable(g, 0, Ui.px(10), 0, Ui.px(10)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.px(72), 1f);
-        lp.setMargins(Ui.px(6), 0, Ui.px(6), 0);
-        b.setOnClickListener(l);
-        btnRow.addView(b, lp);
+    private View cockpitPanel;
+
+    /** 半透明玻璃：深色底 + 发丝高光边（悬浮球/胶囊专用，比 SurfaceDrawable 更透）。 */
+    private static Drawable glass(int fill, float radius) {
+        GradientDrawable g = Design.roundRect(fill, Ui.px(radius));
+        g.setStroke(Math.max(1, Math.round(Ui.px(1))), 0x1FFFFFFF);
+        return g;
+    }
+
+    private void actionPill(String icon, String label, Runnable action) {
+        Context c = getContext();
+        FrameLayout b = new FrameLayout(c);
+        b.setBackground(Design.ripple(glass(ACTION_BG, ACTION_H / 2f),
+                Ui.px(ACTION_H / 2f), 0x2EFFFFFF));
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.px(13), 0, Ui.px(16), 0);
+        b.addView(row, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        IconView iv = new IconView(c);
+        iv.icon(icon).stroke(1.7f).color(0xFFA8B5C8).iconScale(0.46f);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.px(18), Ui.px(18));
+        ilp.rightMargin = Ui.px(7);
+        row.addView(iv, ilp);
+        TextView t = new TextView(c);
+        t.setText(label);
+        Design.label(t, 13.5f, 0xFFF3F6FB);
+        row.addView(t);
+        b.setOnClickListener(v -> {
+            setFabOpen(false);
+            postDelayed(action, 120);
+        });
+        Design.press(b, 0.94f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(ACTION_H));
+        lp.leftMargin = Ui.px(8);
+        fabRail.addView(b, lp);
+        actionPills.add(b);
+        actionIcons.add(iv);
+        actionTexts.add(t);
+    }
+
+    // ================= 右侧面板（12×3 驾驶台；6×3 已改为纯地图，信息栏 2026-11-12 实车反馈删除） =================
+
+    /**
+     * 12×3 驾驶台：转向主视觉（128 图标 + 大距离 + 路名）｜分隔线｜
+     * ETA 纵列（预计到达/时刻/剩余/车速）｜分隔线｜2×2 功能块（地图/搜索/回家/公司）。
+     */
+    private void buildCockpit() {
+        Context c = getContext();
+        LinearLayout ck = new LinearLayout(c);
+        cockpitPanel = ck;
+        ck.setOrientation(LinearLayout.HORIZONTAL);
+        int pad = Ui.px(30);
+        ck.setPadding(Ui.px(34), Ui.px(30), pad, Ui.px(30));
+        ck.setGravity(Gravity.CENTER_VERTICAL);
+
+        // --- 转向主视觉 ---
+        LinearLayout turnCol = new LinearLayout(c);
+        turnCol.setOrientation(LinearLayout.VERTICAL);
+        turnCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        ck.addView(turnCol, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 3.6f));
+        panelTurn = new TurnIcon(c);
+        turnCol.addView(panelTurn, new LinearLayout.LayoutParams(Ui.px(128), Ui.px(128)));
+        panelDist = new TextView(c);
+        Design.type(panelDist, 46f, Theme.ink(), Design.medium(), -0.02f);
+        panelDist.setMaxLines(1);
+        panelDist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = Ui.px(14);
+        turnCol.addView(panelDist, dlp);
+        panelRoad = new TextView(c);
+        Design.body(panelRoad, 17f, Theme.inkSecondary());
+        panelRoad.setMaxLines(2);
+        panelRoad.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = Ui.px(6);
+        turnCol.addView(panelRoad, rlp);
+        // 未导航主视觉文案（与转向读数同位切换）
+        panelIdleTitle = new TextView(c);
+        Design.type(panelIdleTitle, 30f, Theme.ink(), Design.medium(), -0.01f);
+        panelIdleTitle.setVisibility(GONE);
+        turnCol.addView(panelIdleTitle, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        panelIdleSub = new TextView(c);
+        Design.body(panelIdleSub, 14f, Theme.inkSecondary());
+        panelIdleSub.setVisibility(GONE);
+        LinearLayout.LayoutParams islp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        islp.topMargin = Ui.px(8);
+        turnCol.addView(panelIdleSub, islp);
+
+        ck.addView(divider());
+
+        // --- ETA / 车速 ---
+        LinearLayout etaCol = new LinearLayout(c);
+        etaCol.setOrientation(LinearLayout.VERTICAL);
+        etaCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        ck.addView(etaCol, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 2.8f));
+        panelEtaLabel = new TextView(c);
+        Design.label(panelEtaLabel, 13f, Theme.inkTertiary());
+        etaCol.addView(panelEtaLabel);
+        panelArrive = new TextView(c);
+        Design.type(panelArrive, 36f, Theme.ink(), Design.medium(), -0.01f);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        alp.topMargin = Ui.px(6);
+        etaCol.addView(panelArrive, alp);
+        panelRemain = new TextView(c);
+        Design.body(panelRemain, 14f, Theme.inkSecondary());
+        LinearLayout.LayoutParams rlp3 = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        rlp3.topMargin = Ui.px(4);
+        etaCol.addView(panelRemain, rlp3);
+        LinearLayout speedRow = new LinearLayout(c);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+        speedRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        srlp.topMargin = Ui.px(18);
+        etaCol.addView(speedRow, srlp);
+        panelSpeed = new TextView(c);
+        Design.type(panelSpeed, 30f, Theme.ink(), Design.medium(), -0.01f);
+        speedRow.addView(panelSpeed);
+        panelSpeedUnit = new TextView(c);
+        Design.label(panelSpeedUnit, 12f, Theme.inkTertiary());
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        ulp.leftMargin = Ui.px(6);
+        speedRow.addView(panelSpeedUnit, ulp);
+
+        ck.addView(divider());
+
+        // --- 2×2 功能块 ---
+        android.widget.GridLayout grid = new android.widget.GridLayout(c);
+        grid.setColumnCount(2);
+        grid.setRowCount(2);
+        ck.addView(grid, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 2.6f));
+        cockpitTile(grid, Icons.NAV, "地图", this::onMapTap);
+        cockpitTile(grid, Icons.SEARCH, "搜索", () -> DataHub.get().navi().openSearch());
+        cockpitTile(grid, Icons.HOME, "回家", () -> DataHub.get().navi().goHome());
+        cockpitTile(grid, Icons.WORK, "公司", () -> DataHub.get().navi().goCompany());
+    }
+
+    /** 驾驶台竖向分隔线（细、低对比，随主题 chip 色）。 */
+    private View divider() {
+        View v = new View(getContext());
+        v.setBackground(Design.roundRect(Theme.chipBg(), Ui.px(1)));
+        panelSurfaces.add(v);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Ui.px(1), LayoutParams.MATCH_PARENT);
+        lp.leftMargin = Ui.px(28);
+        lp.rightMargin = Ui.px(28);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** 驾驶台 2×2 功能块：玻璃底 + 图标 + 文案，纵排。 */
+    private void cockpitTile(android.widget.GridLayout grid, String icon, String label,
+                             Runnable action) {
+        Context c = getContext();
+        TextView t = new TextView(c);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        // IconView 无法直接进 TextView 的 drawable 槽（需保持矢量描边风格），用纵排容器
+        LinearLayout col = new LinearLayout(c);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER);
+        int padV = Ui.px(14);
+        col.setPadding(Ui.px(18), padV, Ui.px(18), padV);
+        col.setBackground(Design.ripple(new SurfaceDrawable(Theme.LEVEL_SUBTLE, Ui.px(18)),
+                Ui.px(18), 0x22FFFFFF));
+        panelSurfaces.add(col);
+        IconView iv = new IconView(c);
+        iv.icon(icon).stroke(1.8f).color(Theme.accent()).iconScale(0.9f);
+        col.addView(iv, new LinearLayout.LayoutParams(Ui.px(30), Ui.px(30)));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.px(8);
+        col.addView(t, tlp);
+        Design.label(t, 14.5f, Theme.ink());
+        col.setOnClickListener(v -> postDelayed(action, 60));
+        Design.press(col, 0.96f);
+        android.widget.GridLayout.LayoutParams glp = new android.widget.GridLayout.LayoutParams(
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED));
+        glp.width = Ui.px(132);
+        glp.height = Ui.px(118);
+        glp.topMargin = Ui.px(10);
+        glp.leftMargin = Ui.px(10);
+        grid.addView(col, glp);
+        panelActionRows.add(col);
+        panelActionIcons.add(iv);
+        panelActionTexts.add(t);
+    }
+
+    // ================= 悬浮球展开/收起 =================
+
+    private void setFabOpen(boolean open) {
+        if (fabOpen == open) return;
+        fabOpen = open;
+        ballIcon.animate().rotation(open ? 45f : 0f)
+                .setDuration(Design.DUR_BASE).setInterpolator(Design.spring()).start();
+        render();
+
+        if (open) {
+            fabScrim.setVisibility(VISIBLE);
+            fabScrim.setAlpha(0f);
+            fabScrim.animate().alpha(1f).setDuration(Design.DUR_FAST).start();
+            fabRail.setVisibility(VISIBLE);
+            for (int i = 0; i < fabRail.getChildCount(); i++) {
+                View item = fabRail.getChildAt(i);
+                item.animate().cancel();
+                item.setAlpha(0f);
+                item.setTranslationX(Ui.px(16));
+                item.setScaleX(0.9f);
+                item.setScaleY(0.9f);
+                item.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
+                        .setStartDelay(i * 32L)
+                        .setDuration(Design.DUR_BASE)
+                        .setInterpolator(Design.spring()).start();
+            }
+        } else {
+            for (int i = 0; i < fabRail.getChildCount(); i++) {
+                View item = fabRail.getChildAt(i);
+                item.animate().cancel();
+                item.animate().alpha(0f).translationX(Ui.px(12)).scaleX(0.94f).scaleY(0.94f)
+                        .setDuration(Design.DUR_FAST).start();
+            }
+            fabScrim.animate().alpha(0f).setDuration(Design.DUR_FAST)
+                    .withEndAction(() -> fabScrim.setVisibility(GONE)).start();
+            postDelayed(() -> {
+                if (!fabOpen) fabRail.setVisibility(GONE);
+            }, Design.DUR_FAST + 20);
+        }
+    }
+
+    // ================= 真实地图纹理 =================
+
+    private final TextureView.SurfaceTextureListener surfaceListener = new TextureView.SurfaceTextureListener() {
+        @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
+            releaseMapSurface();
+            showRealMap(false);
+            // 显式固定生产端缓冲区尺寸：高德 nativeSurfaceSize() 读的就是它，必须与窗格一致
+            st.setDefaultBufferSize(width, height);
+            mapSurface = new Surface(st);
+            mapBoundW = width;
+            mapBoundH = height;
+            syncMapSurface();
+        }
+
+        @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int width, int height) {
+            if (width <= 0 || height <= 0) return;
+            // 与库存一致：尺寸变化不做任何重挂。高德对同一个 Surface 只建一次渲染层，
+            // remove+add 反而会让纹理停在最后一帧；改尺寸走整卡重建，拿新的 SurfaceTexture。
+            if (width != mapBoundW || height != mapBoundH) {
+                L.i("navi map texture resize " + mapBoundW + "x" + mapBoundH
+                        + " -> " + width + "x" + height + " (keep surface)");
+                mapBoundW = width;
+                mapBoundH = height;
+            }
+        }
+
+        @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+            releaseMapSurface();
+            return true;
+        }
+
+        @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {
+            // 纹理真的出帧了 —— 这是判断“地图活着”的唯一可靠信号（首帧回调不可靠）
+            AmapMapClient.get().noteFrame();
+            showRealMap(true);
+        }
+    };
+
+    private final AmapMapClient.Listener mapListener = new AmapMapClient.Listener() {
+        @Override public void onMapServiceChanged(boolean connected) {
+            if (!connected) showRealMap(false);
+        }
+
+        @Override public void onMapFirstFrame() {
+            showRealMap(true);
+        }
+    };
+
+    private void syncMapSurface() {
+        if (mapSurface == null) return;
+        final Surface s = mapSurface;
+        // 等本次布局/绘制稳定后再下发：高德在 addSurface 时按 Surface 当前尺寸建渲染层
+        post(() -> {
+            if (mapSurface != s || !s.isValid()) return;
+            AmapMapClient.get().attach(getContext());
+            L.i("navi map bind " + mapTexture.getWidth() + "x" + mapTexture.getHeight()
+                    + " mode=" + WidgetSpec.naviSizeName(sizeMode));
+            AmapMapClient.get().requestSurface(s, MAP_SURFACE_TYPE);
+        });
+    }
+
+    private void releaseMapSurface() {
+        if (mapSurface != null) {
+            AmapMapClient.get().releaseSurface(mapSurface, MAP_SURFACE_TYPE);
+            mapSurface.release();
+            mapSurface = null;
+        }
+        mapBoundW = mapBoundH = 0;
+        showRealMap(false);
+    }
+
+    private void showRealMap(boolean on) {
+        mapView.setVisibility(on ? GONE : VISIBLE);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        AmapMapClient.get().attach(getContext());
+        AmapMapClient.get().addListener(mapListener);
+        if (mapSurface == null && mapTexture != null && mapTexture.isAvailable()) {
+            syncMapSurface();
+        }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        AmapMapClient.get().removeListener(mapListener);
+        releaseMapSurface();
+        super.onDetachedFromWindow();
     }
 
     private void onMapTap() {
-        boolean sent = DataHub.get().navi().wakeMap();
-        String msg = DataHub.get().navi().mapTextureAvailable()
-                ? getContext().getString(R.string.toast_navi_wake)
-                : "地图未连接，已发送唤醒指令（降级）";
-        if (!sent) msg = "地图服务不可用，未能唤醒";
-        android.widget.Toast.makeText(getContext(), msg, android.widget.Toast.LENGTH_SHORT).show();
+        // 点地图/信息条：拉起高德地图主界面（与库存桌面一致）
+        L.i("navi map tap → wakeMap");
+        if (DataHub.get().navi().wakeMap()) return;
+        L.w("navi map tap: wakeMap failed");
+        String msg = "地图服务不可用，未能唤醒";
+        if (getContext() instanceof com.janeluo.launcher.ui.HomeActivity) {
+            ((com.janeluo.launcher.ui.HomeActivity) getContext()).toast(msg);
+        } else {
+            android.widget.Toast.makeText(getContext(), msg, android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override protected int[] acceptIds() {
@@ -140,77 +658,233 @@ public class NaviWidget extends WidgetCard {
 
     @Override protected void onWidgetEvent(int id, Object data) { render(); }
 
+    /** 导航三档都是带纹理的大卡：统一卡片圆角（SIZE_WIDE 的细条小圆角语义不适用）。 */
+    @Override protected float surfaceRadius() {
+        return Ui.px(Design.R_CARD);
+    }
+
+    /**
+     * 编辑态：卡片右下角是本卡的「尺寸 / 移除」工具条，悬浮球和它抢位置，
+     * 这里把球/引导/展开面板一并收起，退出编辑再还原。
+     */
+    @Override public void setEditDrag(boolean editing, EditDragCallback cb) {
+        super.setEditDrag(editing, cb);
+        if (editing) {
+            if (fabOpen) setFabOpen(false);
+            fabRail.setVisibility(GONE);
+            fabScrim.setVisibility(GONE);
+            ball.setVisibility(GONE);
+            hint.setVisibility(GONE);
+        } else {
+            ball.setVisibility(VISIBLE);
+            render();
+        }
+    }
+
+    @Override protected int surfaceLevel() { return Theme.LEVEL_HERO; }
+
     private void render() {
         NaviState n = DataHub.get().navi;
         showContent();
-        VehicleSpeedProvider sp = new VehicleSpeedProvider();
-        if (n.navigating) {
-            guideVisible(true);
+        boolean nav = n.navigating;
+
+        statusText.setText(nav ? "导航中" : "导航");
+        dot.color(nav ? Theme.accent() : Theme.inkTertiary());
+        ballIcon.color(nav ? Theme.accent() : 0xFFF3F6FB);
+        // 导航信息胶囊只在导航中出现；展开功能球时让位
+        guideBar.setVisibility(nav ? VISIBLE : GONE);
+        guideBar.setAlpha(fabOpen ? 0f : 1f);
+        // 未导航才显示「去哪儿？」引导，导航中不干扰地图
+        hint.setVisibility(nav || fabOpen ? GONE : VISIBLE);
+
+        if (nav) {
             turnIcon.setTurn(n.turnType);
-            turnName.setText(n.nextRouteName);
-            dist.setText(n.residueDistance);
-            eta.setText("到达 " + n.arriveTime);
-            speedAlt.setText(sp.speedText() + "  " + n.altitude);
+            turnDist.setText(n.residueDistance == null || n.residueDistance.isEmpty()
+                    ? "继续前行" : n.residueDistance);
+            turnRoad.setText(n.nextRouteName == null || n.nextRouteName.isEmpty()
+                    ? "沿当前道路行驶" : n.nextRouteName);
+            arrive.setText(n.arriveTime == null || n.arriveTime.isEmpty() ? "—" : n.arriveTime);
+            remain.setText(n.remainDistance == null || n.remainDistance.isEmpty()
+                    ? "预计到达" : "剩余 " + n.remainDistance);
+            if (pureMap) {
+                // 纯地图档：车速收在导航胶囊里；12×3 驾驶台有自己的车速读数
+                int speed = DataHub.get().vehicle.vehicle_speed;
+                String sp = n.speed == null || n.speed.isEmpty()
+                        ? (speed > 0 ? speed + " km/h" : "") : n.speed;
+                speedChip.setText(sp);
+                speedChip.setVisibility(sp.isEmpty() ? GONE : VISIBLE);
+            }
+        }
+        renderPanel(nav);
+        renderPanelTheme();
+    }
+
+    /** 驾驶台读数（无面板的纯地图档直接跳过）。 */
+    private void renderPanel(boolean nav) {
+        if (pureMap) return;
+        NaviState n = DataHub.get().navi;
+        int speed = DataHub.get().vehicle.vehicle_speed;
+        String speedText = n.speed != null && !n.speed.isEmpty()
+                ? n.speed.replace(" km/h", "") : (speed > 0 ? String.valueOf(speed) : "—");
+
+        if (panelTurn != null) panelTurn.setTurn(nav ? n.turnType : 0);
+        boolean showNav = nav;
+        if (panelDist != null) panelDist.setVisibility(showNav ? VISIBLE : GONE);
+        if (panelRoad != null) panelRoad.setVisibility(showNav ? VISIBLE : GONE);
+        if (panelEtaLabel != null) {
+            panelEtaLabel.setVisibility(showNav ? VISIBLE : GONE);
+            panelEtaLabel.setText("预计到达");
+        }
+        if (panelArrive != null) panelArrive.setVisibility(showNav ? VISIBLE : GONE);
+        if (panelRemain != null) panelRemain.setVisibility(showNav ? VISIBLE : GONE);
+        if (panelSpeed != null) panelSpeed.setVisibility(showNav ? VISIBLE : GONE);
+        if (panelSpeedUnit != null) {
+            panelSpeedUnit.setVisibility(showNav ? VISIBLE : GONE);
+            panelSpeedUnit.setText("km/h");
+        }
+        if (panelIdleTitle != null) panelIdleTitle.setVisibility(showNav ? GONE : VISIBLE);
+        if (panelIdleSub != null) panelIdleSub.setVisibility(showNav ? GONE : VISIBLE);
+        // 驾驶台档未导航时保留功能块（停车场景直达）
+        for (View v : panelActionRows) v.setVisibility(VISIBLE);
+
+        if (showNav) {
+            if (panelDist != null) {
+                panelDist.setText(n.residueDistance == null || n.residueDistance.isEmpty()
+                        ? "继续前行" : n.residueDistance);
+            }
+            if (panelRoad != null) {
+                panelRoad.setText(n.nextRouteName == null || n.nextRouteName.isEmpty()
+                        ? "沿当前道路行驶" : n.nextRouteName);
+            }
+            if (panelArrive != null) {
+                panelArrive.setText(n.arriveTime == null || n.arriveTime.isEmpty()
+                        ? "—" : n.arriveTime);
+            }
+            if (panelRemain != null) {
+                panelRemain.setText(n.remainDistance == null || n.remainDistance.isEmpty()
+                        ? "等待路线计算" : "剩余 " + n.remainDistance);
+            }
+            if (panelSpeed != null) panelSpeed.setText(speedText);
         } else {
-            guideVisible(false);
-            addrLine1.setText(n.hasHome ? "家  " + n.homeAddress : "未设置家庭地址");
-            addrLine2.setText(n.hasCompany ? "公司  " + n.companyAddress : "未设置公司地址");
+            if (panelIdleTitle != null) panelIdleTitle.setText("去哪儿？");
+            if (panelIdleSub != null) {
+                panelIdleSub.setText("点右侧功能直达，或点地图打开高德");
+            }
         }
     }
 
-    private void guideVisible(boolean navigating) {
-        // 引导浮层 vs 地址浮层 同位置切换：隐藏非当前行
-        turnName.setVisibility(navigating ? VISIBLE : GONE);
-        dist.setVisibility(navigating ? VISIBLE : GONE);
-        eta.setVisibility(navigating ? VISIBLE : GONE);
-        speedAlt.setVisibility(navigating ? VISIBLE : GONE);
-        addrLine1.setVisibility(navigating ? GONE : VISIBLE);
-        addrLine2.setVisibility(navigating ? GONE : VISIBLE);
-        btnRow.setVisibility(navigating ? GONE : VISIBLE);
-        overlay.getLayoutParams().height = LayoutParams.WRAP_CONTENT;
+    /** 面板主题刷新（文本色随 token，玻璃底固定/半自适应）。 */
+    private void renderPanelTheme() {
+        if (pureMap) return;
+        if (panelDist != null) panelDist.setTextColor(Theme.ink());
+        if (panelRoad != null) panelRoad.setTextColor(Theme.inkSecondary());
+        if (panelEtaLabel != null) panelEtaLabel.setTextColor(Theme.inkTertiary());
+        if (panelArrive != null) panelArrive.setTextColor(Theme.ink());
+        if (panelRemain != null) panelRemain.setTextColor(Theme.inkSecondary());
+        if (panelSpeed != null) panelSpeed.setTextColor(Theme.ink());
+        if (panelSpeedUnit != null) panelSpeedUnit.setTextColor(Theme.inkTertiary());
+        if (panelIdleTitle != null) panelIdleTitle.setTextColor(Theme.ink());
+        if (panelIdleSub != null) panelIdleSub.setTextColor(Theme.inkSecondary());
+        for (int i = 0; i < panelActionRows.size(); i++) {
+            panelActionIcons.get(i).color(Theme.inkSecondary());
+            panelActionTexts.get(i).setTextColor(Theme.ink());
+        }
+        for (View v : panelSurfaces) {
+            if (v instanceof FrameLayout || v instanceof LinearLayout) continue;
+            v.setBackground(Design.roundRect(Theme.chipBg(), Ui.px(1)));
+        }
     }
 
-    /** 转向图（降级渲染：64×64 发光箭头，随转向语义切换） */
-    static final class TurnIconView extends android.view.View {
+    @Override public void onThemeChanged() {
+        statusChip.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(16)));
+        guideBar.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(20)));
+        ball.setBackground(Design.ripple(glass(BALL_BG, BALL_D / 2f), Ui.px(BALL_D / 2f), 0x33FFFFFF));
+        ballIcon.color(DataHub.get().navi.navigating ? Theme.accent() : 0xFFF3F6FB);
+        hint.setBackground(Design.ripple(glass(0xB3101622, 15), Ui.px(15), 0x2EFFFFFF));
+        for (int i = 0; i < actionPills.size(); i++) {
+            actionPills.get(i).setBackground(Design.ripple(
+                    glass(ACTION_BG, ACTION_H / 2f), Ui.px(ACTION_H / 2f), 0x2EFFFFFF));
+            actionIcons.get(i).color(0xFFA8B5C8);
+            actionTexts.get(i).setTextColor(0xFFF3F6FB);
+        }
+        for (View v : panelSurfaces) {
+            if (v instanceof FrameLayout || v instanceof LinearLayout) {
+                v.setBackground(new SurfaceDrawable(Theme.LEVEL_SUBTLE, Ui.px(16)));
+            }
+        }
+        render();
+    }
+
+    /** 转向箭头：粗描边 + 发光圆底，随转向语义切换。 */
+    static final class TurnIcon extends View {
         private int turn;
-        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-        TurnIconView(android.content.Context c) { super(c); }
-        void setTurn(int t) { turn = t; invalidate(); }
-        @Override protected void onDraw(android.graphics.Canvas canvas) {
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            p.setStyle(android.graphics.Paint.Style.STROKE);
-            p.setStrokeWidth(Ui.px(6));
-            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        TurnIcon(Context c) { super(c); }
+
+        void setTurn(int t) {
+            turn = t;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(Design.alpha(Theme.accent(), 36));
+            canvas.drawCircle(cx, cy, r, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Ui.px(4.4f));
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
             p.setColor(Theme.accent());
-            android.graphics.Path a = new android.graphics.Path();
-            float r = Ui.px(20);
+            float u = r * 0.46f;
+            path.reset();
             switch (turn) {
-                case 1:
-                    a.moveTo(cx + r, cy + r);
-                    a.lineTo(cx, cy);
-                    a.lineTo(cx - r * 1.3f, cy + r * 0.6f);
+                case 1: // 左转
+                    path.moveTo(cx + u * 0.8f, cy + u);
+                    path.lineTo(cx + u * 0.8f, cy - u * 0.2f);
+                    path.quadTo(cx + u * 0.8f, cy - u, cx, cy - u);
+                    path.lineTo(cx - u * 0.8f, cy - u);
+                    path.moveTo(cx - u * 0.2f, cy - u * 1.7f);
+                    path.lineTo(cx - u * 0.9f, cy - u);
+                    path.lineTo(cx - u * 0.2f, cy - u * 0.3f);
                     break;
-                case 2:
-                    a.moveTo(cx - r, cy + r);
-                    a.lineTo(cx, cy);
-                    a.lineTo(cx + r * 1.3f, cy + r * 0.6f);
+                case 2: // 右转
+                    path.moveTo(cx - u * 0.8f, cy + u);
+                    path.lineTo(cx - u * 0.8f, cy - u * 0.2f);
+                    path.quadTo(cx - u * 0.8f, cy - u, cx, cy - u);
+                    path.lineTo(cx + u * 0.8f, cy - u);
+                    path.moveTo(cx + u * 0.2f, cy - u * 1.7f);
+                    path.lineTo(cx + u * 0.9f, cy - u);
+                    path.lineTo(cx + u * 0.2f, cy - u * 0.3f);
                     break;
-                default:
-                    a.moveTo(cx, cy + r);
-                    a.lineTo(cx, cy - r);
-                    a.moveTo(cx - r * 0.7f, cy - r * 0.3f);
-                    a.lineTo(cx, cy - r);
-                    a.lineTo(cx + r * 0.7f, cy - r * 0.3f);
+                case 3: // 掉头
+                    path.moveTo(cx - u * 0.7f, cy + u);
+                    path.lineTo(cx - u * 0.7f, cy - u * 0.3f);
+                    path.cubicTo(cx - u * 0.7f, cy - u * 1.3f, cx + u * 0.7f, cy - u * 1.3f,
+                            cx + u * 0.7f, cy - u * 0.3f);
+                    path.lineTo(cx + u * 0.7f, cy + u * 0.2f);
+                    path.moveTo(cx + u * 0.1f, cy - u * 0.5f);
+                    path.lineTo(cx + u * 0.7f, cy + u * 0.2f);
+                    path.lineTo(cx + u * 1.3f, cy - u * 0.5f);
+                    break;
+                case 4: // 环岛
+                    path.addArc(cx - u, cy - u, cx + u, cy + u, 200, 250);
+                    path.moveTo(cx + u * 0.1f, cy - u * 1.1f);
+                    path.lineTo(cx + u * 1.1f, cy - u);
+                    path.lineTo(cx + u * 0.2f, cy - u * 0.35f);
+                    break;
+                default: // 直行
+                    path.moveTo(cx, cy + u);
+                    path.lineTo(cx, cy - u);
+                    path.moveTo(cx - u * 0.7f, cy - u * 0.35f);
+                    path.lineTo(cx, cy - u);
+                    path.lineTo(cx + u * 0.7f, cy - u * 0.35f);
                     break;
             }
-            canvas.drawPath(a, p);
+            canvas.drawPath(path, p);
         }
     }
-
-    /** 车速文本（车速来自车况桥） */
-    private static final class VehicleSpeedProvider {
-        String speedText() { return DataHub.get().vehicle.vehicle_speed + "km/h"; }
-    }
-
-    @Override public void onThemeChanged() { render(); }
 }

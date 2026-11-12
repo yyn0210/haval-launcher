@@ -2,8 +2,8 @@ package com.janeluo.launcher.ui.hvac;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -15,240 +15,309 @@ import com.janeluo.launcher.data.EventCenter;
 import com.janeluo.launcher.data.HvacBridge;
 import com.janeluo.launcher.data.HvacState;
 import com.janeluo.launcher.ui.HomeActivity;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * P7 完整空调面板（720×500，Dock 上方右侧弹出、圆角 24 毛玻璃、240ms 上滑渐显、点外部关闭）：
- * A/C 总开关、双区温度大数字 48px ±64×64、风量 7 方块 48×32、前/后除霜（互斥提示）、
- * 座椅加热/通风三档循环、内外循环三段选择器、「⚙ 空调设置 ›」深链（缺席 Toast）。
- * 与快捷条共享 HvacState；A/C 关闭两层一并置灰（仅 A/C 开关与设置入口可用）；行驶态可用。
+ * P7 完整空调面板（2026-11-06 重构）：760×520 玻璃面板，自 Dock 上方右侧展开。
+ *
+ * 结构：标题 + A/C 胶囊 + 双区同步 + 关闭 / 双区大温度 / 风量阶梯 / 舒适功能 chips / 设置入口。
+ * 与 Dock 快捷簇共享 HvacState；「是否开启」以系统总开关（功能 7）为准，且只影响温度/风量，
+ * A/C 压缩机开关只更新 A/C 胶囊自身，不再让整组控件变灰。
  */
 public class HvacPanelView extends FrameLayout implements EventCenter.EventInterface {
     private final HomeActivity home;
-    private TextView acSwitch;
+    private TextView acSwitch, acSub, syncBtn;
     private TextView driverTemp, passTemp;
-    private LinearLayout fanBlocks;
-    private TextView frontDefrost, rearDefrost;
-    private TextView heatD, heatP, ventD, ventP;
+    private HvacQuickBar.FanBars fanBars;
+    private TextView fanValue;
+    private TextView frontDefrost, rearDefrost, heatD, heatP, ventD, ventP;
     private TextView cycleInner, cycleOuter, cycleAuto;
-    private TextView syncBtn;
+    private LinearLayout tempBox, fanBox, chips1, chips2;
 
     public HvacPanelView(HomeActivity home) {
         super(home);
         this.home = home;
-        setBackgroundColor(Color.argb(120, 0, 0, 0)); // 点外部关闭层
+        setBackgroundColor(0x80000000);
         setClickable(true);
-        setOnClickListener(v -> { home.closeOverlay(); });
+        setOnClickListener(v -> home.closeOverlay());
 
         LinearLayout panel = new LinearLayout(home);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundResource(R.drawable.bg_panel);
+        panel.setBackground(new SurfaceDrawable(Theme.LEVEL_PANEL, Ui.px(28)));
         panel.setElevation(Ui.px(24));
-        int pad = Ui.px(24);
-        panel.setPadding(pad, pad, pad, pad);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(Ui.px(720), Ui.px(496), Gravity.BOTTOM | Gravity.END);
+        panel.setPadding(Ui.px(24), Ui.px(18), Ui.px(24), Ui.px(16));
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                Ui.px(760), Ui.px(560), Gravity.BOTTOM | Gravity.END);
         plp.rightMargin = Ui.px(48);
-        plp.bottomMargin = Ui.px(16);   // 面板 y112..608，距底部 Dock 上缘 16
+        plp.bottomMargin = Ui.px(16);
         addView(panel, plp);
         panel.setAlpha(0f);
-        panel.setTranslationY(Ui.px(60));
-        panel.animate().alpha(1f).translationY(0).setDuration(240).start();
-        // 面板内部点击不穿透关闭
-        panel.setOnClickListener(null);
+        panel.setTranslationY(Ui.px(44));
+        panel.animate().alpha(1f).translationY(0).setDuration(280)
+                .setInterpolator(Design.easeOut()).start();
         panel.setClickable(true);
+        panel.setOnClickListener(null);
 
+        // ---------- 头部 ----------
         LinearLayout head = new LinearLayout(home);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        panel.addView(head, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(72)));
+        panel.addView(head, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(58)));
+
+        LinearLayout titleBox = new LinearLayout(home);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(titleBox, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+        TextView title = new TextView(home);
+        title.setText("空调");
+        Design.type(title, 24f, Theme.ink(), Design.medium(), 0f);
+        titleBox.addView(title);
+        acSub = new TextView(home);
+        Design.body(acSub, 12f, Theme.inkTertiary());
+        titleBox.addView(acSub);
 
         acSwitch = new TextView(home);
-        acSwitch.setTextSize(Theme.T_MAIN * Ui.scale);
-        acSwitch.setTextColor(Theme.onDarkPrimary());
-        acSwitch.setMinHeight(Ui.px(72));
-        acSwitch.setPadding(Ui.px(12), 0, Ui.px(24), 0);
-        head.addView(acSwitch);
+        acSwitch.setGravity(Gravity.CENTER);
+        acSwitch.setPadding(Ui.px(16), 0, Ui.px(16), 0);
+        Design.label(acSwitch, 15f, Theme.accent());
         acSwitch.setOnClickListener(v -> DataHub.get().hvac().setAcOn(!DataHub.get().hvac.acOn));
+        LinearLayout.LayoutParams aslp = new LinearLayout.LayoutParams(
+                Ui.px(120), Ui.px(48));
+        aslp.rightMargin = Ui.px(10);
+        head.addView(acSwitch, aslp);
+        Design.press(acSwitch, 0.94f);
 
         syncBtn = new TextView(home);
-        syncBtn.setTextSize(Theme.T_SUB * Ui.scale);
-        syncBtn.setMinHeight(Ui.px(72));
-        head.addView(syncBtn, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        syncBtn.setGravity(Gravity.CENTER);
+        syncBtn.setPadding(Ui.px(16), 0, Ui.px(16), 0);
+        Design.label(syncBtn, 15f, Theme.inkSecondary());
         syncBtn.setOnClickListener(v -> DataHub.get().hvac().setSync(!DataHub.get().hvac.dualSync));
+        head.addView(syncBtn, new LinearLayout.LayoutParams(
+                Ui.px(132), Ui.px(48)));
+        Design.press(syncBtn, 0.94f);
 
-        TextView close = new TextView(home);
-        close.setText("✕");
-        close.setTextColor(Theme.onDarkPrimary());
-        close.setTextSize(Theme.T_MAIN * Ui.scale);
-        close.setGravity(Gravity.CENTER);
-        close.setMinWidth(Ui.px(72));
-        close.setMinHeight(Ui.px(72));
-        close.setPadding(0, 0, 0, 0);
+        FrameLayout close = new FrameLayout(home);
+        close.setBackground(Design.ripple(Design.roundRect(0x14FFFFFF, Ui.px(24)),
+                Ui.px(24), 0x22FFFFFF));
+        IconView x = new IconView(home);
+        x.icon(Icons.CLOSE).stroke(2f).color(Theme.inkSecondary()).iconScale(0.38f);
+        close.addView(x, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         close.setOnClickListener(v -> home.closeOverlay());
-        head.addView(close);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Ui.px(56), Ui.px(56));
+        clp.leftMargin = Ui.px(10);
+        head.addView(close, clp);
+        Design.press(close, 0.9f);
 
-        // 双区温度
-        LinearLayout temps = new LinearLayout(home);
-        temps.setOrientation(LinearLayout.HORIZONTAL);
-        temps.setGravity(Gravity.CENTER);
-        panel.addView(temps, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(80)));
-        tempZone(temps, "主驾", true);
-        tempZone(temps, "副驾", false);
+        // ---------- 双区温度 ----------
+        tempBox = new LinearLayout(home);
+        tempBox.setOrientation(LinearLayout.HORIZONTAL);
+        tempBox.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.px(170));
+        tblp.topMargin = Ui.px(6);
+        panel.addView(tempBox, tblp);
+        tempZone(tempBox, "主驾", true);
+        View vd = new View(home);
+        vd.setBackgroundColor(Theme.surfaceBorder());
+        LinearLayout.LayoutParams vdlp = new LinearLayout.LayoutParams(
+                Math.max(1, Ui.px(1)), Ui.px(92));
+        tempBox.addView(vd, vdlp);
+        tempZone(tempBox, "副驾", false);
 
-        // 风量 7 方块
-        LinearLayout fanRow = new LinearLayout(home);
-        fanRow.setOrientation(LinearLayout.HORIZONTAL);
-        fanRow.setGravity(Gravity.CENTER);
-        fanBlocks = new LinearLayout(home);
-        fanBlocks.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 7; i++) {
-            final int level = i + 1;
-            TextView b = new TextView(home);
-            b.setTextSize(18 * Ui.scale);
-            b.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72));
-            lp.setMargins(Ui.px(0), 0, Ui.px(0), 0);
-            fanBlocks.addView(b, lp);
-        }
-        fanRow.addView(fanMinusBtn(home));
-        fanRow.addView(fanBlocks);
-        fanRow.addView(fanPlusBtn(home));
-        panel.addView(fanRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        // ---------- 风量 ----------
+        fanBox = new LinearLayout(home);
+        fanBox.setOrientation(LinearLayout.HORIZONTAL);
+        fanBox.setGravity(Gravity.CENTER_VERTICAL);
+        fanBox.setPadding(Ui.px(12), 0, Ui.px(12), 0);
+        panel.addView(fanBox, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.px(76)));
+        TextView fl = new TextView(home);
+        fl.setText("风量");
+        Design.label(fl, 12f, Theme.inkTertiary());
+        fanBox.addView(fl, new LinearLayout.LayoutParams(Ui.px(46), LayoutParams.WRAP_CONTENT));
 
-        // 除霜 + 循环 同排（压缩行数，保证设置入口可见）
-        LinearLayout actions = new LinearLayout(home);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER);
-        panel.addView(actions, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(72)));
-        frontDefrost = pill(home, "前除霜");
-        frontDefrost.setOnClickListener(v -> DataHub.get().hvac().toggleFrontDefrost());
-        rearDefrost = pill(home, "后除霜");
-        rearDefrost.setOnClickListener(v -> DataHub.get().hvac().toggleRearDefrost());
-        cycleInner = pill(home, "内循环");
-        cycleInner.setOnClickListener(v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "0", null));
-        cycleOuter = pill(home, "外循环");
-        cycleOuter.setOnClickListener(v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "1", null));
-        cycleAuto = pill(home, "自动 AQS");
-        cycleAuto.setOnClickListener(v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "2", null));
-        actions.addView(frontDefrost);
-        actions.addView(rearDefrost);
-        actions.addView(cycleInner); actions.addView(cycleOuter); actions.addView(cycleAuto);
+        fanBox.addView(mini(home, Icons.MINUS, v -> DataHub.get().hvac().stepFan(-1)));
+        fanBars = new HvacQuickBar.FanBars(home);
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(0, Ui.px(30), 1f);
+        fblp.leftMargin = Ui.px(10);
+        fblp.rightMargin = Ui.px(10);
+        fanBox.addView(fanBars, fblp);
+        fanBox.addView(mini(home, Icons.PLUS, v -> DataHub.get().hvac().stepFan(1)));
+        fanValue = new TextView(home);
+        Design.label(fanValue, 13f, Theme.inkSecondary());
+        fanValue.setGravity(Gravity.END);
+        LinearLayout.LayoutParams fvlp = new LinearLayout.LayoutParams(
+                Ui.px(44), LayoutParams.WRAP_CONTENT);
+        fvlp.leftMargin = Ui.px(6);
+        fanBox.addView(fanValue, fvlp);
 
-        LinearLayout seats = new LinearLayout(home);
-        seats.setOrientation(LinearLayout.HORIZONTAL);
-        seats.setGravity(Gravity.CENTER);
-        panel.addView(seats, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(72)));
-        heatD = pill(home, "主驾加热");
-        heatD.setOnClickListener(v -> DataHub.get().hvac().setSeatHeat(0, (DataHub.get().hvac.seatHeatDriver + 1) % 4));
-        heatP = pill(home, "副驾加热");
-        heatP.setOnClickListener(v -> DataHub.get().hvac().setSeatHeat(1, (DataHub.get().hvac.seatHeatPass + 1) % 4));
-        ventD = pill(home, "主驾通风");
-        ventD.setOnClickListener(v -> DataHub.get().hvac().setSeatVent(0, (DataHub.get().hvac.seatVentDriver + 1) % 4));
-        ventP = pill(home, "副驾通风");
-        ventP.setOnClickListener(v -> DataHub.get().hvac().setSeatVent(1, (DataHub.get().hvac.seatVentPass + 1) % 4));
-        seats.addView(heatD); seats.addView(heatP); seats.addView(ventD); seats.addView(ventP);
+        // ---------- 舒适功能 ----------
+        chips1 = new LinearLayout(home);
+        chips1.setOrientation(LinearLayout.HORIZONTAL);
+        chips1.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams c1lp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.px(64));
+        c1lp.topMargin = Ui.px(4);
+        panel.addView(chips1, c1lp);
+        frontDefrost = chip(home, "前除霜", v -> DataHub.get().hvac().toggleFrontDefrost());
+        rearDefrost = chip(home, "后除霜", v -> DataHub.get().hvac().toggleRearDefrost());
+        heatD = chip(home, "主驾加热", v -> DataHub.get().hvac().setSeatHeat(0, (DataHub.get().hvac.seatHeatDriver + 1) % 4));
+        heatP = chip(home, "副驾加热", v -> DataHub.get().hvac().setSeatHeat(1, (DataHub.get().hvac.seatHeatPass + 1) % 4));
+        addChip(chips1, frontDefrost);
+        addChip(chips1, rearDefrost);
+        addChip(chips1, heatD);
+        addChip(chips1, heatP);
 
-        // 设置入口深链（固定在面板底部，不参与上方内容挤压）
-        TextView settings = new TextView(home);
-        settings.setText("⚙ " + home.getString(R.string.hvac_settings) + " ›");
-        settings.setTextColor(Theme.accent());
-        settings.setTextSize(Theme.T_MAIN * Ui.scale);
-        settings.setPadding(0, 0, 0, 0);
-        settings.setGravity(Gravity.CENTER);
+        chips2 = new LinearLayout(home);
+        chips2.setOrientation(LinearLayout.HORIZONTAL);
+        chips2.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.px(64));
+        c2lp.topMargin = Ui.px(8);
+        panel.addView(chips2, c2lp);
+        ventD = chip(home, "主驾通风", v -> DataHub.get().hvac().setSeatVent(0, (DataHub.get().hvac.seatVentDriver + 1) % 4));
+        ventP = chip(home, "副驾通风", v -> DataHub.get().hvac().setSeatVent(1, (DataHub.get().hvac.seatVentPass + 1) % 4));
+        cycleInner = chip(home, "内循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "0", null));
+        cycleOuter = chip(home, "外循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "1", null));
+        cycleAuto = chip(home, "自动 AQS", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "2", null));
+        addChip(chips2, ventD);
+        addChip(chips2, ventP);
+        addChip(chips2, cycleInner);
+        addChip(chips2, cycleOuter);
+        addChip(chips2, cycleAuto);
+
+        // ---------- 底部 ----------
+        LinearLayout footer = new LinearLayout(home);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, Ui.px(56));
+        flp.topMargin = Ui.px(6);
+        panel.addView(footer, flp);
+        TextView note = new TextView(home);
+        note.setText("A/C 关闭时风量与除霜独立可用");
+        Design.body(note, 11f, Theme.inkTertiary());
+        footer.addView(note, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout settings = new LinearLayout(home);
+        settings.setOrientation(LinearLayout.HORIZONTAL);
+        settings.setGravity(Gravity.CENTER_VERTICAL);
+        TextView st = new TextView(home);
+        st.setText(home.getString(R.string.hvac_settings));
+        Design.label(st, 13f, Theme.accent());
+        settings.addView(st);
+        IconView chev = new IconView(home);
+        chev.icon(Icons.CHEVRON).stroke(2f).color(Theme.accent()).iconScale(0.5f);
+        LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(Ui.px(16), Ui.px(16));
+        chlp.leftMargin = Ui.px(4);
+        settings.addView(chev, chlp);
         settings.setOnClickListener(v -> openHvacSettings());
-        settings.setMinHeight(Ui.px(72));
-        panel.addView(settings, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(72)));
-        // 行高预算：72+80+72+72+72+72+48(padding) = 488 ≤ 496
+        footer.addView(settings, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(56)));
+        Design.press(settings, 0.94f);
 
         EventCenter.register(this);
         render();
-    }
-
-    private TextView fanMinusBtn(Context c) {
-        return mini(c, "−", v -> DataHub.get().hvac().stepFan(-1));
-    }
-
-    private TextView fanPlusBtn(Context c) {
-        return mini(c, "＋", v -> DataHub.get().hvac().stepFan(1));
-    }
-
-    private TextView mini(Context c, String icon, OnClickListener l) {
-        TextView b = new TextView(c);
-        b.setText(icon);
-        b.setTextSize(Theme.T_MAIN * Ui.scale);
-        b.setTextColor(Theme.onDarkPrimary());
-        b.setGravity(Gravity.CENTER);
-        int s = Ui.px(72); // 热区 ≥72，视觉圆钮 48（内缩）
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(Theme.panelChip());
-        g.setCornerRadius(Ui.px(24));
-        b.setBackground(new android.graphics.drawable.InsetDrawable(g, Ui.px(12), Ui.px(12), Ui.px(12), Ui.px(12)));
-        b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s);
-        lp.setMargins(Ui.px(4), 0, Ui.px(4), 0);
-        b.setLayoutParams(lp);
-        return b;
     }
 
     private void tempZone(LinearLayout parent, String label, boolean driver) {
         LinearLayout zone = new LinearLayout(getContext());
         zone.setOrientation(LinearLayout.VERTICAL);
         zone.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f);
-        parent.addView(zone, lp);
+        parent.addView(zone, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+
         TextView cap = new TextView(getContext());
         cap.setText(label);
-        cap.setTextColor(Theme.textSecondary());
-        cap.setTextSize(Theme.T_SUB * Ui.scale);
         cap.setGravity(Gravity.CENTER);
-        zone.addView(cap);
+        Design.label(cap, 12f, Theme.inkTertiary());
+        zone.addView(cap, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = Ui.px(4);
         row.setGravity(Gravity.CENTER);
-        zone.addView(row);
-        TextView minus = mini(getContext(), "−", v -> {
-            if (driver) DataHub.get().hvac().stepDriverTemp(-0.5f); else DataHub.get().hvac().stepPassTemp(-0.5f);
-        });
+        zone.addView(row, rlp);
+
+        row.addView(roundStep(getContext(), Icons.MINUS, v -> {
+            if (driver) DataHub.get().hvac().stepDriverTemp(-0.5f);
+            else DataHub.get().hvac().stepPassTemp(-0.5f);
+        }));
         TextView val = new TextView(getContext());
-        val.setTextSize(40 * Ui.scale);
-        val.setTextColor(Theme.onDarkPrimary());
-        val.setTextColor(Theme.textPrimary());
-        val.setTypeface(Typeface.DEFAULT_BOLD);
+        Design.number(val, 56f, Theme.ink());
         val.setGravity(Gravity.CENTER);
         if (driver) driverTemp = val; else passTemp = val;
-        TextView plus = mini(getContext(), "＋", v -> {
-            if (driver) DataHub.get().hvac().stepDriverTemp(0.5f); else DataHub.get().hvac().stepPassTemp(0.5f);
-        });
-        row.addView(minus);
-        row.addView(val, new LinearLayout.LayoutParams(Ui.px(150), Ui.px(84)));
-        row.addView(plus);
+        row.addView(val, new LinearLayout.LayoutParams(Ui.px(172), LayoutParams.WRAP_CONTENT));
+        row.addView(roundStep(getContext(), Icons.PLUS, v -> {
+            if (driver) DataHub.get().hvac().stepDriverTemp(0.5f);
+            else DataHub.get().hvac().stepPassTemp(0.5f);
+        }));
     }
 
-    private TextView pill(Context c, String label) {
+    private View roundStep(Context c, String icon, OnClickListener l) {
+        FrameLayout outer = new FrameLayout(c);
+        FrameLayout circle = new FrameLayout(c);
+        circle.setBackground(Design.ripple(Design.roundRect(Theme.chipBg(), Ui.px(28)),
+                Ui.px(28), 0x22FFFFFF));
+        IconView iv = new IconView(c);
+        iv.icon(icon).stroke(2.2f).color(Theme.inkSecondary()).iconScale(0.36f);
+        circle.addView(iv, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        outer.addView(circle, new FrameLayout.LayoutParams(
+                Ui.px(56), Ui.px(56), Gravity.CENTER));
+        outer.setOnClickListener(l);
+        Design.repeatPress(outer, 0.9f);
+        outer.setLayoutParams(new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
+        return outer;
+    }
+
+    private View mini(Context c, String icon, OnClickListener l) {
+        FrameLayout outer = new FrameLayout(c);
+        FrameLayout circle = new FrameLayout(c);
+        circle.setBackground(Design.ripple(Design.roundRect(Theme.chipBg(), Ui.px(26)),
+                Ui.px(26), 0x22FFFFFF));
+        IconView iv = new IconView(c);
+        iv.icon(icon).stroke(2.2f).color(Theme.inkSecondary()).iconScale(0.36f);
+        circle.addView(iv, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        outer.addView(circle, new FrameLayout.LayoutParams(
+                Ui.px(52), Ui.px(52), Gravity.CENTER));
+        outer.setOnClickListener(l);
+        Design.repeatPress(outer, 0.9f);
+        outer.setLayoutParams(new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
+        return outer;
+    }
+
+    private TextView chip(Context c, String label, OnClickListener l) {
         TextView t = new TextView(c);
         t.setText(label);
-        t.setTextColor(Theme.textPrimary());
-        t.setTextSize(Theme.T_SUB * Ui.scale);
         t.setGravity(Gravity.CENTER);
-        int pad = Ui.px(12);
-        t.setPadding(pad, Ui.px(10), pad, Ui.px(10));
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(Theme.panelChip());
-        g.setCornerRadius(Ui.px(12));
-        // 视觉 56 高（上下内缩），热区 72 高
-        t.setBackground(new android.graphics.drawable.InsetDrawable(g, 0, Ui.px(8), 0, Ui.px(8)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, Ui.px(72));
-        lp.setMargins(Ui.px(6), 0, Ui.px(6), 0);
-        t.setMinWidth(Ui.px(72));
-        t.setLayoutParams(lp);
+        Design.label(t, 14f, Theme.inkSecondary());
+        t.setOnClickListener(l);
+        Design.press(t, 0.94f);
         return t;
+    }
+
+    private void addChip(LinearLayout row, TextView chip) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, Ui.px(56), 1f);
+        lp.leftMargin = Ui.px(4);
+        lp.rightMargin = Ui.px(4);
+        row.addView(chip, lp);
     }
 
     private void openHvacSettings() {
         try {
-            android.content.Intent it = android.content.Intent.parseUri("com.gwm.app.hvac", 0);
-            android.content.Intent launch = home.getPackageManager().getLaunchIntentForPackage("com.gwm.app.hvac");
+            android.content.Intent launch = home.getPackageManager()
+                    .getLaunchIntentForPackage("com.gwm.app.hvac");
             if (launch != null) {
                 launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 home.startActivity(launch);
@@ -267,58 +336,66 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
 
     private void render() {
         HvacState s = DataHub.get().hvac;
-        HvacBridge hb = DataHub.get().hvac();
-        // 深色玻璃面板：文字固定浅色，保证两模式下对比度
-        syncBtn.setTextColor(s.dualSync ? Theme.accent() : Theme.onDarkSecondary());
-        frontDefrost.setTextColor(s.frontDefrost ? Theme.accent() : Theme.onDarkPrimary());
-        rearDefrost.setTextColor(s.rearDefrost ? Theme.accent() : Theme.onDarkPrimary());
+        acSub.setText(!s.supported ? "空调服务未连接"
+                : (!s.hvacOn ? "空调已关闭" : (s.cycle == 2 ? "自动 AQS" : "手动空调")));
         acSwitch.setText("A/C " + (s.acOn ? "开" : "关"));
-        acSwitch.setTextColor(s.acOn ? Theme.accent() : Theme.textDisabled());
-        boolean pending = s.pendingKey != null;
-        if (pending) {
-            // 读取-回读-确认 loading：等待期在头部显示「写入中…」
-            syncBtn.setText(R.string.hvac_writing);
-            syncBtn.setTextColor(Theme.accent());
+        acSwitch.setTextColor(s.acOn ? Theme.accent() : Theme.inkTertiary());
+        acSwitch.setBackground(Design.ripple(Design.roundRect(
+                s.acOn ? Theme.accentSoft(0x2E) : Theme.chipBg(), Ui.px(21)),
+                Ui.px(21), 0x22FFFFFF));
+        boolean dualPending = HvacBridge.K_DUAL.equals(s.pendingKey);
+        syncBtn.setText(dualPending ? "写入中…" : (s.dualSync ? "双区同步" : "分区控制"));
+        syncBtn.setTextColor(dualPending || s.dualSync ? Theme.accent() : Theme.inkSecondary());
+        syncBtn.setBackground(Design.roundRect(s.dualSync ? Theme.accentSoft(0x24) : 0x00000000,
+                Ui.px(21)));
+
+        if (s.supported) {
+            driverTemp.setText(fmt(s.driverTemp) + "°");
+            passTemp.setText(fmt(s.passTemp) + "°");
+            fanBars.setLevel(s.fanSpeed);
+            fanValue.setText(s.fanSpeed + "/7");
         } else {
-            syncBtn.setText(s.dualSync ? "双区同步：开" : "双区同步：关");
-            syncBtn.setTextColor(s.dualSync ? Theme.accent() : Theme.textSecondary());
+            driverTemp.setText("--");
+            passTemp.setText("--");
+            fanBars.setLevel(0);
+            fanValue.setText("--");
         }
-        driverTemp.setTextColor(Theme.onDarkPrimary());
-        passTemp.setTextColor(Theme.onDarkPrimary());
-        driverTemp.setText(fmt(s.driverTemp) + "°");
-        passTemp.setText(fmt(s.passTemp) + "°");
-        for (int i = 0; i < 7; i++) {
-            TextView b = (TextView) fanBlocks.getChildAt(i);
-            b.setText(String.valueOf(i + 1));
-            b.setTextColor(i < s.fanSpeed ? Color.WHITE : Theme.onDarkSecondary());
-            android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-            g.setColor(i < s.fanSpeed ? Theme.accent() : Theme.panelChip());
-            g.setCornerRadius(Ui.px(6));
-            b.setBackground(g);
-        }
-        heatD.setTextColor(s.seatHeatDriver > 0 ? Theme.accent() : Theme.onDarkPrimary());
-        heatP.setTextColor(s.seatHeatPass > 0 ? Theme.accent() : Theme.onDarkPrimary());
-        ventD.setTextColor(s.seatVentDriver > 0 ? Theme.accent() : Theme.onDarkPrimary());
-        ventP.setTextColor(s.seatVentPass > 0 ? Theme.accent() : Theme.onDarkPrimary());
-        heatD.setText("主驾加热" + (s.seatHeatDriver > 0 ? " " + s.seatHeatDriver : ""));
-        heatP.setText("副驾加热" + (s.seatHeatPass > 0 ? " " + s.seatHeatPass : ""));
-        ventD.setText("主驾通风" + (s.seatVentDriver > 0 ? " " + s.seatVentDriver : ""));
-        ventP.setText("副驾通风" + (s.seatVentPass > 0 ? " " + s.seatVentPass : ""));
-        cycleInner.setTextColor(s.cycle == 0 ? Theme.accent() : Theme.onDarkPrimary());
-        cycleOuter.setTextColor(s.cycle == 1 ? Theme.accent() : Theme.onDarkPrimary());
-        cycleAuto.setTextColor(s.cycle == 2 ? Theme.accent() : Theme.onDarkPrimary());
-        // A/C 关闭置灰：仅 A/C 开关与设置入口可用
-        float alpha = s.acOn ? 1f : 0.38f;
-        if (pending) alpha *= 0.6f; // 写入等待期控件区变淡 + 头部「写入中…」
-        driverTemp.setAlpha(alpha); passTemp.setAlpha(alpha);
-        fanBlocks.setAlpha(alpha);
-        frontDefrost.setAlpha(alpha); rearDefrost.setAlpha(alpha);
-        heatD.setAlpha(alpha); heatP.setAlpha(alpha); ventD.setAlpha(alpha); ventP.setAlpha(alpha);
-        cycleInner.setAlpha(alpha); cycleOuter.setAlpha(alpha); cycleAuto.setAlpha(alpha);
-        syncBtn.setAlpha(alpha);
+        driverTemp.setTextColor(Theme.ink());
+        passTemp.setTextColor(Theme.ink());
+
+        setChip(frontDefrost, "前除霜", s.frontDefrost);
+        setChip(rearDefrost, "后除霜", s.rearDefrost);
+        setChip(heatD, "主驾加热" + (s.seatHeatDriver > 0 ? " " + s.seatHeatDriver : ""), s.seatHeatDriver > 0);
+        setChip(heatP, "副驾加热" + (s.seatHeatPass > 0 ? " " + s.seatHeatPass : ""), s.seatHeatPass > 0);
+        setChip(ventD, "主驾通风" + (s.seatVentDriver > 0 ? " " + s.seatVentDriver : ""), s.seatVentDriver > 0);
+        setChip(ventP, "副驾通风" + (s.seatVentPass > 0 ? " " + s.seatVentPass : ""), s.seatVentPass > 0);
+        setChip(cycleInner, "内循环", s.cycle == 0);
+        setChip(cycleOuter, "外循环", s.cycle == 1);
+        setChip(cycleAuto, "自动 AQS", s.cycle == 2);
+
+        // 服务不可用才整组置灰；空调总开关关闭只影响温度/风量（原车同款遮挡逻辑）。
+        // 写入等待只淡化被写入的那一组，避免点一次循环整块面板闪灰。
+        float base = s.supported ? 1f : 0.30f;
+        float air = (s.supported && !s.hvacOn) ? 0.38f : base;
+        String pending = s.pendingKey;
+        tempBox.setAlpha(air * ((HvacBridge.K_DRIVER_TEMP.equals(pending)
+                || HvacBridge.K_PASS_TEMP.equals(pending)) ? 0.6f : 1f));
+        fanBox.setAlpha(air * (HvacBridge.K_FAN.equals(pending) ? 0.6f : 1f));
+        chips1.setAlpha(base); // 除霜/座椅不随空调总开关置灰
+        chips2.setAlpha(base); // 座椅通风/内外循环同样独立
     }
 
-    private static String fmt(float t) { return t == Math.floor(t) ? String.valueOf((int) t) : String.valueOf(t); }
+    private void setChip(TextView chip, String text, boolean active) {
+        chip.setText(text);
+        chip.setTextColor(active ? Theme.accent() : Theme.inkSecondary());
+        chip.setBackground(Design.ripple(Design.roundRect(
+                active ? Theme.accentSoft(0x2A) : Theme.chipBg(), Ui.px(14)),
+                Ui.px(14), 0x22FFFFFF));
+    }
+
+    private static String fmt(float t) {
+        return t == Math.floor(t) ? String.valueOf((int) t) : String.valueOf(t);
+    }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();

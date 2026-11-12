@@ -1,7 +1,6 @@
 package com.janeluo.launcher.widget;
 
 import android.content.Context;
-import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -11,12 +10,16 @@ import android.widget.TextView;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.persist.LauncherDb;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
-/** 时钟组件（SMALL）：HH:mm 64px + 日期星期，12/24h 跟随 time_12_24；点击跳系统时间设置。 */
+/** 时钟组件（SMALL）：大数字 + 日期 + 小闹钟角标；12/24h 跟随系统。 */
 public class ClockWidget extends WidgetCard {
-    private final TextView time, date;
+    private final TextView time, period, date;
+    private final IconView clockIcon;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -29,20 +32,46 @@ public class ClockWidget extends WidgetCard {
         super(c, fav);
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
+        root.setGravity(Gravity.CENTER_VERTICAL);
+        root.setPadding(Ui.px(20), 0, Ui.px(18), 0);
         content.addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        LinearLayout timeRow = new LinearLayout(c);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        timeRow.setGravity(Gravity.BOTTOM);
+        root.addView(timeRow);
         time = new TextView(c);
-        time.setTextColor(Theme.textPrimary());
-        time.setTextSize(Theme.T_CLOCK * Ui.scale);
-        time.setTypeface(Typeface.DEFAULT_BOLD);
-        time.setGravity(Gravity.CENTER);
+        Design.number(time, 44f, Theme.ink());
+        time.setLetterSpacing(-0.03f);
+        timeRow.addView(time);
+        period = new TextView(c);
+        Design.label(period, 12f, Theme.inkTertiary());
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = Ui.px(5);
+        plp.bottomMargin = Ui.px(10);
+        timeRow.addView(period, plp);
+
         date = new TextView(c);
-        date.setTextColor(Theme.textSecondary());
-        date.setTextSize(Theme.T_SUB * Ui.scale);
-        date.setGravity(Gravity.CENTER);
-        root.addView(time);
-        root.addView(date);
-        content.setOnClickListener(v -> DataHub.get().sys().openTimeSettings((android.app.Activity) getContext()));
+        Design.body(date, 13f, Theme.inkSecondary());
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = Ui.px(2);
+        root.addView(date, dlp);
+
+        clockIcon = new IconView(c);
+        clockIcon.icon(Icons.CLOCK).stroke(1.6f).color(Theme.inkTertiary()).iconScale(0.4f);
+        android.widget.FrameLayout iconBox = new android.widget.FrameLayout(c);
+        iconBox.addView(clockIcon, new android.widget.FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        android.widget.FrameLayout.LayoutParams ilp = new android.widget.FrameLayout.LayoutParams(
+                Ui.px(20), Ui.px(20), Gravity.TOP | Gravity.END);
+        ilp.topMargin = Ui.px(16);
+        ilp.rightMargin = Ui.px(16);
+        ((android.widget.FrameLayout) content).addView(iconBox, ilp);
+
+        content.setOnClickListener(v -> DataHub.get().sys()
+                .openTimeSettings((android.app.Activity) getContext()));
         showContent();
         h.post(tick);
         render();
@@ -55,11 +84,22 @@ public class ClockWidget extends WidgetCard {
     @Override protected void onWidgetEvent(int id, Object data) { render(); }
 
     private void render() {
-        time.setTextColor(Theme.textPrimary());
-        date.setTextColor(Theme.textSecondary());
         com.janeluo.launcher.data.SysBridge sys = DataHub.get().sys();
-        time.setText(sys.nowText());
+        String now = sys.nowText();
+        int sp = now.lastIndexOf(' ');
+        if (sp > 0) {
+            time.setText(now.substring(0, sp));
+            period.setText(now.substring(sp + 1));
+            period.setVisibility(VISIBLE);
+        } else {
+            time.setText(now);
+            period.setVisibility(GONE);
+        }
         date.setText(sys.dateText());
+        time.setTextColor(Theme.ink());
+        period.setTextColor(Theme.inkTertiary());
+        date.setTextColor(Theme.inkSecondary());
+        clockIcon.color(Theme.inkTertiary());
     }
 
     @Override protected void onAttachedToWindow() {
@@ -73,8 +113,5 @@ public class ClockWidget extends WidgetCard {
         super.onDetachedFromWindow();
     }
 
-    @Override public void onThemeChanged() {
-        time.setTextColor(Theme.textPrimary());
-        date.setTextColor(Theme.textSecondary());
-    }
+    @Override public void onThemeChanged() { render(); }
 }

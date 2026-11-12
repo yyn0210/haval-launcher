@@ -3,6 +3,9 @@ package com.janeluo.launcher.data;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.janeluo.launcher.data.adapter.AmapMapClient;
+import com.janeluo.launcher.data.adapter.AptivFunctionClient;
+import com.janeluo.launcher.data.adapter.AptivHvacClient;
 import com.janeluo.launcher.data.adapter.GwmAdapterClient;
 import com.janeluo.launcher.util.L;
 
@@ -19,7 +22,9 @@ public final class DataHub {
     public final NaviState navi = new NaviState();
     public final WeatherState weather = new WeatherState();
     public final VehicleState vehicle = new VehicleState();
+    public final OffroadState offroad = new OffroadState();
     public final HvacState hvac = new HvacState();
+    public final ConnectivityState connectivity = new ConnectivityState();
 
     private Context mApp;
     private SharedPreferences mSp;
@@ -27,9 +32,12 @@ public final class DataHub {
     private NaviBridge mNaviBridge;
     private WeatherBridge mWeatherBridge;
     private VehicleBridge mVehicleBridge;
+    private OffroadBridge mOffroadBridge;
     private HvacBridge mHvacBridge;
     private SysBridge mSysBridge;
+    private ConnectivityBridge mConnectivityBridge;
     private volatile boolean mAdapterConnected;
+    private Boolean mLastDemoActive;
 
     public void init(Context app) {
         if (mApp != null) return;
@@ -54,26 +62,35 @@ public final class DataHub {
         client.connectServer(null, null);
 
         mVehicleBridge = new VehicleBridge(mApp);
+        mOffroadBridge = new OffroadBridge(mApp);
         mHvacBridge = new HvacBridge(mApp);
         mSysBridge = new SysBridge(mApp);
         mMediaBridge = new MediaBridge(mApp);
         mWeatherBridge = new WeatherBridge(mApp);
         mNaviBridge = new NaviBridge(mApp);
+        mConnectivityBridge = new ConnectivityBridge(mApp);
 
+        AptivFunctionClient.get().attach(mApp);
+        AptivFunctionClient.get().setAvailabilityListener(this::applySourceMode);
+        AmapMapClient.get().attach(mApp);
         mVehicleBridge.start();
+        mOffroadBridge.start();
         mHvacBridge.start();
         mSysBridge.start();
         mMediaBridge.start();
         mWeatherBridge.start();
         mNaviBridge.start();
+        mConnectivityBridge.start();
         applySourceMode();
         EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE);
     }
 
-    /** 车机服务可用性（adapter 连接态） */
+    /** 车机服务可用性（adapter 连接态；Aptiv function 通路也算真实数据可用） */
     public boolean carAvailable() {
         return mMediaBridge.realAvailable() || mVehicleBridge.realAvailable()
-                || GwmAdapterClient.getInstance().isServiceConnected();
+                || GwmAdapterClient.getInstance().isServiceConnected()
+                || AptivFunctionClient.get().available()
+                || AptivHvacClient.get().available();
     }
 
     public boolean demoMode() { return mSp != null && mSp.getBoolean("demo_mode", false); }
@@ -83,28 +100,48 @@ public final class DataHub {
         applySourceMode();
     }
 
+    /** 顶部下拉面板：true=系统通知栏（默认），false=桌面控制中心。 */
+    public boolean pullSystemPanel() { return mSp == null || mSp.getBoolean("pull_system_panel", true); }
+
+    public void setPullSystemPanel(boolean on) {
+        if (mSp != null) mSp.edit().putBoolean("pull_system_panel", on).apply();
+    }
+
     /** 演示数据当前是否生效 */
     public boolean demoActive() { return demoMode() && !carAvailable(); }
 
     /** 演示模式开关变化后重新装配数据源 */
     public void applySourceMode() {
         boolean demo = demoActive();
-        if (!demo) {
-            // 演示关闭且车机不可用：清空演示数据（避免残留假数据），组件回到空态
+        boolean leavingDemo = Boolean.TRUE.equals(mLastDemoActive) && !demo;
+        mLastDemoActive = demo;
+        if (leavingDemo) {
+            // 仅在「演示 → 真实」切换时清空演示残留；首次启动/adapter 重连不清真实初值
             media.reset();
             navi.reset();
             weather.reset();
             vehicle.reset();
+            offroad.reset();
+            hvac.reset();
             EventCenter.sendEvent(EventConstant.MEDIA_INFO);
             EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE);
             EventCenter.sendEvent(EventConstant.WEATHER_INFO);
             EventCenter.sendEvent(EventConstant.VEHICLE_CAR_STATE);
+            EventCenter.sendEvent(EventConstant.EVENT_OFFROAD_STATE, offroad);
         }
         mVehicleBridge.setDemo(demo);
+        mOffroadBridge.setDemo(demo);
         mHvacBridge.setDemo(demo);
         mMediaBridge.setDemo(demo);
         mWeatherBridge.setDemo(demo);
         mNaviBridge.setDemo(demo);
+        if (!demo) {
+            // 真实源：主动补拉初值（adapter 重连不补初值；Aptiv 只在变化时回调）
+            mVehicleBridge.refresh();
+            mHvacBridge.refresh();
+        }
+        // 源状态确定后统一刷新空调 UI（supported 已由 setDemo/refresh 更新）
+        EventCenter.sendEvent(EventConstant.V3_HVAC_POWER, hvac);
         EventCenter.sendEvent(EventConstant.SETTING_CHANGE_STATE);
     }
 
@@ -113,8 +150,10 @@ public final class DataHub {
     public NaviBridge navi() { return mNaviBridge; }
     public WeatherBridge weather() { return mWeatherBridge; }
     public VehicleBridge vehicle() { return mVehicleBridge; }
+    public OffroadBridge offroad() { return mOffroadBridge; }
     public HvacBridge hvac() { return mHvacBridge; }
     public SysBridge sys() { return mSysBridge; }
+    public ConnectivityBridge connectivity() { return mConnectivityBridge; }
     public Context appContext() { return mApp; }
 
     /** 驾驶安全锁：车速 > 5km/h（无车机数据时由演示数据或 0 判定） */

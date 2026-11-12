@@ -7,6 +7,12 @@
     <uses-permission android:name="com.gwm.android.adapter.permission.SET_DATA" />
     <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Aptiv 车辆 function 通道（越野/胎压/驾驶模式；platform 签名满足 signature 级） -->
+    <uses-permission android:name="android.car.permission.CAR_VENDOR_EXTENSION" />
+    <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+    <!-- 车灯/夜间传感器与车速属性（自动深浅色 / 驾驶锁） -->
+    <uses-permission android:name="android.car.permission.CAR_EXTERIOR_ENVIRONMENT" />
+    <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <!-- 常驻与自启 -->
@@ -17,10 +23,43 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 天气定位：优先高德广播；无权限时退回默认坐标，不弹运行时授权 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- 桌面行为 -->
     <uses-permission android:name="android.permission.REORDER_TASKS" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- 系统通知栏：GwmSystemUI 只响应状态栏手势，需注入下拉事件（platform 签名满足 signature 级） -->
+    <uses-permission android:name="android.permission.INJECT_EVENTS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 状态栏短暂可见期间压快照遮挡窗（TYPE_STATUS_BAR_PANEL，platform 签名满足 signature 级）。
+         车机若拒绝该窗口类型，SystemPanel 自动退化为无遮挡，功能不受影响。 -->
+    <uses-permission android:name="android.permission.STATUS_BAR_SERVICE"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 设为默认桌面：写系统首选 HOME（platform 签名满足 signature 级） -->
+    <uses-permission android:name="android.permission.SET_PREFERRED_APPLICATIONS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 控制中心：音量 / 亮度 / 蓝牙 / Wi-Fi（targetSdk 28，platform 签名） -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- 首页空调组件登记（home_widget_hvac_create）：车机 vendor SettingsProvider 若按
+         WRITE_SECURE_SETTINGS 放行未知 System 键，platform 签名可拿到 signature 级权限。 -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- 顶栏信号格：READ_PHONE_STATE 读 SignalStrength；platform 签名可拿到 privileged 版本。
+         两条都缺失时顶栏只显示制式，不画假格数（ConnectivityBridge 自动降级）。 -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PRIVILEGED_PHONE_STATE"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- 自定义权限族（com.janeluo.launcher 命名空间，与原包不冲突） -->
     <permission android:name="com.janeluo.launcher.permission.READ_SETTINGS"
@@ -46,11 +85,17 @@
         android:theme="@style/Theme.H6Launcher"
         android:hardwareAccelerated="true">
 
+        <!-- 车机平台库：实车提供 AptivCarSettingFunction；模拟器缺席时 required=false 不影响安装 -->
+        <uses-library
+            android:name="aptiv.core"
+            android:required="false" />
+
         <!-- HOME 主活动 -->
         <activity
             android:name=".ui.HomeActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity=".dynamic"
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
             android:resumeWhilePausing="true"
@@ -61,6 +106,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
+                <!-- 同时声明 LAUNCHER：原车/第三方应用列表按 MAIN+LAUNCHER 查询，缺此类别会看不到桌面图标 -->
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LAUNCHER_APP" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.MONKEY" />
@@ -95,6 +142,17 @@
         <service
             android:name=".service.LauncherService"
             android:exported="false" />
+
+        <!-- 媒体会话回退通道：非 platform 签名时，用户可在设置中开启本桌面的「通知使用权」 -->
+        <service
+            android:name=".service.MediaNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- 开机自启后恢复桌面状态 -->
         <receiver

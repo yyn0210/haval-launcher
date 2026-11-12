@@ -53,10 +53,11 @@ public final class ColorExtractor {
         return r;
     }
 
-    /** 应用到全局 Theme（自动模式跟随判定结果） */
+    /** 应用到全局 Theme（壁纸亮度作为自动模式兜底；同时推导氛围强调色） */
     public static void apply(Bitmap src) {
         Result r = extract(src);
         Theme.setWallpaperDark(r.dark);
+        Theme.setAmbientColor(r.mainColor);
         com.janeluo.launcher.data.EventCenter.sendEvent(com.janeluo.launcher.data.EventConstant.EVENT_THEME_CHANGE);
     }
 

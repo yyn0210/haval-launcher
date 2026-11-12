@@ -49,11 +49,14 @@ public final class EventConstant {
     public static final int VEHICLE_CAR_STATE = 2013;
     public static final int VEHICLE_HVAC = 2011;
     public static final int VEHICLE_POWER_STATE = 2038;
+    public static final int EVENT_OFFROAD_STATE = 2050;     // 越野数据（姿态/海拔/模式/扭矩）
 
     // ---- 系统杂项 ----
     public static final int EVENT_WALLPAPER = 420;
     public static final int EVENT_THEME_CHANGE = 410;      // 深浅色 token 切换
+    public static final int EVENT_TIRE_UNIT = 411;         // 胎压显示单位切换（kPa/bar/psi）
     public static final int EVENT_ACCOUNT = 600;
+    public static final int EVENT_TOAST = 601;             // data 层请求 UI 弹应用内 Toast（String）
     public static final int BIND_DATA_COMPLETE = 666666;   // 桥接绑定完成
 
     // ---- V3 空调（EventConstantV3，type=5 转发）----

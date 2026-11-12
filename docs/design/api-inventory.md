@@ -74,6 +74,7 @@
 | VEH-18 | `com.adayo.mcucommproxy.McuCommManager` + `McuCommMsg0x830C/0x830F`（speedA/milageA/everageFuelA/timeA） | MCU 小计行程（V3 车况卡数据源） | 回调 | — | C |
 | VEH-19 | `sys.tbox.cur_call_info` | 来电信息（电话小组件备份源） | 订阅 | GET_DATA | D |
 | VEH-20 | smartdata AIDL：`ISmartAnalyzeRequest#doOnRequest(reqKey)`（recently_used_app / recently_used_vehicle / recently_used_vehicle_hvac…） | 使用习惯分析数据 | AIDL | — | C |
+| VEH-21 | `AptivCarSettingFunction#getVehicleFunctionValue/State`（胎压 160-167、气压 186、海拔 196、驾驶模式 57/261/262、轴扭矩 193/194）+ `CarPropertyManager#getFloatProperty`（发动机净扭矩 0x11600D0F、估算扭矩 0x116002ED、转速 0x11600305） | 越野/胎压真实数据（实车探针 2026-11-05：可读但不主动回调 → 2s 轮询；Pa/℃/hPa 换算与哨兵见 sources/offroad-probe-2026-11-05.md；差速锁 187-198 实车 NOT_EXIST 已移除；扭矩三级来源见 offroad-widget-2026-11-10.md） | 轮询（主线程回调） | android.car.permission.CAR_VENDOR_EXTENSION | D（platform 签名） |
 
 ## 3. EVT 事件总线域
 
@@ -121,6 +122,7 @@
 | NAV-06 | `com.gwm.map.sdk.MapControl#requestAsync(String)/requestAsyncWithExtra(String,Bundle)` | 高德系地图控制 SDK | Binder | — | C |
 | NAV-07 | 高德广播：监听 `AUTONAVI_STANDARD_BROADCAST_SEND`（com.autonavi.amapauto，extras JSON protocolId/data）/发送 `AUTONAVI_STANDARD_BROADCAST_RECV` | 高德车机版兼容协议 | 广播 | — | B |
 | NAV-08 | NaviActor 协议键 ID_430_*/ID_550_*/ID_650_*（GET_TBT_INFO/GET_NAVI_STATE/OPEN_MAP_PAGE/SET_MAP_SCALE/ELECTRONIC_EYE…） | 多地图协议（Gux/Smart 系列） | Actor | — | B |
+| NAV-09 | `com.autonavi.amapauto/.adapter.internal.widget.AutoSimilarWidgetService`：AIDL `IAutoSimilarWidgetViewService`（addSurface/removedSurface/isMapRunning/setWidgetStateControl/dispatchTouchEvent，Surface+int type 0=1×2/1=3×2；`IAutoWidgetStateProvider.onWidgetFirstFrameDrawn`） | 桌面地图大卡真实纹理（原包 blsdkconnectlib/V3MapLinkManager） | AIDL bindService | —（服务 exported，无权限） | A（4038 内置高德 7.1.7.601232 已含该服务，vdex 校验通过） |
 
 ## 6. WTH 天气域
 
@@ -132,6 +134,7 @@
 | WTH-04 | `adapter` 键 `weather.forecast.current/future_day/future_hour/sync` | adapter 备份数据源 | 订阅 | GET_DATA | D |
 | WTH-05 | `SmartRequestWeatherRouter.getWeather():WeatherEntity`（/hubdm/information-api/v3/weathers/comprehensiveness） | 自取天气（联网） | HTTP | INTERNET | B |
 | WTH-06 | `WeatherActor`（绑 com.beantechs.weatherservice AIDL） | 平台天气服务 | AIDL | — | C |
+| WTH-07 | `com.gwm.v3weathermodel WeatherSource` → `POST https://gw-third-system.beantechyun.com/cpsp/v1/weather/getWeather`（appKey/secret + `GenerateSign` SHA-256；body dayNum/hourlyLimit/location） | V3 平台天气主源（实车无 adapter 时） | HTTP | INTERNET | A（已实现 `V3WeatherClient`，2026-11-06 模拟器验证） |
 
 ## 7. CLK 时钟域
 

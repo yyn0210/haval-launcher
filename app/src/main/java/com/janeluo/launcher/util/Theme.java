@@ -3,30 +3,73 @@ package com.janeluo.launcher.util;
 import android.graphics.Color;
 
 /**
- * 鸿蒙卡片风视觉 token（page-design §3.1 双模式）。
- * 亮/暗模式可由壁纸取色自动判定（MODE_AUTO），亦可手动覆盖；切换时通过事件 410 通知刷新。
+ * 视觉 token（2026-11-06「深空座舱」重构）。
+ *
+ * 设计逻辑：深色玻璃仪表 + 自适应氛围色。
+ * - 卡片不再靠固定色块区分，靠三级表面（hero/card/subtle）+ 顶部高光 + 发丝描边；
+ * - 强调色从壁纸主色推导（同色相、受控饱和/明度），保证整体色彩统一；
+ * - 保留旧 token 方法名，浮层/旧组件可平滑迁移。
  */
 public final class Theme {
     public static final int MODE_AUTO = 0, MODE_LIGHT = 1, MODE_DARK = 2;
 
-    private static int sOverride = MODE_AUTO;   // 用户三态覆盖（P4 ⚙）
-    private static int sDetected = MODE_DARK;   // 壁纸亮度判定结果
+    private static int sOverride = MODE_AUTO;
+    private static int sDetected = MODE_DARK;
     private static boolean sWallpaperDark = true;
+    /** 自动模式的车灯判定：null=未知（回落壁纸亮度）；true=大灯开→深色 */
+    private static volatile Boolean sCarNight;
+    private static int sAmbient = 0;          // 壁纸推导的强调色（0=未设置）
+    private static int sAccentOverride = 0;   // 用户自定义强调色（预留）
 
-    /** 当前生效模式 */
     public static int mode() {
         switch (sOverride) {
             case MODE_LIGHT: return MODE_LIGHT;
             case MODE_DARK: return MODE_DARK;
-            default: return sDetected;
+            default:
+                // 自动：优先跟随大灯（灵控球同款语义），无车灯信号时回落壁纸亮度
+                if (sCarNight != null) return sCarNight ? MODE_DARK : MODE_LIGHT;
+                return sDetected;
         }
     }
 
     public static boolean isDark() { return mode() == MODE_DARK; }
-    public static void setWallpaperDark(boolean dark) { sWallpaperDark = dark; sDetected = dark ? MODE_DARK : MODE_LIGHT; }
-    public static void setOverride(int m) { sOverride = m; }
 
-    /** 启动时恢复用户三态覆盖（SharedPreferences theme_override） */
+    public static void setWallpaperDark(boolean dark) {
+        sWallpaperDark = dark;
+        sDetected = dark ? MODE_DARK : MODE_LIGHT;
+    }
+
+    public static void setOverride(int m) { sOverride = m; }
+    public static int override() { return sOverride; }
+
+    /** 车灯夜间状态（null=未知）；由 VehicleBridge 在低灯/夜间信号变化时写入。 */
+    public static void setCarNight(Boolean night) { sCarNight = night; }
+    public static Boolean carNight() { return sCarNight; }
+
+    /** 持久化深浅色覆盖（0=自动，1=浅色，2=深色）。 */
+    public static void saveOverride(android.content.Context ctx, int m) {
+        try {
+            ctx.getSharedPreferences("h6_launcher_settings",
+                    android.content.Context.MODE_PRIVATE)
+                    .edit().putInt("theme_override", m).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    /** 由壁纸主色推导强调色：同色相、受控饱和/明度；灰壁纸回落品牌冰蓝。 */
+    public static void setAmbientColor(int mainColor) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(mainColor, hsv);
+        if (hsv[1] < 0.16f) { sAmbient = 0; return; }
+        // 警告红区间轻微偏向橙，避免被误读为告警
+        if (hsv[0] < 18f || hsv[0] > 345f) hsv[0] = 22f;
+        hsv[1] = Math.max(0.42f, Math.min(0.72f, hsv[1]));
+        hsv[2] = 1f;
+        sAmbient = Color.HSVToColor(hsv);
+    }
+
+    public static void setAccentOverride(int c) { sAccentOverride = c; }
+    public static void clearAmbient() { sAmbient = 0; }
+
     public static void restoreOverride(android.content.Context ctx) {
         try {
             android.content.SharedPreferences sp = ctx.getSharedPreferences("h6_launcher_settings", android.content.Context.MODE_PRIVATE);
@@ -41,59 +84,173 @@ public final class Theme {
         hsv[2] = isDark() ? Math.min(0.32f, hsv[2]) : Math.max(0.75f, hsv[2]);
         return Color.HSVToColor(hsv);
     }
-    public static int override() { return sOverride; }
 
-    // ---- 亮模式 token ----
-    private static final int L_CARD_BG        = Color.argb(230, 250, 250, 252);
-    private static final int L_CARD_BG_GLASS  = Color.argb(200, 244, 246, 250);
-    private static final int L_CARD_STROKE    = Color.argb(60, 20, 30, 50);
-    private static final int L_TEXT_PRIMARY   = Color.argb(236, 18, 25, 38);
-    private static final int L_TEXT_SECOND    = Color.argb(225, 38, 46, 64);
-    private static final int L_TEXT_DISABLED  = Color.argb(90, 120, 130, 150);
-    private static final int L_ACCENT         = Color.parseColor("#2f6bff");
-    private static final int L_DOCK_BG        = Color.argb(215, 240, 243, 250);
-    private static final int L_SCRIM          = Color.argb(120, 245, 247, 252);
-    private static final int L_PANEL_BG       = Color.argb(242, 250, 251, 255);
+    // ---------------- 核心色 ----------------
 
-    // ---- 暗模式 token ----
-    private static final int D_CARD_BG        = Color.argb(225, 18, 26, 40);
-    private static final int D_CARD_BG_GLASS  = Color.argb(190, 22, 30, 46);
-    private static final int D_CARD_STROKE    = Color.argb(50, 150, 180, 230);
-    private static final int D_TEXT_PRIMARY   = Color.argb(242, 238, 244, 252);
-    private static final int D_TEXT_SECOND    = Color.argb(235, 200, 210, 228);
-    private static final int D_TEXT_DISABLED  = Color.argb(95, 110, 122, 148);
-    private static final int D_ACCENT         = Color.parseColor("#6aa2ff");
-    private static final int D_DOCK_BG        = Color.argb(205, 14, 20, 32);
-    private static final int D_SCRIM          = Color.argb(130, 6, 10, 18);
-    private static final int D_PANEL_BG       = Color.argb(240, 16, 22, 36);
+    /** 强调色：氛围色优先，否则品牌冰蓝。 */
+    public static int accent() {
+        if (sAccentOverride != 0) return sAccentOverride;
+        if (sAmbient != 0) return isDark() ? sAmbient : deepen(sAmbient);
+        return isDark() ? 0xFF5CA8FF : 0xFF0B63E8;
+    }
 
-    public static int cardBg()        { return isDark() ? D_CARD_BG : L_CARD_BG; }
-    public static int cardBgGlass()   { return isDark() ? D_CARD_BG_GLASS : L_CARD_BG_GLASS; }
-    public static int cardStroke()    { return isDark() ? D_CARD_STROKE : L_CARD_STROKE; }
-    public static int textPrimary()   { return isDark() ? D_TEXT_PRIMARY : L_TEXT_PRIMARY; }
+    private static int deepen(int c) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(c, hsv);
+        hsv[2] = Math.min(0.58f, hsv[2]);
+        return Color.HSVToColor(hsv);
+    }
+
+    /** 强调色的低透明度版本（用于发光/底纹）。 */
+    public static int accentSoft(int alpha) {
+        return Design.alpha(accent(), alpha);
+    }
+
+    public static int accentInk() { return Design.onColor(accent()); }
+
+    public static int ink() { return isDark() ? 0xFFF3F6FB : 0xFF0C1320; }
+    public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF4B5769; }
+    public static int inkTertiary() { return isDark() ? 0xFF718096 : 0xFF7B8798; }
+
+    // ---- 直接画在壁纸上的 chrome（状态轨）：按壁纸明暗取色，保证强制浅/深色时仍可读 ----
+
+    public static int wallpaperInk() {
+        return sWallpaperDark ? 0xFFF3F6FB : 0xFF0C1320;
+    }
+
+    public static int wallpaperInkSecondary() {
+        return sWallpaperDark ? 0xFFA8B5C8 : 0xFF4B5769;
+    }
+
+    public static int wallpaperInkTertiary() {
+        return sWallpaperDark ? 0xFF718096 : 0xFF7B8798;
+    }
+
+    public static int wallpaperBorder() {
+        return sWallpaperDark ? 0x1AFFFFFF : 0x120C1626;
+    }
+
+    public static int wallpaperChipBg() {
+        return sWallpaperDark ? 0x1FFFFFFF : 0x140C1626;
+    }
+
+    public static int wallpaperChipBgStrong() {
+        return sWallpaperDark ? 0x33FFFFFF : 0x1F0C1626;
+    }
+
+    public static int good() { return Color.parseColor(isDark() ? "#5BE3A6" : "#0E9F62"); }
+    public static int bad() { return Color.parseColor(isDark() ? "#FF7C7C" : "#D93A3A"); }
+    public static int warn() { return Color.parseColor(isDark() ? "#FFC46B" : "#C77B12"); }
+
+    // ---------------- 三级表面 ----------------
+
+    public static final int LEVEL_HERO = 0, LEVEL_CARD = 1, LEVEL_SUBTLE = 2, LEVEL_DOCK = 3, LEVEL_PANEL = 4;
+
+    public static int surfaceTop(int level) {
+        if (isDark()) {
+            switch (level) {
+                case LEVEL_HERO: return 0xCC0D1420;   // 地图底更透，让画面透出来
+                case LEVEL_CARD: return 0xE61A2230;
+                case LEVEL_SUBTLE: return 0x1AFFFFFF;
+                case LEVEL_DOCK: return 0xFA151B26;
+                case LEVEL_PANEL: return 0xFF0E131D;
+                default: return 0xE61A2230;
+            }
+        } else {
+            switch (level) {
+                case LEVEL_HERO: return 0xCCF7F9FD;
+                case LEVEL_CARD: return 0xF2FFFFFF;
+                case LEVEL_SUBTLE: return 0xCCFFFFFF;
+                case LEVEL_DOCK: return 0xFAFFFFFF;
+                case LEVEL_PANEL: return 0xFFFBFCFE;
+                default: return 0xF2FFFFFF;
+            }
+        }
+    }
+
+    public static int surfaceBottom(int level) {
+        if (isDark()) {
+            switch (level) {
+                case LEVEL_HERO: return 0xF2050810;
+                case LEVEL_CARD: return 0xF20A0F17;
+                case LEVEL_SUBTLE: return 0x0DFFFFFF;
+                case LEVEL_DOCK: return 0xFF080B11;
+                case LEVEL_PANEL: return 0xFF070B12;
+                default: return 0xF20A0F17;
+            }
+        } else {
+            switch (level) {
+                case LEVEL_HERO: return 0xF2EDF1F8;
+                case LEVEL_CARD: return 0xF2EFF3FA;
+                case LEVEL_SUBTLE: return 0x99FFFFFF;
+                case LEVEL_DOCK: return 0xFFF3F6FB;
+                case LEVEL_PANEL: return 0xFFF2F5FB;
+                default: return 0xF2EFF3FA;
+            }
+        }
+    }
+
+    public static int surfaceBorder() {
+        return isDark() ? 0x1AFFFFFF : 0x120C1626;
+    }
+
+    public static int surfaceHighlight() {
+        return isDark() ? 0x2EFFFFFF : 0xB3FFFFFF;
+    }
+
+    public static int surfaceShadow() {
+        return isDark() ? 0x66000000 : 0x1F16203A;
+    }
+
+    public static int chipBg() {
+        return isDark() ? 0x1FFFFFFF : 0x140C1626;
+    }
+
+    public static int chipBgStrong() {
+        return isDark() ? 0x33FFFFFF : 0x1F0C1626;
+    }
+
+    // ---------------- 旧 token 兼容（渐进迁移） ----------------
+
+    private static final int L_CARD_BG = 0xF2FFFFFF;
+    private static final int L_CARD_BG_GLASS = 0xCCFFFFFF;
+    private static final int L_CARD_STROKE = 0x140C1626;
+    private static final int L_TEXT_PRIMARY = 0xFF101724;
+    private static final int L_TEXT_SECOND = 0xD94B5769;
+    private static final int L_TEXT_DISABLED = 0x5A7B8798;
+    private static final int L_DOCK_BG = 0xF2FFFFFF;
+    private static final int L_SCRIM = 0x99F2F5FA;
+    private static final int L_PANEL_BG = 0xF7FBFCFE;
+
+    private static final int D_CARD_BG = 0xE61A2230;
+    private static final int D_CARD_BG_GLASS = 0xCC161D29;
+    private static final int D_CARD_STROKE = 0x1AFFFFFF;
+    private static final int D_TEXT_PRIMARY = 0xFFF3F6FB;
+    private static final int D_TEXT_SECOND = 0xD9A8B5C8;
+    private static final int D_TEXT_DISABLED = 0x5F718096;
+    private static final int D_DOCK_BG = 0xF2151B26;
+    private static final int D_SCRIM = 0xCC060A12;
+    private static final int D_PANEL_BG = 0xF20D121B;
+
+    public static int cardBg() { return isDark() ? D_CARD_BG : L_CARD_BG; }
+    public static int cardBgGlass() { return isDark() ? D_CARD_BG_GLASS : L_CARD_BG_GLASS; }
+    public static int cardStroke() { return isDark() ? D_CARD_STROKE : L_CARD_STROKE; }
+    public static int textPrimary() { return isDark() ? D_TEXT_PRIMARY : L_TEXT_PRIMARY; }
     public static int textSecondary() { return isDark() ? D_TEXT_SECOND : L_TEXT_SECOND; }
-    public static int textDisabled()  { return isDark() ? D_TEXT_DISABLED : L_TEXT_DISABLED; }
-    public static int accent()        { return isDark() ? D_ACCENT : L_ACCENT; }
-    public static int dockBg()        { return isDark() ? D_DOCK_BG : L_DOCK_BG; }
-    public static int scrim()         { return isDark() ? D_SCRIM : L_SCRIM; }
-    public static int panelBg()       { return isDark() ? D_PANEL_BG : L_PANEL_BG; }
-    /** 深色玻璃面板内的固定深 chip 底（不随深浅色翻转） */
-    public static int panelChip()     { return Color.argb(205, 30, 42, 62); }
+    public static int textDisabled() { return isDark() ? D_TEXT_DISABLED : L_TEXT_DISABLED; }
+    public static int dockBg() { return isDark() ? D_DOCK_BG : L_DOCK_BG; }
+    public static int scrim() { return isDark() ? D_SCRIM : L_SCRIM; }
+    public static int panelBg() { return isDark() ? D_PANEL_BG : L_PANEL_BG; }
+    public static int panelChip() { return isDark() ? 0xCD1E2A3E : 0xCDE7ECF5; }
 
-    /** 通用状态色（不受模式翻转，按对比度微调） */
-    public static int good()   { return Color.parseColor(isDark() ? "#5fd08a" : "#1fa860"); }
-    public static int bad()    { return Color.parseColor(isDark() ? "#ff7a70" : "#e2483d"); }
-    public static int warn()   { return Color.parseColor(isDark() ? "#ffc46b" : "#d98a1f"); }
+    /** 浮层（画廊/抽屉）深色玻璃上的固定字色，保证对比度。 */
+    public static int onDarkPrimary() { return 0xFFF1F5FC; }
+    public static int onDarkSecondary() { return 0xB8A9B6C9; }
 
-    /** 深色玻璃面板上的固定浅字（浮层/面板不随全局深浅色翻转，以保持对比度 ≥4.5:1） */
-    public static int onDarkPrimary()   { return Color.argb(240, 236, 242, 252); }
-    public static int onDarkSecondary() { return Color.argb(175, 168, 182, 205); }
+    // ---------------- 旧字阶/圆角（兼容） ----------------
 
-    /** 字阶（page-design §3.2） */
     public static final float T_MAIN = 28f, T_MAIN_LG = 30f, T_SUB = 18f, T_MIN = 18f,
             T_CLOCK = 64f, T_TEMP = 48f, T_TITLE = 24f, T_MICRO = 20f;
-
-    /** 卡片圆角 */
     public static final float R_CARD = 24f, R_CARD_S = 20f, R_PANEL = 24f, R_FLOAT = 18f;
 
     private Theme() {}

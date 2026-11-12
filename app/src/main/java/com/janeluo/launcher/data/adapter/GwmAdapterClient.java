@@ -15,6 +15,7 @@ import com.janeluo.launcher.util.L;
 
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -82,6 +83,17 @@ public final class GwmAdapterClient {
     private volatile boolean mConnected;
     private boolean mInited;
     private int mActiveServer = -1;
+
+    /** 数据探针：所有经 adapter 取到/回读的键值最近值（只读快照，便于实车比对）。 */
+    private static final ConcurrentHashMap<String, String> sRawTap = new ConcurrentHashMap<>();
+
+    public static Map<String, String> rawKeyValues() { return new TreeMap<>(sRawTap); }
+
+    private static void tapRaw(String key, String value) {
+        if (key == null) return;
+        if (value == null) sRawTap.remove(key);
+        else sRawTap.put(key, value);
+    }
 
     private static final class ListenerSet {
         final String[] keys;
@@ -202,6 +214,12 @@ public final class GwmAdapterClient {
 
     public boolean isServiceConnected() { return mConnected && mRemote != null; }
 
+    /** 数据探针：当前连上的服务端（gwm_adapter / gwm_adapter_sys / none）。 */
+    public String activeServer() {
+        int i = mActiveServer;
+        return i >= 0 && i < DEFAULT_SERVERS.length ? DEFAULT_SERVERS[i] : "none";
+    }
+
     public void disconnectServer(String serverId) {
         if (mContext != null && "gwm_adapter".equals(serverId)) {
             try { mContext.unbindService(mConnection); } catch (Throwable ignored) {}
@@ -224,7 +242,9 @@ public final class GwmAdapterClient {
                     new String[]{key}, null, 1, null);
             mRemote.transact(CODE_GET_ONE, data, reply, 0);
             reply.readException();
-            return reply.readString();
+            String v = reply.readString();
+            tapRaw(key, v);
+            return v;
         } catch (Throwable t) {
             L.e("getData " + key, t);
             return null;
@@ -239,7 +259,11 @@ public final class GwmAdapterClient {
             writeRequestData(data, mContext != null ? mContext.getPackageName() : "unknown", keys, null, 1, null);
             mRemote.transact(CODE_GET_MULTI, data, reply, 0);
             reply.readException();
-            return reply.createStringArray();
+            String[] values = reply.createStringArray();
+            if (keys != null && values != null) {
+                for (int i = 0; i < keys.length && i < values.length; i++) tapRaw(keys[i], values[i]);
+            }
+            return values;
         } catch (Throwable t) {
             L.e("getData[]", t);
             return new String[keys == null ? 0 : keys.length];
@@ -400,6 +424,7 @@ public final class GwmAdapterClient {
 
     private void dispatch(final String key, final String value, final Bundle extra) {
         if (key == null) return;
+        tapRaw(key, value);
         Runnable r = () -> {
             ListenerSet set = mListeners.get(key);
             if (set == null) return;

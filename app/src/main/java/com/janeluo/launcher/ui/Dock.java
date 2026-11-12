@@ -9,154 +9,142 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.janeluo.launcher.R;
+import com.janeluo.launcher.data.DataHub;
+import com.janeluo.launcher.data.EventCenter;
+import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.ui.hvac.HvacQuickBar;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * Dock（page-design §4 P1，2026-11-05 底栏压缩修订）：
- * 高 96，栏体 72 垂直居中（无英文键标注行）；栏体内左起 [应用][语音][编辑][设置]，
- * 右侧空调快捷条（−/24.0°/＋ … 循环）+ [❄ 空调] + 页指示器；无左侧栏。
- * 底色 dockBg token；点击目标 ≥72px。
+ * 底部 Dock（2026-11-06 重构）：两个悬浮玻璃岛，而不是一条通栏任务栏。
+ *
+ * 左岛 = 桌面操作（应用/语音/编辑/设置 + 页码），右岛 = 车辆控制（主副驾温度/风量/循环/空调）。
+ * 中间留出壁纸，视觉上把「内容」和「车控」分开；岛屿圆角 28、72 高内容、底部 6px 悬浮。
  */
-public class Dock extends FrameLayout implements com.janeluo.launcher.data.EventCenter.EventInterface {
-    public static final int HEIGHT = 96, BAR_H = 72;
+public class Dock extends FrameLayout implements EventCenter.EventInterface {
+    public static final int HEIGHT = 96, ISLAND_H = 84;
+
     private final HvacQuickBar hvacBar;
-    private final LinearLayout row;
     private final PageIndicator indicator;
-    private final java.util.List<TextView> icons = new java.util.ArrayList<>();
+    private final java.util.List<IconView> icons = new java.util.ArrayList<>();
     private final java.util.List<TextView> labels = new java.util.ArrayList<>();
-    private FrameLayout editEntry;
 
     public Dock(Context c, HomeActivity home) {
         super(c);
-        applyDockBg();
+        setClipChildren(false);
 
-        LinearLayout col = new LinearLayout(c);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        FrameLayout.LayoutParams colLp = new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL);
-        addView(col, colLp);
+        LinearLayout appIsland = new LinearLayout(c);
+        appIsland.setOrientation(LinearLayout.HORIZONTAL);
+        appIsland.setGravity(Gravity.CENTER_VERTICAL);
+        appIsland.setPadding(Ui.px(10), 0, Ui.px(8), 0);
+        appIsland.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(28)));
+        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(ISLAND_H), Gravity.BOTTOM | Gravity.START);
+        alp.leftMargin = Ui.px(40);
+        alp.bottomMargin = Ui.px(6);
+        addView(appIsland, alp);
 
-        row = new LinearLayout(c);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        int sidePad = Ui.px(48);
-        row.setPadding(sidePad, 0, sidePad, 0);
-        col.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(BAR_H)));
-
-        FrameLayout drawer = iconText(c, "⊞", "应用");
-        drawer.setOnClickListener(v -> home.showAllApps());
-        row.addView(drawer);
-
-        FrameLayout voice = iconText(c, "◉", "语音");
-        voice.setOnClickListener(v -> sendVoiceClick());
-        row.addView(voice);
-
-        FrameLayout edit = iconText(c, "✎", "编辑");
-        edit.setOnClickListener(v -> home.toggleEdit());
-        editEntry = edit;
-        row.addView(edit);
-
-        FrameLayout more = iconText(c, "⋯", "设置");
-        more.setOnClickListener(v -> home.showSettingsMenu());
-        row.addView(more);
-
-        // 图标组与空调簇之间弹性留白（空调簇+指示器右对齐）
-        View spacer = new View(c);
-        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-        hvacBar = new HvacQuickBar(c);
-        LinearLayout.LayoutParams hvacLp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.px(BAR_H));
-        hvacLp.setMargins(Ui.px(16), 0, Ui.px(8), 0);
-        row.addView(hvacBar, hvacLp);
-
-        FrameLayout ac = iconText(c, "❄", "空调");
-        ac.setOnClickListener(v -> home.showHvacPanel());
-        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.px(BAR_H));
-        acLp.setMargins(Ui.px(8), 0, Ui.px(8), 0);
-        row.addView(ac, acLp);
+        // 主流座舱底部固定核心入口：主页 / 导航 / 音乐 / 应用；编辑收进长按与设置菜单
+        appIsland.addView(item(c, Icons.HOME, "主页", v -> home.goHome()));
+        appIsland.addView(item(c, Icons.NAV, "导航", v -> home.openNavi()));
+        appIsland.addView(item(c, Icons.MUSIC, "音乐", v -> home.openMusic()));
+        appIsland.addView(item(c, Icons.APPS, "应用", v -> home.showAllApps()));
+        appIsland.addView(item(c, Icons.MIC, "语音", v -> sendVoiceClick()));
+        appIsland.addView(item(c, Icons.SETTINGS, "设置", v -> home.showSettingsMenu()));
 
         indicator = new PageIndicator(c);
         LinearLayout.LayoutParams indLp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.px(BAR_H));
-        indLp.setMargins(Ui.px(8), 0, Ui.px(4), 0);
-        row.addView(indicator, indLp);
+                LayoutParams.WRAP_CONTENT, Ui.px(64));
+        indLp.leftMargin = Ui.px(4);
+        appIsland.addView(indicator, indLp);
 
-        com.janeluo.launcher.data.EventCenter.register(this);
+        LinearLayout climateIsland = new LinearLayout(c);
+        climateIsland.setOrientation(LinearLayout.HORIZONTAL);
+        climateIsland.setGravity(Gravity.CENTER_VERTICAL);
+        climateIsland.setPadding(Ui.px(8), 0, Ui.px(10), 0);
+        climateIsland.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(28)));
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(ISLAND_H), Gravity.BOTTOM | Gravity.END);
+        clp.rightMargin = Ui.px(40);
+        clp.bottomMargin = Ui.px(6);
+        addView(climateIsland, clp);
+
+        hvacBar = new HvacQuickBar(c);
+        climateIsland.addView(hvacBar, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, Ui.px(72)));
+
+        EventCenter.register(this);
     }
 
-    /** 页指示器（Dock 内右侧，同步 Workspace 当前页） */
+    /** 页指示器（Dock 左岛，同步 Workspace 当前页） */
     public PageIndicator pageIndicator() { return indicator; }
 
     @Override public int[] getAcceptIds() {
-        return new int[]{com.janeluo.launcher.data.EventConstant.EVENT_THEME_CHANGE,
-                com.janeluo.launcher.data.EventConstant.VEHICLE_CAR_SPEED};
+        return new int[]{EventConstant.EVENT_THEME_CHANGE, EventConstant.VEHICLE_CAR_SPEED};
     }
 
-    @Override public void onReceive(com.janeluo.launcher.data.EventCenter.Event event) {
-        applyDockBg();
-        for (TextView i : icons) i.setTextColor(Theme.textPrimary());
-        for (TextView l : labels) l.setTextColor(Theme.textSecondary());
+    @Override public void onReceive(EventCenter.Event event) {
+        // 岛屿表面与图标颜色随主题（两个岛都是本 View 的子树）
+        refreshSurfaces(this);
+        for (IconView i : icons) i.color(Theme.ink());
+        for (TextView l : labels) l.setTextColor(Theme.inkSecondary());
         if (indicator != null) indicator.refreshColors();
-        applyDrivingLock();
+    }
+
+    private void refreshSurfaces(View v) {
+        if (v.getBackground() instanceof SurfaceDrawable) {
+            v.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(28)));
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) refreshSurfaces(g.getChildAt(i));
+        }
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        applyDrivingLock();
-    }
-
-    /** 行驶锁：编辑入口置灰（点击仍由 toggleEdit Toast 提示） */
-    private void applyDrivingLock() {
-        if (editEntry != null) {
-            editEntry.setAlpha(com.janeluo.launcher.data.DataHub.get().drivingLocked() ? 0.38f : 1f);
-        }
     }
 
     @Override protected void onDetachedFromWindow() {
-        com.janeluo.launcher.data.EventCenter.unregister(this);
+        EventCenter.unregister(this);
         super.onDetachedFromWindow();
     }
 
-    /** 图标+文字按钮容器（点击单元，热区 ≥72px） */
-    private FrameLayout iconText(Context c, String icon, String label) {
+    /** 图标 + 文字按钮（84×72，热区≥72）。 */
+    private FrameLayout item(Context c, String icon, String label, OnClickListener l) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        int pad = Ui.px(4);
-        box.setPadding(Ui.px(18), pad, Ui.px(18), pad);
-        TextView i = new TextView(c);
-        i.setText(icon);
-        i.setTextSize(22 * Ui.scale);
-        i.setTextColor(Theme.textPrimary());
-        i.setGravity(Gravity.CENTER);
-        i.setTypeface(Typeface.DEFAULT_BOLD);
+        IconView i = new IconView(c);
+        i.icon(icon).stroke(1.7f).color(Theme.ink());
+        box.addView(i, new LinearLayout.LayoutParams(Ui.px(26), Ui.px(26)));
         TextView t = new TextView(c);
         t.setText(label);
-        t.setTextSize(Theme.T_SUB * Ui.scale);
-        t.setTextColor(Theme.textSecondary());
-        icons.add(i); labels.add(t);
+        Design.label(t, 14f, Theme.inkSecondary());
         t.setGravity(Gravity.CENTER);
-        box.addView(i); box.addView(t);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.px(5);
+        box.addView(t, tlp);
+        icons.add(i);
+        labels.add(t);
+
         FrameLayout click = new FrameLayout(c);
         click.setMinimumWidth(Ui.px(72));
         click.setMinimumHeight(Ui.px(72));
-        click.addView(box, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        click.addView(box, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        click.setOnClickListener(l);
+        Design.press(click, 0.92f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.px(84), Ui.px(72));
+        click.setLayoutParams(lp);
         return click;
-    }
-
-    /** Dock 底色（dockBg token，底部圆角不裁切） */
-    private void applyDockBg() {
-        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
-        g.setColor(Theme.dockBg());
-        float r = Ui.px(24);
-        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
-        setBackground(g);
     }
 
     public HvacQuickBar hvacBar() { return hvacBar; }
