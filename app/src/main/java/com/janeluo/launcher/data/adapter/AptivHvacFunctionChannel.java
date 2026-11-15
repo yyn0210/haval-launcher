@@ -41,6 +41,8 @@ final class AptivHvacFunctionChannel {
     static final int F_DRIVER_TEMP = 16;    // temp*10
     static final int F_PASS_TEMP = 17;      // temp*10
     static final int F_FAN_SPEED = 18;      // 0..7
+    /** 风向/吹风模式：值型功能，0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动 */
+    static final int F_AIR_DISTRIBUTION = 19;
 
     // VR 功能区（64..92）：值语义与主功能区不同，循环/温度/风量的可靠写入都在这里
     static final int F_VR_LOOP_MODE = 68;   // 0=内循环 1=外循环（SDK 内部映射 2/1）
@@ -53,6 +55,7 @@ final class AptivHvacFunctionChannel {
     private static final int[] MAIN_FUNCTIONS = {
             F_HVAC_ONOFF, F_AC_ONOFF, F_AUTO_ONOFF, F_LOOP_MODE, F_ZONE_MODE, F_AQS_ONOFF,
             F_FRONT_DEFROST, F_REAR_DEFROST, F_DRIVER_TEMP, F_PASS_TEMP, F_FAN_SPEED,
+            F_AIR_DISTRIBUTION,
     };
     private static final int[] VR_FUNCTIONS = {
             F_VR_LOOP_MODE, F_VR_DRIVER_TEMP, F_VR_PASS_TEMP, F_VR_FAN_SPEED,
@@ -265,6 +268,25 @@ final class AptivHvacFunctionChannel {
         int v = Math.max(1, Math.min(7, level));
         if (setValueVr(F_VR_FAN_SPEED, v)) return true;
         return setValue(F_FAN_SPEED, v);
+    }
+
+    /**
+     * 风向（与库存 VehicleV3ActorHVAC.setHVACAirDistributionMode 完全同源）：
+     * 功能 19 是值型功能，SDK 内部做完值映射后按 60/240ms 节流下发，
+     * 所以这里直接 setHvacFunctionValue(19, mode)，不需要 press/release。
+     * mode 取值：0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动。
+     */
+    boolean setAirMode(int mode) {
+        if (mode < 0 || (mode > 4 && mode != 7)) return false;
+        boolean ok = setValue(F_AIR_DISTRIBUTION, mode);
+        L.i("aptiv fn air mode -> " + mode + " (set " + F_AIR_DISTRIBUTION + ", ok=" + ok + ")");
+        return ok;
+    }
+
+    /** 风向回读；不可读返回 {@link #INVALID} */
+    int airMode() {
+        int v = get(F_AIR_DISTRIBUTION);
+        return ((v >= 0 && v <= 4) || v == 7) ? v : INVALID;
     }
 
     private static Object manager(Object client, String method) {

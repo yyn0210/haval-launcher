@@ -1,7 +1,11 @@
 package com.janeluo.launcher.data;
 
 import android.Manifest;
+import android.bluetooth.BluetoothA2dp;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothHeadset;
+import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -19,6 +23,8 @@ import android.telephony.ServiceState;
 import android.telephony.SignalStrength;
 import android.telephony.TelephonyManager;
 
+import java.util.Set;
+
 import com.janeluo.launcher.util.L;
 
 /**
@@ -30,7 +36,8 @@ import com.janeluo.launcher.util.L;
  *
  * 三条数据通道：
  * - Wi-Fi：WIFI_STATE / NETWORK_STATE / RSSI_CHANGED → 开关 + 连接 + 4 格强度；
- * - 蓝牙：ADAPTER_STATE + ACL 连接广播 + Profile 查询 → 开关 + 是否连着设备；
+ * - 蓝牙：ADAPTER_STATE + HFP/A2DP 连接广播 + 已配对设备逐台查连接态 → 开关 + 电话链路 + 手机名；
+ *   蓝牙组件与顶栏的「已连接」以 HFP 为准，A2DP 音箱不算手机已连接；
  * - 移动网络：PhoneStateListener(LISTEN_SIGNAL_STRENGTHS) 实时格数；
  *   无 READ_PHONE_STATE 时降级为「制式 + 服务状态」，level 置 -1，UI 不画假格。
  *
@@ -46,6 +53,7 @@ public class ConnectivityBridge {
     private WifiManager wifi;
     private ConnectivityManager cm;
     private TelephonyManager telephony;
+    private BluetoothManager bm;
     private BluetoothAdapter bt;
     private boolean started;
     private boolean signalDenied;
@@ -63,7 +71,8 @@ public class ConnectivityBridge {
         wifi = (WifiManager) ctx.getSystemService(Context.WIFI_SERVICE);
         cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
         telephony = (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
-        bt = BluetoothAdapter.getDefaultAdapter();
+        bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+        bt = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
     }
 
     public void start() {
@@ -74,8 +83,13 @@ public class ConnectivityBridge {
         f.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
         f.addAction(WifiManager.RSSI_CHANGED_ACTION);
         f.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);
-        f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED);
-        f.addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+        f.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+        // 电话链路以 HFP 为准：只连 A2DP 音箱不能算「蓝牙电话已连接」。
+        f.addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED);
+        f.addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
+        f.addAction(BluetoothDevice.ACTION_NAME_CHANGED);
+        f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         f.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
         try {
             ctx.registerReceiver(receiver, f);
@@ -197,19 +211,74 @@ public class ConnectivityBridge {
 
     // ---------------- 蓝牙 ----------------
 
+    /**
+     * 一次读全：开关、HFP 电话链路、已连手机名、音频链路。
+     *
+     * 2026-11-13 蓝牙组件重构：此前只看 A2DP/HEADSET 的聚合连接态，
+     * 连上蓝牙音箱也会被当成「手机已连接」；而安卓设置页与安波福蓝牙电话
+     * （com.gwmv3.bluetooth）都以 HFP 电话链路为准。这里改为遍历已配对设备、
+     * 用 BluetoothManager 精确查 HFP 连接态，并把手机名直接带进状态模型，
+     * 组件不再依赖 car.basic.bt_device_name 才能显示设备名。
+     */
     private void readBt() {
         if (bt == null) {
             s.btEnabled = false;
             s.btConnected = false;
+            s.btPhoneConnected = false;
+            s.btDeviceName = "";
             return;
         }
         try {
             s.btEnabled = bt.isEnabled();
-            s.btConnected = s.btEnabled
-                    && (profileConnected(BluetoothProfile.A2DP)
-                    || profileConnected(BluetoothProfile.HEADSET));
+            if (!s.btEnabled) {
+                s.btConnected = false;
+                s.btPhoneConnected = false;
+                s.btDeviceName = "";
+                return;
+            }
+            BluetoothDevice phone = firstConnected(BluetoothProfile.HEADSET);
+            s.btPhoneConnected = phone != null;
+            s.btDeviceName = phone == null ? "" : deviceName(phone);
+            // 顶栏的「蓝牙已连接」仍包含音频设备；蓝牙组件只认 btPhoneConnected。
+            s.btConnected = s.btPhoneConnected
+                    || profileConnected(BluetoothProfile.A2DP)
+                    || profileConnected(BluetoothProfile.HEADSET);
         } catch (Throwable t) {
             L.w("connectivity bt: " + t.getMessage());
+        }
+    }
+
+    /** 已配对设备中第一个处于指定 profile 连接态的设备（HFP 连接必然已配对）。 */
+    private BluetoothDevice firstConnected(int profile) {
+        try {
+            Set<BluetoothDevice> bonded = bt.getBondedDevices();
+            if (bonded == null) return null;
+            for (BluetoothDevice d : bonded) {
+                if (d != null && connectionState(d, profile) == BluetoothProfile.STATE_CONNECTED) {
+                    return d;
+                }
+            }
+        } catch (Throwable t) {
+            L.w("connectivity bt bonded: " + t.getMessage());
+        }
+        return null;
+    }
+
+    private int connectionState(BluetoothDevice d, int profile) {
+        try {
+            if (bm != null) return bm.getConnectionState(d, profile);
+            return bt.getProfileConnectionState(profile);
+        } catch (Throwable t) {
+            return BluetoothProfile.STATE_DISCONNECTED;
+        }
+    }
+
+    private static String deviceName(BluetoothDevice d) {
+        try {
+            String n = d.getName();
+            return n == null ? "" : n.trim();
+        } catch (Throwable t) {
+            return "";
         }
     }
 
@@ -305,6 +374,7 @@ public class ConnectivityBridge {
     private String signature() {
         return (s.wifiEnabled ? 1 : 0) + "/" + (s.wifiConnected ? 1 : 0) + "/" + s.wifiLevel
                 + "/" + (s.btEnabled ? 1 : 0) + "/" + (s.btConnected ? 1 : 0)
+                + "/" + (s.btPhoneConnected ? 1 : 0) + "/" + (s.btDeviceName == null ? "" : s.btDeviceName)
                 + "/" + (s.mobileAvailable ? 1 : 0) + "/" + (s.mobileRegistered ? 1 : 0)
                 + "/" + s.mobileLevel + "/" + s.mobileType;
     }

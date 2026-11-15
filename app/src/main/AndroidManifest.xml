@@ -51,6 +51,8 @@
          WRITE_SECURE_SETTINGS 放行未知 System 键，platform 签名可拿到 signature 级权限。 -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- 空调面板屏蔽守护组件（hvacguard，targetSdk=22 代写 home_widget_hvac_create=2） -->
+    <uses-permission android:name="com.janeluo.launcher.hvacguard.permission.GUARD" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />

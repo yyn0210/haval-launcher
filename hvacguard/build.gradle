@@ -1,0 +1,96 @@
+plugins { id 'com.android.application' }
+
+/**
+ * 原车空调面板屏蔽守护组件（2026-11-15）。
+ *
+ * 为什么需要独立 APK：
+ *  4038 的 SettingsProvider 对「未知 System 键」home_widget_hvac_create 的写入走
+ *  AOSP 9 的 enforceRestrictedSystemSettingsMutationForCallingPackage：
+ *    - system/shell/root 直接放行；
+ *    - priv-app 放行；
+ *    - 其他应用 targetSdk <= 22 只告警不抛错，targetSdk > 22 抛
+ *      IllegalArgumentException("You cannot keep your settings in the secure settings.")。
+ *  主桌面 targetSdk=28，即使 platform 签名且持有 WRITE_SECURE_SETTINGS 也会被拒。
+ *  因此用这个 targetSdk=22 的极小守护 APK 代写：它持有 platform 签名授予的
+ *  WRITE_SECURE_SETTINGS，写入时只触发系统告警。
+ *
+ * 安全：ContentProvider 用 signature 级自定义权限保护，只有同平台签名的桌面能调用；
+ * 导出的 receiver 只支持 assert(2)/get，不支持 release(1)，防止第三方恢复原车面板。
+ */
+android {
+    namespace 'com.janeluo.launcher.hvacguard'
+    compileSdk 28
+
+    defaultConfig {
+        applicationId 'com.janeluo.launcher.hvacguard'
+        minSdk 22
+        targetSdk 22
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        debug { minifyEnabled false }
+        release { minifyEnabled false }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+// ---------- platform 签名（与主 APK 同一把钥匙） ----------
+def platformKey = project.findProperty('launcher.platformKey') ?: 'platform.pk8'
+def platformCert = project.findProperty('launcher.platformCert') ?: 'platform.x509.pem'
+def buildToolsDir = project.findProperty('launcher.buildTools') ?: ''
+
+def signApk = { File unsignedFile, File outFile ->
+    def apksigner
+    if (buildToolsDir?.trim()) {
+        apksigner = new File(buildToolsDir, 'apksigner.bat')
+        if (!apksigner.exists()) apksigner = new File(buildToolsDir, 'apksigner')
+    } else {
+        apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat")
+    }
+    def err = new ByteArrayOutputStream()
+    def exec = project.exec {
+        if (apksigner.name.endsWith('.bat')) {
+            commandLine 'cmd', '/c', apksigner.absolutePath,
+                    'sign', '--key', platformKey, '--cert', platformCert,
+                    '--min-sdk-version', '22', '--max-sdk-version', '28',
+                    '--out', outFile.absolutePath, unsignedFile.absolutePath
+        } else {
+            commandLine apksigner.absolutePath,
+                    'sign', '--key', platformKey, '--cert', platformCert,
+                    '--min-sdk-version', '22', '--max-sdk-version', '28',
+                    '--out', outFile.absolutePath, unsignedFile.absolutePath
+        }
+        standardOutput = new ByteArrayOutputStream()
+        errorOutput = err
+    }
+    if (exec.exitValue != 0) throw new GradleException("hvacguard apksigner failed: ${err}")
+    logger.lifecycle("hvacguard signed -> ${outFile.absolutePath}")
+}
+
+android.applicationVariants.all { variant ->
+    def variantName = variant.name.capitalize()
+    def unsigned = new File(project.buildDir, "outputs/apk/${variant.name}/${variant.name}-unsigned.apk")
+    def signed = new File(project.buildDir, "outputs/apk/${variant.name}/hvacguard-${variant.name}.apk")
+    variant.outputs.all { output -> output.outputFileName = "${variant.name}-unsigned.apk" }
+
+    tasks.register("sign${variantName}Apk") {
+        group = 'build'
+        dependsOn variant.assembleProvider
+        doLast {
+            if (!unsigned.exists()) throw new GradleException("hvacguard unsigned APK missing: $unsigned")
+            signed.parentFile.mkdirs()
+            signApk(unsigned, signed)
+        }
+    }
+}

@@ -70,6 +70,8 @@ public class NaviWidget extends WidgetCard {
     private Surface mapSurface;
     /** 上一次下发给高德画布的纹理尺寸（仅日志核对，不据此重挂） */
     private int mapBoundW, mapBoundH;
+    /** 上一帧的 SurfaceTexture 时间戳：用来区分「真新帧」和「窗口重绘」 */
+    private long lastFrameTs = Long.MIN_VALUE;
 
     /** 地图窗格：纹理/降级图/悬浮层都收在这里，右侧面板独立于它 */
     private final FrameLayout mapPane;
@@ -553,6 +555,7 @@ public class NaviWidget extends WidgetCard {
         @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int width, int height) {
             releaseMapSurface();
             showRealMap(false);
+            lastFrameTs = Long.MIN_VALUE;
             // 显式固定生产端缓冲区尺寸：高德 nativeSurfaceSize() 读的就是它，必须与窗格一致
             st.setDefaultBufferSize(width, height);
             mapSurface = new Surface(st);
@@ -579,7 +582,19 @@ public class NaviWidget extends WidgetCard {
         }
 
         @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {
-            // 纹理真的出帧了 —— 这是判断“地图活着”的唯一可靠信号（首帧回调不可靠）
+            // 注意：窗口重绘（切回桌面/暂停恢复）时这个回调也会触发，不代表来了新帧。
+            // 用 SurfaceTexture 的时间戳区分「真新帧」和「仅重绘」，否则会把冻住的
+            // 地图误判成“已经出帧”，降级图和停滞检测都会失效。
+            long ts;
+            try {
+                ts = st == null ? 0 : st.getTimestamp();
+            } catch (Throwable t) {
+                ts = 0; // ST 异常时退回「重绘即帧」旧语义
+            }
+            boolean newFrame = ts != lastFrameTs;
+            lastFrameTs = ts;
+            if (!newFrame && ts != 0) return; // 同一帧的重绘：忽略
+            if (ts == 0 && !AmapMapClient.get().available()) return; // 无高德：保留降级图
             AmapMapClient.get().noteFrame();
             showRealMap(true);
         }
@@ -595,7 +610,9 @@ public class NaviWidget extends WidgetCard {
         }
     };
 
-    private void syncMapSurface() {
+    private void syncMapSurface() { syncMapSurface(false); }
+
+    private void syncMapSurface(boolean force) {
         if (mapSurface == null) return;
         final Surface s = mapSurface;
         // 等本次布局/绘制稳定后再下发：高德在 addSurface 时按 Surface 当前尺寸建渲染层
@@ -603,9 +620,19 @@ public class NaviWidget extends WidgetCard {
             if (mapSurface != s || !s.isValid()) return;
             AmapMapClient.get().attach(getContext());
             L.i("navi map bind " + mapTexture.getWidth() + "x" + mapTexture.getHeight()
-                    + " mode=" + WidgetSpec.naviSizeName(sizeMode));
-            AmapMapClient.get().requestSurface(s, MAP_SURFACE_TYPE);
+                    + " mode=" + WidgetSpec.naviSizeName(sizeMode) + (force ? " (reload)" : ""));
+            AmapMapClient.get().requestSurface(s, MAP_SURFACE_TYPE, force);
         });
+    }
+
+    /**
+     * 卡片是否真的画在屏幕上：Workspace 用 scrollTo 翻页，别的页里的 TextureView 不参与绘制，
+     * 也就不会回调 onSurfaceTextureUpdated —— 没帧不等于地图停了。
+     */
+    private boolean isMapOnScreen() {
+        if (!isShown() || !isAttachedToWindow()) return false;
+        android.graphics.Rect r = new android.graphics.Rect();
+        return getGlobalVisibleRect(r) && r.width() > 0 && r.height() > 0;
     }
 
     private void releaseMapSurface() {
@@ -624,14 +651,24 @@ public class NaviWidget extends WidgetCard {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        AmapMapClient.get().attach(getContext());
-        AmapMapClient.get().addListener(mapListener);
-        if (mapSurface == null && mapTexture != null && mapTexture.isAvailable()) {
-            syncMapSurface();
+        AmapMapClient client = AmapMapClient.get();
+        client.attach(getContext());
+        client.addListener(mapListener);
+        // 停滞判定：卡片在屏 + 导航中才把无帧当异常；静止地图不出帧是正常现象
+        client.setFrameExpectation(new AmapMapClient.FrameExpectation() {
+            @Override public boolean isNavigating() { return DataHub.get().navi.navigating; }
+            @Override public boolean isVisible() { return isMapOnScreen(); }
+        });
+        if (mapSurface != null && mapSurface.isValid()) {
+            // 视图重新挂回窗口：对齐库存 onAttached 的 "reload"，刷新可能僵住的纹理
+            syncMapSurface(true);
+        } else if (mapTexture != null && mapTexture.isAvailable()) {
+            syncMapSurface(false);
         }
     }
 
     @Override protected void onDetachedFromWindow() {
+        AmapMapClient.get().setFrameExpectation(null);
         AmapMapClient.get().removeListener(mapListener);
         releaseMapSurface();
         super.onDetachedFromWindow();

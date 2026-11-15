@@ -13,6 +13,8 @@ import com.janeluo.launcher.persist.LauncherDb;
  *
  * 2026-11-10 重构：参考大狗越野卡的车+四轮骨架，改为「姿态球 + 罗盘 + 俯视车模 +
  * 四轮胎压/胎温 + 扭矩」的一体化仪表；差速锁实车不可用，已移除。
+ * 2026-11-13：4×2 去掉车模与胎压（胎压已有独立胎压卡，4×2 空间优先给姿态球与读数栏），
+ * 6×2 / 详情页仍保留车模+四轮的空间叙事。
  * 数据源见 OffroadBridge；valid=false 显示「—」，不伪造 0。
  */
 public class OffroadWidget extends WidgetCard {

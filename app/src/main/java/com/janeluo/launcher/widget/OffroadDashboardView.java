@@ -19,12 +19,17 @@ import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * 越野仪表视图（2026-11-10 重构，参考大狗越野卡的车+四轮骨架）。
+ * 越野仪表视图（2026-11-10 重构；2026-11-13 调整 4×2 信息架构）。
  *
- * 布局：
+ * 4×2（中卡）：
  *  - 左：姿态球（人工地平仪 + 罗盘环 + 坡度/侧倾/方位数字）；
- *  - 中：俯视车模 + 四轮（胎压/胎温）+ 轴扭矩竖条（4WD 车型）或发动机扭矩光柱；
- *  - 右：驾驶模式、海拔、气压、扭矩、转速。
+ *  - 右：2×2 读数网格（海拔/气压/扭矩/转速）+ 全宽扭矩条与量程。
+ *  胎压/胎温与车模不再进入 4×2：胎压已有独立 3×1 胎压卡，且 H6 轴扭矩不可用时
+ *  车模在该尺寸内不承载数据，反而挤压姿态主视觉。把空间还给姿态球与动力读数。
+ *
+ * 6×2 / 详情页：
+ *  - 左姿态球 + 中俯视车模与四轮（胎压/胎温、4WD 轴扭矩环）+ 右 2×2 读数栏，
+ *  保留整车态势的空间叙事。
  *
  * 全部自绘：不使用 OEM 位图，主题热切换时只需 invalidate；姿态变化带 420ms 缓动。
  */
@@ -194,7 +199,7 @@ public class OffroadDashboardView extends View {
         drawBackdrop(c, w, h);
         if (headerVisible) drawHeader(c);
         drawAttitude(c);
-        drawCar(c);
+        if (large || detailMode) drawCar(c);
         drawReadouts(c);
     }
 
@@ -240,16 +245,26 @@ public class OffroadDashboardView extends View {
         float top = pad + headerH;
         float bottom = h - pad;
         float bodyH = Math.max(Ui.px(80), bottom - top);
-        float leftW = w * (large || detailMode ? 0.27f : 0.32f);
-        float rightW = w * (large || detailMode ? 0.30f : 0.285f);
         float gap = Ui.px(detailMode ? 26 : 12);
-        float carW = w - pad * 2 - leftW - rightW - gap * 2;
-        if (carW < w * 0.16f) {
-            // 极窄场景（画廊预览）保底：压缩左右区
-            leftW = w * 0.30f;
-            rightW = w * 0.26f;
+        boolean expanded = large || detailMode;
+
+        float leftW, rightW, carW = 0;
+        if (expanded) {
+            leftW = w * 0.27f;
+            rightW = w * 0.30f;
             carW = w - pad * 2 - leftW - rightW - gap * 2;
+            if (carW < w * 0.16f) {
+                // 极窄场景（画廊预览）保底：压缩左右区
+                leftW = w * 0.30f;
+                rightW = w * 0.26f;
+                carW = w - pad * 2 - leftW - rightW - gap * 2;
+            }
+        } else {
+            // 4×2：没有车模区，两栏布局，右侧读数栏直接吃掉原中栏宽度
+            leftW = w * 0.35f;
+            rightW = w - pad * 2 - leftW - gap;
         }
+
         layout.pad = pad;
         layout.headerH = headerH;
         layout.top = top;
@@ -257,14 +272,26 @@ public class OffroadDashboardView extends View {
         layout.bodyH = bodyH;
         layout.leftX = pad;
         layout.leftW = leftW;
-        layout.carX = pad + leftW + gap;
-        layout.carW = Math.max(Ui.px(80), carW);
-        layout.rightX = layout.carX + layout.carW + gap;
+        if (expanded) {
+            layout.carX = pad + leftW + gap;
+            layout.carW = Math.max(Ui.px(80), carW);
+            layout.rightX = layout.carX + layout.carW + gap;
+        } else {
+            layout.carX = 0;
+            layout.carW = 0;
+            layout.rightX = pad + leftW + gap;
+        }
         layout.rightW = Math.max(Ui.px(80), rightW);
-        layout.attR = Math.min(leftW, bodyH) * (detailMode ? 0.40f : 0.37f);
-        layout.attR = Math.min(layout.attR, leftW * 0.38f);
+        if (expanded) {
+            layout.attR = Math.min(leftW, bodyH) * (detailMode ? 0.40f : 0.37f);
+            layout.attR = Math.min(layout.attR, leftW * 0.38f);
+        } else {
+            // 4×2 把车模区让给姿态球：球径接近 6×2，越野姿态重新成为主视觉
+            layout.attR = Math.min(bodyH * 0.40f, leftW * 0.40f);
+        }
         layout.attCx = layout.leftX + leftW / 2f;
-        layout.attCy = top + bodyH * 0.46f;
+        // 0.44 比原 0.46 略上移：为罗盘 S 字与下方姿态数字让出安全间距
+        layout.attCy = top + bodyH * 0.44f;
         layout.chipW = Math.min(layout.rightW, Ui.px(large || detailMode ? 170 : 126));
         layout.chipH = Ui.px(large || detailMode ? 32 : 26);
         layout.chipX = w - pad - layout.chipW;
@@ -400,10 +427,10 @@ public class OffroadDashboardView extends View {
         c.drawText("E", cx + labelR, cy + Ui.px(3), textMicro);
         c.drawText("W", cx - labelR, cy + Ui.px(3), textMicro);
 
-        // 方位角标记（环上的三角）
+        // 方位角标记（环上的三角）：尖端只探出外环 2px，避免指向正南/正北时压住 S/N 方位字
         float ba = (float) Math.toRadians(norm(shownBearing) - 90);
         Path needle = new Path();
-        float tipR = R + Ui.px(7), baseR = R - Ui.px(5), half = Ui.px(5);
+        float tipR = R + Ui.px(2), baseR = R - Ui.px(5), half = Ui.px(5);
         needle.moveTo(cx + (float) Math.cos(ba) * tipR, cy + (float) Math.sin(ba) * tipR);
         needle.lineTo(cx + (float) Math.cos(ba + 0.13f) * baseR, cy + (float) Math.sin(ba + 0.13f) * baseR);
         needle.lineTo(cx + (float) Math.cos(ba - 0.13f) * baseR, cy + (float) Math.sin(ba - 0.13f) * baseR);
@@ -521,7 +548,8 @@ public class OffroadDashboardView extends View {
     }
 
     private void drawAttitudeNumbers(Canvas c) {
-        float y = layout.attCy + layout.attR + Ui.px(detailMode ? 30 : 24);
+        // 与罗盘 S 字留出 7px 以上净空，避免 S 看起来像数字的上标
+        float y = layout.attCy + layout.attR + Ui.px(38);
         float colW = layout.leftW / 3f;
         drawAttitudeValue(c, layout.leftX + colW * 0.5f, y,
                 slopeValid ? Math.round(shownSlope) + "°" : "—", "坡度",
@@ -538,7 +566,8 @@ public class OffroadDashboardView extends View {
                                    String label, boolean valid, boolean warn) {
         textNumber.setTextAlign(Paint.Align.CENTER);
         textNumber.setColor(!valid ? Theme.inkTertiary() : warn ? Theme.warn() : Theme.ink());
-        textNumber.setTextSize(Ui.px(22f * textScale));
+        // 4×2 车模让位后左栏更宽，姿态角数字顺势放大一档
+        textNumber.setTextSize(Ui.px((large || detailMode ? 22f : 24f) * textScale));
         c.drawText(value, cx, y, textNumber);
         textMicro.setTextAlign(Paint.Align.CENTER);
         textMicro.setColor(warn ? Theme.warn() : Theme.inkTertiary());
@@ -789,6 +818,7 @@ public class OffroadDashboardView extends View {
         float top = layout.readoutTop;
         float bottom = layout.bottom;
         float h = bottom - top;
+        boolean expanded = large || detailMode;
 
         if (!headerVisible) {
             drawModeChip(c, x, layout.top, layout.chipW, layout.chipH);
@@ -800,25 +830,26 @@ public class OffroadDashboardView extends View {
         stroke.setColor(Theme.surfaceBorder());
         c.drawLine(x - Ui.px(6), layout.top, x - Ui.px(6), bottom, stroke);
 
-        boolean twoCol = large || detailMode;
-        if (twoCol) {
-            float cellW = w / 2f;
-            float cellH = h * 0.34f;
-            drawMetric(c, x, top, cellW, cellH, "海拔",
-                    altitudeValid ? String.valueOf(altitude) : "—", "m", altitudeValid, -1);
-            drawMetric(c, x + cellW, top, cellW, cellH, "气压",
-                    baroValid ? String.valueOf(baro) : "—", "hPa", baroValid, -1);
-            drawMetric(c, x, top + cellH, cellW, cellH, "扭矩",
-                    torqueValid ? formatTorque() : "—", torqueUnit, torqueValid, -1);
-            drawMetric(c, x + cellW, top + cellH, cellW, cellH, "转速",
-                    rpmValid ? String.valueOf(engineRpm) : "—", "rpm", rpmValid, -1);
+        // 4×2 与 6×2/详情共用同一套读数骨架：2×2 指标 + 全宽扭矩条。
+        // 4×2 只是没有车模/胎压，右侧栏因此更宽，字号与 6×2 一致。
+        float cellW = w / 2f;
+        float cellH = h * 0.34f;
+        drawMetric(c, x, top, cellW, cellH, "海拔",
+                altitudeValid ? String.valueOf(altitude) : "—", "m", altitudeValid, -1);
+        drawMetric(c, x + cellW, top, cellW, cellH, "气压",
+                baroValid ? String.valueOf(baro) : "—", "hPa", baroValid, -1);
+        drawMetric(c, x, top + cellH, cellW, cellH, "扭矩",
+                torqueValid ? formatTorque() : "—", torqueUnit, torqueValid, -1);
+        drawMetric(c, x + cellW, top + cellH, cellW, cellH, "转速",
+                rpmValid ? String.valueOf(engineRpm) : "—", "rpm", rpmValid, -1);
 
-            float barY = top + cellH * 2f + Ui.px(4);
-            drawBar(c, x, barY, w, Ui.px(5), torqueFraction, torqueValid);
-            drawTorqueScale(c, x, barY, w);
+        float barY = top + cellH * 2f + Ui.px(4);
+        drawBar(c, x, barY, w, Ui.px(5), torqueFraction, torqueValid);
+        drawTorqueScale(c, x, barY, w);
 
-            // 底部：胎压摘要 + 扭矩来源
-            float footY = bottom - Ui.px(4);
+        float footY = bottom - Ui.px(4);
+        if (expanded) {
+            // 6×2/详情：底部保留胎压摘要，作为整车态势的一部分
             String tireText;
             int tireColor;
             if (tireWarning) { tireText = "胎压异常"; tireColor = Theme.warn(); }
@@ -831,28 +862,17 @@ public class OffroadDashboardView extends View {
             textMicro.setTextAlign(Paint.Align.LEFT);
             textMicro.setColor(tireColor);
             c.drawText(tireText, x + Ui.px(12), footY, textMicro);
+        }
+        // 4×2 已移除胎压；扭矩无效时量程行已写「扭矩信号未就绪」，这里不再重复来源。
+        if (expanded || torqueValid) {
             textMicro.setTextAlign(Paint.Align.RIGHT);
             textMicro.setColor(Theme.inkTertiary());
             c.drawText(torqueSourceText(), x + w, footY, textMicro);
-        } else {
-            float rowH = h / 3f;
-            drawMetric(c, x, top, w, rowH, "海拔",
-                    altitudeValid ? String.valueOf(altitude) : "—", "m", altitudeValid, -1);
-            drawMetric(c, x, top + rowH, w, rowH, "气压",
-                    baroValid ? String.valueOf(baro) : "—", "hPa", baroValid, -1);
-            String torqueLabel = rpmValid ? "扭矩 · " + engineRpm + " rpm" : "扭矩";
-            drawMetric(c, x, top + rowH * 2f, w, rowH, torqueLabel,
-                    torqueValid ? formatTorque() : "—", torqueUnit, torqueValid, torqueFraction);
-            textMicro.setTextAlign(Paint.Align.RIGHT);
-            textMicro.setColor(Theme.inkTertiary());
-            c.drawText(torqueSourceText(), x + w - Ui.px(4),
-                    top + rowH * 3f - Ui.px(5), textMicro);
         }
     }
 
     private String formatTorque() {
         if (!torqueValid) return "—";
-        if ("Nm".equals(torqueUnit)) return String.valueOf(Math.round(torqueValue));
         return String.valueOf(Math.round(torqueValue));
     }
 
@@ -875,7 +895,7 @@ public class OffroadDashboardView extends View {
 
         float baseline = y + h * 0.56f;
         textNumber.setTextAlign(Paint.Align.LEFT);
-        textNumber.setTextSize(Ui.px((large || detailMode ? 28f : 26f) * textScale));
+        textNumber.setTextSize(Ui.px(28f * textScale));
         textNumber.setColor(valid ? Theme.ink() : Theme.inkTertiary());
         c.drawText(value, x + padX, baseline, textNumber);
         float vw = textNumber.measureText(value);

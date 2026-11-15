@@ -290,16 +290,17 @@ z-order 自下而上：**壁纸层 → 网格/卡片层 → Dock → 状态栏�
 | 控件 | 行为 | API 映射（api-inventory） |
 |---|---|---|
 | A/C 开关 | 只开关压缩机，不影响其余控件（置灰判定见下） | 功能 2（AptivCarHvacFunction）/ `car.hvac.ac_enable` |
-| 空调总开关 | 判定「空调是否开启」；关闭时温度/风量/循环置灰，操作时先按一次总开关再执行 | 功能 7 / `car.hvac.power_mode`；事件 10007 |
+| 空调总开关 | 判定「空调是否开启」；关闭时温度/风量淡化，操作时先按一次总开关再执行 | 功能 7 / `car.hvac.power_mode`；事件 10007 |
 | 主驾温度 +/- | 17-32.5℃，步进 0.5 | `car.hvac.driver_temperature(_stepless)`；事件 10061 |
 | 副驾温度 +/- | 同步主驾或独立（SYNC 键） | `car.hvac.passenger_temperature`；事件 10062 |
 | 风量等级 | 1-7 级方块 + 关 | `car.hvac.fan_speed`；事件 10056 (BLOWER) |
+| **风向 / 吹风模式** | 自动 / 吹面 / 面+脚 / 吹脚 / 脚+霜 / 除霜 六段单选，点亮=ECU 回读值 | 功能 19（值型写入，`AIR_DISTRIBUTION_MODE_*`：0/1/2/3/4/7） |
 | 前除霜 / 后除霜 | 开关，开启时互斥提示 | 事件 10059 (DEFROST) + CTL-04 |
-| 座椅加热 / 通风 | 三档循环（关/低/高） | `car.comfort_setting.driver_seat_ventilation_level(_nine)`；事件 10065 (SEAT) |
+| 座椅加热 / 通风 | 三档循环（关/1/2/3），chip 内三格档位条实时回显 | AptivCarSettingFunction 64-67（与库存 VehicleV3ActorSetting 同源）；回读优先此通道，原始属性仅兜底 |
 | **内外循环** | 内循环 ↔ 外循环 ↔ 自动（AQS）三态 | EventConstantV3 **CYCLE** / **AQS**（10053-10066 系列） |
 | 空调设置入口 | 跳转系统空调应用 | CTL-02（`com.gwm.app.hvac` + CLOSE_CUSTOM_VIEW） |
 
-写入策略沿用 §5.9「读取-回读-确认」闭环：控件操作 → setData → registerDataChangeListener 回读生效后才变更 UI 状态，防误写。**两层共享同一空调状态模型并实时双向同步**（快捷条调整 → 面板数值一致，反之亦然）；A/C 关闭时两层一并置灰禁用（仅 A/C 开关与系统设置入口可用）。可行性：**D→满足**（SET_DATA 签名级，platform 签名即得；V3 事件系列在 EventConstantV3 已定义）。降级：adapter 不可用时（R1）仅显示当前状态与系统空调设置入口。
+写入策略沿用 §5.9「读取-回读-确认」闭环：控件操作 → setData → registerDataChangeListener 回读生效后才变更 UI 状态，防误写。**两层共享同一空调状态模型并实时双向同步**（快捷条调整 → 面板数值一致，反之亦然）；语音 / 原车面板产生的改动由 2s 轮询回读并驱动面板回显（风向、座椅档位、除霜、A/C 均同源）。A/C 关闭只影响 A/C 按钮自身；空调总开关关闭只淡化温度/风量，其余控件保持可用（与原车组件一致）。可行性：**D→满足**（SET_DATA 签名级，platform 签名即得；V3 事件系列在 EventConstantV3 已定义）。降级：adapter 不可用时（R1）仅显示当前状态与系统空调设置入口。
 
 ## 8. 权限与签名
 

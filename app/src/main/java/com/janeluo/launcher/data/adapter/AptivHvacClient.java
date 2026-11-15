@@ -48,6 +48,8 @@ public final class AptivHvacClient {
         public boolean passTempValid; public float passTemp;
         public boolean fanValid; public int fan;
         public boolean cycleValid; public int cycle;
+        /** 风向（功能 19）：0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动 */
+        public boolean airModeValid; public int airMode;
         public boolean frontDefrostValid, frontDefrost;
         public boolean rearDefrostValid, rearDefrost;
         /** 双温区：true=分区（独立），false=单区（同步） */
@@ -65,6 +67,7 @@ public final class AptivHvacClient {
             b.append(passTempValid ? "t" + passTemp : "t?");
             b.append(fanValid ? "F" + fan : "F?");
             b.append(cycleValid ? "C" + cycle : "C?");
+            b.append(airModeValid ? "M" + airMode : "M?");
             b.append(frontDefrostValid ? (frontDefrost ? "D1" : "D0") : "D?");
             b.append(rearDefrostValid ? (rearDefrost ? "R1" : "R0") : "R?");
             b.append(dualZoneValid ? (dualZone ? "Z1" : "Z0") : "Z?");
@@ -89,7 +92,9 @@ public final class AptivHvacClient {
     private Context ctx;
     private Object hvac;           // 隔离 aptiv 类型引用，避免类加载期链接失败
     private AptivHvacFunctionChannel channel; // 功能通道（原桌面同源控制路径）
+    private AptivSeatFunctionChannel seatChannel; // 座椅加热/通风（库存 VehicleV3ActorSetting 同源）
     private boolean channelLoadFailed;
+    private boolean seatChannelLoadFailed;
     private HandlerThread workerThread;
     private Handler worker;
     private volatile boolean available;
@@ -195,6 +200,7 @@ public final class AptivHvacClient {
         if (!f.passTempValid && l.passTempValid) { f.passTemp = l.passTemp; f.passTempValid = true; }
         if (!f.fanValid && l.fanValid) { f.fan = l.fan; f.fanValid = true; }
         if (!f.cycleValid && l.cycleValid) { f.cycle = l.cycle; f.cycleValid = true; }
+        if (!f.airModeValid && l.airModeValid) { f.airMode = l.airMode; f.airModeValid = true; }
         if (!f.frontDefrostValid && l.frontDefrostValid) { f.frontDefrost = l.frontDefrost; f.frontDefrostValid = true; }
         if (!f.rearDefrostValid && l.rearDefrostValid) { f.rearDefrost = l.rearDefrost; f.rearDefrostValid = true; }
         if (!f.dualZoneValid && l.dualZoneValid) { f.dualZone = l.dualZone; f.dualZoneValid = true; }
@@ -223,6 +229,9 @@ public final class AptivHvacClient {
 
         v = ch.get(AptivHvacFunctionChannel.F_FAN_SPEED);
         if (v >= 0 && v <= 7) { s.fan = v; s.fanValid = true; ok++; }
+
+        v = ch.airMode();
+        if (v != AptivHvacFunctionChannel.INVALID) { s.airMode = v; s.airModeValid = true; ok++; }
 
         int aqs = ch.get(AptivHvacFunctionChannel.F_AQS_ONOFF);
         int loop = ch.get(AptivHvacFunctionChannel.F_LOOP_MODE);
@@ -320,6 +329,16 @@ public final class AptivHvacClient {
         } catch (Throwable ignored) {}
 
         try {
+            // 仅功能通道不可用时的兜底；0x15400501 原始值语义与功能 19 同域（0..4/7）
+            int v = f.getFanDirection();
+            if ((v >= 0 && v <= 4) || v == 7) {
+                s.airMode = v;
+                s.airModeValid = true;
+                ok++;
+            }
+        } catch (Throwable ignored) {}
+
+        try {
             s.frontDefrost = f.getFrontDefrosterState();
             s.frontDefrostValid = true;
             ok++;
@@ -346,28 +365,50 @@ public final class AptivHvacClient {
         return s.valid ? s : null;
     }
 
-    /** 座椅加热/通风仍走原始属性通道（功能通道未注册这些 ID） */
+    /**
+     * 座椅加热/通风：优先 AptivCarSettingFunction 64-67（与库存 VehicleV3ActorSetting
+     * 同源，语音/原车面板操作都会实时刷新）；功能通道不可用时退回原始属性。
+     */
     private int readSeats(Snapshot s) {
-        Object h = hvac;
-        if (h == null) return 0;
-        aptiv.support.car.AptivCarHvac f = (aptiv.support.car.AptivCarHvac) h;
         int ok = 0;
-        try {
-            int v = f.getDriverSeatWarmerLevel();
-            if (v >= 0 && v <= 3) { s.seatHeatD = v; s.seatHeatDValid = true; ok++; }
-        } catch (Throwable ignored) {}
-        try {
-            int v = f.getPassSeatWarmerLevel();
-            if (v >= 0 && v <= 3) { s.seatHeatP = v; s.seatHeatPValid = true; ok++; }
-        } catch (Throwable ignored) {}
-        try {
-            int v = f.getDriverSeatVentilationLevel();
-            if (v >= 0 && v <= 3) { s.seatVentD = v; s.seatVentDValid = true; ok++; }
-        } catch (Throwable ignored) {}
-        try {
-            int v = f.getPassSeatVentilationLevel();
-            if (v >= 0 && v <= 3) { s.seatVentP = v; s.seatVentPValid = true; ok++; }
-        } catch (Throwable ignored) {}
+        AptivSeatFunctionChannel sc = seatChannel();
+        if (sc != null && sc.ready()) {
+            int v = sc.get(AptivSeatFunctionChannel.F_SEAT_HEAT_DRIVER);
+            if (v != AptivSeatFunctionChannel.INVALID) { s.seatHeatD = v; s.seatHeatDValid = true; ok++; }
+            v = sc.get(AptivSeatFunctionChannel.F_SEAT_HEAT_PASSENGER);
+            if (v != AptivSeatFunctionChannel.INVALID) { s.seatHeatP = v; s.seatHeatPValid = true; ok++; }
+            v = sc.get(AptivSeatFunctionChannel.F_SEAT_VENT_DRIVER);
+            if (v != AptivSeatFunctionChannel.INVALID) { s.seatVentD = v; s.seatVentDValid = true; ok++; }
+            v = sc.get(AptivSeatFunctionChannel.F_SEAT_VENT_PASSENGER);
+            if (v != AptivSeatFunctionChannel.INVALID) { s.seatVentP = v; s.seatVentPValid = true; ok++; }
+        }
+        Object h = hvac;
+        if (h == null) return ok;
+        aptiv.support.car.AptivCarHvac f = (aptiv.support.car.AptivCarHvac) h;
+        if (!s.seatHeatDValid) {
+            try {
+                int v = f.getDriverSeatWarmerLevel();
+                if (v >= 0 && v <= 3) { s.seatHeatD = v; s.seatHeatDValid = true; ok++; }
+            } catch (Throwable ignored) {}
+        }
+        if (!s.seatHeatPValid) {
+            try {
+                int v = f.getPassSeatWarmerLevel();
+                if (v >= 0 && v <= 3) { s.seatHeatP = v; s.seatHeatPValid = true; ok++; }
+            } catch (Throwable ignored) {}
+        }
+        if (!s.seatVentDValid) {
+            try {
+                int v = f.getDriverSeatVentilationLevel();
+                if (v >= 0 && v <= 3) { s.seatVentD = v; s.seatVentDValid = true; ok++; }
+            } catch (Throwable ignored) {}
+        }
+        if (!s.seatVentPValid) {
+            try {
+                int v = f.getPassSeatVentilationLevel();
+                if (v >= 0 && v <= 3) { s.seatVentP = v; s.seatVentPValid = true; ok++; }
+            } catch (Throwable ignored) {}
+        }
         return ok;
     }
 
@@ -396,16 +437,50 @@ public final class AptivHvacClient {
     }
 
     private boolean writeKey(String key, String value) throws Throwable {
-        // 1) 功能通道（原桌面控制路径）：按钮类 press+release、温度/风量走 VR 精确值
+        // 原车面板屏蔽：ECU 在本次 HVAC 写入时读 home_widget_hvac_create，
+        // 库存/灵控球随时会把它写回 1，必须在真正下发前一刻再断言一次 2。
+        guard();
+
+        // 1) 功能通道（原桌面控制路径）：按钮类 press+release、温度/风量/风向走值写入
         AptivHvacFunctionChannel ch = channel();
         if (ch != null && ch.ready()) {
             // 与灵控球一致：空调系统关闭时先按总开关，再执行温度/风量等目标操作
             if (needsHvacOn(key)) ch.ensureHvacOn();
+            // ensureHvacOn 可能 sleep 300ms，期间仍可能被库存/灵控球写回 1：紧贴下发再断言
+            guard();
             if (writeFunction(ch, key, value)) return true;
         }
 
-        // 2) 原始属性通道兜底
+        // 2) 座椅加热/通风：库存 VehicleV3ActorSetting 同源的 setting function 64..67
+        int seatId = seatFunctionId(key);
+        if (seatId > 0) {
+            AptivSeatFunctionChannel sc = seatChannel();
+            if (sc != null && sc.ready() && sc.set(seatId, clampInt(value, 0, 3))) return true;
+        }
+
+        // 3) 原始属性通道兜底
+        guard();
         return writeLegacyKey(key, value);
+    }
+
+    /** 紧贴车控下发前断言原车面板屏蔽；失败只记日志，不阻断空调写入 */
+    private void guard() {
+        try {
+            com.janeluo.launcher.data.HvacWidgetBridge.ensureBlocked(ctx);
+        } catch (Throwable t) {
+            L.w("hvac guard pre-write failed: " + t);
+        }
+    }
+
+    /** 座椅键 → AptivCarSettingFunction id（非座椅键返回 -1） */
+    private static int seatFunctionId(String key) {
+        switch (key) {
+            case HvacBridge.K_SEAT_HEAT_D: return AptivSeatFunctionChannel.F_SEAT_HEAT_DRIVER;
+            case HvacBridge.K_SEAT_HEAT_P: return AptivSeatFunctionChannel.F_SEAT_HEAT_PASSENGER;
+            case HvacBridge.K_SEAT_VENT_D: return AptivSeatFunctionChannel.F_SEAT_VENT_DRIVER;
+            case HvacBridge.K_SEAT_VENT_P: return AptivSeatFunctionChannel.F_SEAT_VENT_PASSENGER;
+            default: return -1;
+        }
     }
 
     /**
@@ -432,6 +507,8 @@ public final class AptivHvacClient {
                 return ch.toggleTo(AptivHvacFunctionChannel.F_AC_ONOFF, "1".equals(value));
             case HvacBridge.K_FAN:
                 return ch.setFan(clampInt(value, 1, 7));
+            case HvacBridge.K_AIR_MODE:
+                return ch.setAirMode(clampInt(value, 0, 7));
             case HvacBridge.K_DRIVER_TEMP:
                 return ch.setTemp(true, clampTemp(value));
             case HvacBridge.K_PASS_TEMP:
@@ -488,6 +565,9 @@ public final class AptivHvacClient {
             case HvacBridge.K_FAN:
                 f.setFanSpeed_Stepless(clampInt(value, 1, 7));
                 return true;
+            case HvacBridge.K_AIR_MODE:
+                f.setFanDirection(clampInt(value, 0, 7));
+                return true;
             case HvacBridge.K_DRIVER_TEMP:
                 f.setDriverTemp_Stepless(tempRaw(value));
                 return true;
@@ -536,7 +616,9 @@ public final class AptivHvacClient {
         final Handler w = worker;
         final Object h = hvac;
         AptivHvacFunctionChannel ch = channel();
-        if (w == null || (h == null && (ch == null || !ch.ready()))) {
+        AptivSeatFunctionChannel sc = seatChannel();
+        boolean anySource = h != null || (ch != null && ch.ready()) || (sc != null && sc.ready());
+        if (w == null || !anySource) {
             main.post(() -> cb.onResult(null));
             return;
         }
@@ -551,6 +633,15 @@ public final class AptivHvacClient {
     }
 
     private String readKey(String key) throws Throwable {
+        // 座椅走 setting function（语音/原车面板改动只有这个通道能回读）
+        int seatId = seatFunctionId(key);
+        if (seatId > 0) {
+            AptivSeatFunctionChannel sc = seatChannel();
+            if (sc != null && sc.ready()) {
+                int v = sc.get(seatId);
+                if (v != AptivSeatFunctionChannel.INVALID) return String.valueOf(v);
+            }
+        }
         AptivHvacFunctionChannel ch = channel();
         if (ch != null && ch.ready()) {
             String v = readFunction(ch, key);
@@ -567,6 +658,10 @@ public final class AptivHvacClient {
             case HvacBridge.K_FAN:
                 // 原始属性为 0 基（实车写 3 读 2），回读时 +1 归一
                 return String.valueOf(Math.min(7, f.getFanSpeed() + 1));
+            case HvacBridge.K_AIR_MODE: {
+                int v = f.getFanDirection();
+                return ((v >= 0 && v <= 4) || v == 7) ? String.valueOf(v) : null;
+            }
             case HvacBridge.K_DRIVER_TEMP:
                 return formatTemp(roundHalf(f.getDriverTemp()));
             case HvacBridge.K_PASS_TEMP:
@@ -611,6 +706,10 @@ public final class AptivHvacClient {
             case HvacBridge.K_FAN: {
                 int v = ch.get(AptivHvacFunctionChannel.F_FAN_SPEED);
                 return (v >= 0 && v <= 7) ? String.valueOf(v) : null;
+            }
+            case HvacBridge.K_AIR_MODE: {
+                int v = ch.airMode();
+                return v != AptivHvacFunctionChannel.INVALID ? String.valueOf(v) : null;
             }
             case HvacBridge.K_DRIVER_TEMP: {
                 int v = ch.get(AptivHvacFunctionChannel.F_DRIVER_TEMP);
@@ -657,9 +756,11 @@ public final class AptivHvacClient {
     private synchronized boolean ensureReady() {
         if (!ENABLED) return false;
         AptivHvacFunctionChannel ch = channel();
+        AptivSeatFunctionChannel sc = seatChannel();
         if (available) {
             // 旧通道已可用时继续尝试升级到功能通道（原桌面控制路径）
             if (ch != null && !ch.ready() && !ch.linkageFailed()) ch.init(ctx);
+            if (sc != null && !sc.ready() && !sc.linkageFailed()) sc.init(ctx);
             return true;
         }
         if (linkageFailed || ctx == null) return false;
@@ -680,6 +781,7 @@ public final class AptivHvacClient {
                 hvac = new aptiv.support.car.AptivCarHvac(and);
             }
             if (ch != null && !ch.ready() && !ch.linkageFailed()) ch.init(ctx);
+            if (sc != null && !sc.ready() && !sc.linkageFailed()) sc.init(ctx);
             boolean fnReady = ch != null && ch.ready();
             if (hvac == null && !fnReady) return false;
             available = true;
@@ -716,6 +818,19 @@ public final class AptivHvacClient {
         return channel;
     }
 
+    /** 座椅 setting 通道懒加载（同样的 LinkageError 降级策略） */
+    private AptivSeatFunctionChannel seatChannel() {
+        if (seatChannel == null && !seatChannelLoadFailed) {
+            try {
+                seatChannel = new AptivSeatFunctionChannel();
+            } catch (LinkageError e) {
+                seatChannelLoadFailed = true;
+                L.w("hvac seat channel load failed: " + e);
+            }
+        }
+        return seatChannel;
+    }
+
     private static Object manager(Object client, String method) {
         try { return client.getClass().getMethod(method).invoke(client); }
         catch (Throwable ignored) { return null; }
@@ -738,6 +853,8 @@ public final class AptivHvacClient {
                 return String.valueOf(clampInt(value, 0, 3));
             case HvacBridge.K_CYCLE:
                 return String.valueOf(clampInt(value, 0, 2));
+            case HvacBridge.K_AIR_MODE:
+                return String.valueOf(clampInt(value, 0, 7));
             case HvacBridge.K_POWER:
             case HvacBridge.K_HVAC_ON:
             case HvacBridge.K_FRONT_DEFROST:

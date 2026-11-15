@@ -22,6 +22,7 @@ import com.janeluo.launcher.R;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventCenter;
 import com.janeluo.launcher.data.EventConstant;
+import com.janeluo.launcher.data.adapter.AmapMapClient;
 import com.janeluo.launcher.data.adapter.GwmAdapterClient;
 import com.janeluo.launcher.persist.LauncherDb;
 import com.janeluo.launcher.service.LauncherService;
@@ -1284,7 +1285,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     /** 切回灵控球（SYS-02）：清掉 opt-in，直接把系统首选 HOME 写回原桌面；写失败才引导系统选择器。 */
     public void switchBackToLingkongqiu() {
         // 撤销首页空调组件登记（home_widget_hvac_create=1），把空调面板行为还给灵控球
-        com.janeluo.launcher.data.HvacWidgetBridge.setHomeWidgetActive(this, false);
+        com.janeluo.launcher.data.HvacWidgetBridge.stopWatchdog();
+        com.janeluo.launcher.data.HvacWidgetBridge.release(this);
         try {
             com.janeluo.launcher.util.HomeSwitcher.setOptIn(this, false);
             boolean ok = com.janeluo.launcher.util.HomeSwitcher
@@ -1393,14 +1395,24 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     @Override protected void onResume() {
         super.onResume();
+        // 回桌面：地图通道 remove → add 重挂一轮（库存 linkLoad 语义）。
+        // 高德在窗口不可见期间会停止往这条 Surface 出帧，不重挂会停在最后一帧。
+        AmapMapClient.get().setForeground(true);
         hideOriginalDock();
         applyStatusBarColor();
-        // 对齐灵控球 SceneManagerV3V3E.openHvacWindow：写 home_widget_hvac_create=2。
         // 原车 GwmVehicle 在 FUNCTION_HVAC_HMI_DISPLAY=2（空调被写入）时读这个键：
         // =2 且非息屏/TOD → 不拉原车空调面板；!=2 → 拉面板（实车 2026-11-11 实证）。
-        // 登记是「首页空调组件存在」语义，只在切回灵控球时撤销，onPause 不撤销。
-        com.janeluo.launcher.data.HvacWidgetBridge.setHomeWidgetActive(this, true);
+        // 该键会被库存/灵控球动态写 1，必须前台看门狗 + 每次车控写入前断言，不能只写一次。
+        com.janeluo.launcher.data.HvacWidgetBridge.startWatchdog(this);
         EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE);
+    }
+
+    @Override protected void onPause() {
+        // 离开桌面（打开应用/全屏地图/息屏）：撤掉地图渲染层，Surface 对象保留，
+        // 回前台由 setForeground(true) 重新 remove→add。库存 pause 时同样 removedSurface。
+        com.janeluo.launcher.data.HvacWidgetBridge.stopWatchdog();
+        AmapMapClient.get().setForeground(false);
+        super.onPause();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {

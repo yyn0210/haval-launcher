@@ -33,6 +33,8 @@ public class HvacBridge {
     public static final String K_FRONT_DEFROST = "car.hvac.front_defrost";
     public static final String K_REAR_DEFROST = "car.hvac.rear_defrost";
     public static final String K_CYCLE = "car.hvac.cycle_mode";
+    /** 风向/吹风模式（Aptiv 功能 19）：0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动 */
+    public static final String K_AIR_MODE = "car.hvac.air_distribution_mode";
     public static final String K_AQS = "car.hvac.aqs_enable";
     /** 双区同步（UI 概念）：1=同步（单区） 0=分区（双区） */
     public static final String K_DUAL = "car.hvac.dual_sync";
@@ -145,6 +147,10 @@ public class HvacBridge {
         }
         if (s.fanValid && !K_FAN.equals(pending) && st.fanSpeed != s.fan) { st.fanSpeed = s.fan; changed = true; }
         if (s.cycleValid && !K_CYCLE.equals(pending) && st.cycle != s.cycle) { st.cycle = s.cycle; changed = true; }
+        if (s.airModeValid && !K_AIR_MODE.equals(pending) && st.airMode != s.airMode) {
+            st.airMode = s.airMode;
+            changed = true;
+        }
         if (s.frontDefrostValid && !K_FRONT_DEFROST.equals(pending) && st.frontDefrost != s.frontDefrost) {
             st.frontDefrost = s.frontDefrost;
             changed = true;
@@ -321,6 +327,7 @@ public class HvacBridge {
             case K_FRONT_DEFROST: st.frontDefrost = "1".equals(v); if (st.frontDefrost) st.rearDefrost = false; break;
             case K_REAR_DEFROST: st.rearDefrost = "1".equals(v); if (st.rearDefrost) st.frontDefrost = false; break;
             case K_CYCLE: st.cycle = clampInt(v, 0, 2); break;
+            case K_AIR_MODE: st.airMode = clampInt(v, 0, 7); break;
             case K_DUAL: st.dualSync = "1".equals(v); break;
             case K_SEAT_HEAT_D: st.seatHeatDriver = clampInt(v, 0, 3); break;
             case K_SEAT_HEAT_P: st.seatHeatPass = clampInt(v, 0, 3); break;
@@ -369,6 +376,12 @@ public class HvacBridge {
     public void setSeatVent(int zone, int level) { request(zone == 0 ? K_SEAT_VENT_D : K_SEAT_VENT_P, String.valueOf(level), null); }
     /** 内循环→外循环→自动 AQS 三态循环 */
     public void cycleToggle() { int n = (DataHub.get().hvac.cycle + 1) % 3; request(K_CYCLE, String.valueOf(n), null); }
+    /** 风向（0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动）；与当前值相同则不发车控 */
+    public void setAirMode(int mode) {
+        if (mode < 0 || (mode > 4 && mode != HvacState.AIR_AUTO)) return;
+        if (DataHub.get().hvac.airMode == mode && DataHub.get().hvac.pendingKey == null) return;
+        request(K_AIR_MODE, String.valueOf(mode), null);
+    }
     /** 双区同步（写入功能通道 5：单区/双区） */
     public void setSync(boolean on) { request(K_DUAL, on ? "1" : "0", null); }
 

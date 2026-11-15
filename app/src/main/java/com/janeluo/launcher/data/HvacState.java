@@ -22,16 +22,38 @@ public class HvacState {
     public int seatHeatDriver, seatHeatPass;   // 座椅加热 0-3
     public int seatVentDriver, seatVentPass;   // 座椅通风 0-3
     public int cycle;                     // 0=内循环 1=外循环 2=自动 AQS
+    /**
+     * 风向（吹风模式，Aptiv 功能 19）：见 AIR_* 常量。
+     * 语音/原车面板改动会通过 2s 轮询回读，面板据此点亮对应分段。
+     */
+    public int airMode = AIR_FACE;
     /** 读取-回读-确认闭环：最近一次写入的键（300ms loading 期间展示） */
     public volatile String pendingKey;
     public volatile long pendingSinceMs;
 
     public static final float TEMP_MIN = 17f, TEMP_MAX = 32f, TEMP_STEP = 0.5f;
 
+    /** 风向取值（AptivCarHvacFunction.AIR_DISTRIBUTION_MODE_*，功能 19 直接读写） */
+    public static final int AIR_FACE = 0, AIR_FACE_FOOT = 1, AIR_FOOT = 2,
+            AIR_FOOT_DEFROST = 3, AIR_DEFROST = 4, AIR_AUTO = 7;
+
+    /** 风向中文短标签（面板分段控件 / 副标题共用）。 */
+    public static String airModeLabel(int mode) {
+        switch (mode) {
+            case AIR_FACE: return "吹面";
+            case AIR_FACE_FOOT: return "面+脚";
+            case AIR_FOOT: return "吹脚";
+            case AIR_FOOT_DEFROST: return "脚+霜";
+            case AIR_DEFROST: return "除霜";
+            case AIR_AUTO: return "自动";
+            default: return "风向 --";
+        }
+    }
+
     public void reset() {
         supported = true; hvacOn = true; acOn = true; driverTemp = 24f; passTemp = 24f; dualSync = false;
         fanSpeed = 3; frontDefrost = false; rearDefrost = false;
         seatHeatDriver = 0; seatHeatPass = 0; seatVentDriver = 0; seatVentPass = 0;
-        cycle = 0; pendingKey = null; pendingSinceMs = 0;
+        cycle = 0; airMode = AIR_FACE; pendingKey = null; pendingSinceMs = 0;
     }
 }

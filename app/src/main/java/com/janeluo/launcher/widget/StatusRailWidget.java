@@ -539,7 +539,8 @@ public class StatusRailWidget extends WidgetCard {
         int on = Theme.wallpaperInkSecondary();
         int off = Design.alpha(Theme.wallpaperInkTertiary(), 0x66);
         wifiIcon.set(cn.wifiLevel, cn.wifiConnected, cn.wifiEnabled);
-        boolean btOn = cn.btConnected || v.bt_connected;
+        // 蓝牙高亮只代表「手机电话链路」；仅 A2DP 音箱连接时保持普通开启色。
+        boolean btOn = cn.btPhoneConnected || v.bt_connected;
         btIcon.color(btOn ? Theme.accent() : cn.btEnabled ? on : off);
 
         StringBuilder d = new StringBuilder("连接状态：");

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- platform 签名授予 signature 级权限；targetSdk=22 见 build.gradle 说明 -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+
+    <permission
+        android:name="com.janeluo.launcher.hvacguard.permission.GUARD"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.janeluo.launcher.hvacguard.permission.GUARD" />
+
+    <application
+        android:allowBackup="false"
+        android:label="H6 HVAC Guard"
+        android:supportsRtl="false">
+
+        <provider
+            android:name=".HvacGuardProvider"
+            android:authorities="com.janeluo.launcher.hvacguard"
+            android:exported="true"
+            android:readPermission="com.janeluo.launcher.hvacguard.permission.GUARD"
+            android:writePermission="com.janeluo.launcher.hvacguard.permission.GUARD" />
+
+        <!-- 仅用于 adb/探针诊断：assert 写 2、get 读值；不暴露 release(1) -->
+        <receiver
+            android:name=".HvacGuardReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.janeluo.launcher.hvacguard.ACTION_ASSERT" />
+                <action android:name="com.janeluo.launcher.hvacguard.ACTION_GET" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

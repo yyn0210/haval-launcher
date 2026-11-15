@@ -1,7 +1,7 @@
 package com.janeluo.launcher.data;
 
-import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -19,9 +19,19 @@ import java.util.Locale;
 
 /**
  * 系统桥：时钟广播（CLK-01 TIME_TICK/TIME_SET/TIMEZONE_CHANGED）、12/24 小时制（CLK-02
- * time_12_24 ContentObserver）、蓝牙连接态（CTL-06 type=6 事件 310 + BluetoothAdapter 兜底）。
+ * time_12_24 ContentObserver）、安波福蓝牙电话入口。
+ *
+ * 2026-11-13：蓝牙连接态完全交给 {@link ConnectivityBridge}（HFP 电话链路）。
+ * 原实现启动时用 A2DP 聚合态覆盖 VehicleState.bt_connected，会把「连了蓝牙音箱」
+ * 误显示成手机已连接，已移除；车辆 adapter 的 car.basic.bt_connect_state 保持原语义。
  */
 public class SysBridge {
+    /** 安波福（Aptiv）为 GWM 做的蓝牙电话应用；系统设置里的「蓝牙」不是它。 */
+    private static final String BT_PACKAGE = "com.gwmv3.bluetooth";
+    private static final String BT_ACTIVITY = "com.gwmv3.bluetooth.screen.BtActivity";
+    /** BtActivity 自带的配对/设备管理页 action（AndroidManifest intent-filter 已验证）。 */
+    private static final String BT_ACTION_SETTINGS = "com.gwmv3.bluetooth.setting";
+
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean started;
@@ -48,7 +58,6 @@ public class SysBridge {
         } catch (Throwable t) {
             L.e("register time_12_24 observer", t);
         }
-        refreshBt();
     }
 
     private final BroadcastReceiver mTimeReceiver = new BroadcastReceiver() {
@@ -88,26 +97,57 @@ public class SysBridge {
         return f.format(new Date());
     }
 
-    private void refreshBt() {
+    /**
+     * 打开安波福蓝牙电话（com.gwmv3.bluetooth）。
+     *
+     * 之前这里发 Settings.ACTION_BLUETOOTH_SETTINGS，落地是安卓原生蓝牙设置页，
+     * 和车机自带的蓝牙电话（配对/通讯录/通话记录/短信）完全是两套东西。
+     * 现在显式指定 Aptiv BtActivity：未连接时用 setting action 直达配对页，
+     * 已连接时进电话主页；只有应用被裁剪时才退回系统设置。
+     */
+    public boolean openBtPhonePage(android.app.Activity host) {
+        return openBtPhonePage(host, false);
+    }
+
+    /** @param pairing true=直接进配对/设备管理页（组件未连接时） */
+    public boolean openBtPhonePage(android.app.Activity host, boolean pairing) {
+        if (host == null) return false;
+        Intent it = new Intent(pairing ? BT_ACTION_SETTINGS : Intent.ACTION_MAIN);
+        it.setComponent(new ComponentName(BT_PACKAGE, BT_ACTIVITY));
+        it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        if (startQuietly(host, it)) return true;
+
+        // 组件被裁掉/改名时的兜底：按包名启动，仍然优先安波福应用。
         try {
-            BluetoothAdapter ba = BluetoothAdapter.getDefaultAdapter();
-            if (ba != null) {
-                DataHub.get().vehicle.bt_connected = ba.isEnabled() && ba.getState() == BluetoothAdapter.STATE_ON
-                        && ba.getProfileConnectionState(android.bluetooth.BluetoothProfile.A2DP) != android.bluetooth.BluetoothProfile.STATE_DISCONNECTED;
+            Intent launch = host.getPackageManager().getLaunchIntentForPackage(BT_PACKAGE);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (startQuietly(host, launch)) return true;
             }
         } catch (Throwable t) {
-            L.w("bt probe: " + t.getMessage());
+            L.w("bt launch intent: " + t.getMessage());
+        }
+
+        // 只有安波福蓝牙电话不存在（模拟器/非安波福车机）才退回系统蓝牙设置。
+        try {
+            Intent settings = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            host.startActivity(settings);
+            L.w("com.gwmv3.bluetooth missing, fallback to AOSP bluetooth settings");
+            return true;
+        } catch (Throwable t) {
+            L.e("open bt page", t);
+            return false;
         }
     }
 
-    /** 跳系统蓝牙电话页（蓝牙组件点击） */
-    public void openBtPhonePage(android.app.Activity host) {
+    private static boolean startQuietly(android.app.Activity host, Intent it) {
         try {
-            Intent it = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
-            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             host.startActivity(it);
+            return true;
         } catch (Throwable t) {
-            L.e("open bt page", t);
+            L.w("start aptiv bluetooth: " + t.getMessage());
+            return false;
         }
     }
 

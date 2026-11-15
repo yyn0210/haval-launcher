@@ -347,6 +347,12 @@ public final class ProbeReport {
             s.put("time_12_24", Settings.System.getString(app.getContentResolver(), "time_12_24"));
             s.put("home_widget_hvac_create",
                     Settings.System.getString(app.getContentResolver(), "home_widget_hvac_create"));
+            s.put("hvac_guard_installed",
+                    com.janeluo.launcher.data.HvacWidgetBridge.guardInstalled(app));
+            s.put("hvac_guard_path",
+                    com.janeluo.launcher.data.HvacWidgetBridge.lastPath());
+            s.put("hvac_guard_last_value",
+                    com.janeluo.launcher.data.HvacWidgetBridge.lastValue());
             s.put("screen_brightness",
                     Settings.System.getInt(app.getContentResolver(), "screen_brightness", -1));
         } catch (Throwable t) {
@@ -354,6 +360,11 @@ public final class ProbeReport {
         }
         s.put("adb_tcp_port", GwmAdapterClient.sysProp("service.adb.tcp.port", ""));
         s.put("amap_map_running", AmapMapClient.get().isMapRunning());
+        s.put("amap_foreground", AmapMapClient.get().isForeground());
+        s.put("amap_surface_attached", AmapMapClient.get().surfaceAttached());
+        s.put("amap_frames", AmapMapClient.get().frameCount());
+        s.put("amap_last_frame_age_ms", AmapMapClient.get().lastFrameAgeMs());
+        s.put("amap_stall_recoveries", AmapMapClient.get().stallRecoveries());
         s.put("wifi_adb_configured", AdbWifiClient.configured());
     }
 
@@ -557,6 +568,8 @@ public final class ProbeReport {
         s.put("wifi_level", c.wifiLevel);
         s.put("bt_enabled", c.btEnabled);
         s.put("bt_connected", c.btConnected);
+        s.put("bt_phone_connected", c.btPhoneConnected);
+        s.put("bt_device_name", c.btDeviceName);
         s.put("mobile_available", c.mobileAvailable);
         s.put("mobile_registered", c.mobileRegistered);
         s.put("mobile_level", c.mobileLevel);
