@@ -21,10 +21,15 @@ public final class GridGeometry {
     public static final int RAIL_H = 48, RAIL_GAP = 12;
     public static final int GRID_W = COLS * CELL_W + (COLS - 1) * GAP;   // 1820
     public static final int GRID_H = ROWS * CELL_H + (ROWS - 1) * GAP;   // 542
+    public static final int DOCK_H = 96;
 
     /** 网格左缘 x（设计 px → 实际 px） */
     public static int gridLeft(int viewW) { return (viewW - Ui.px(GRID_W)) / 2; }
-    /** 网格顶缘 y（实际 px；状态栏安全区 + 仪表带 + 间隔） */
+    /**
+     * 网格顶缘 y（实际 px）= 状态栏安全区 + 仪表带 + 间隔。
+     * 固定 1920×720 基线：不做「按屏幕高度垂直居中」——车载 DisplayMetrics 会排除
+     * 80px 系统状态栏，按它居中/截断会把底排卡片压到 Dock 下面。
+     */
     public static int gridTop() { return Ui.px(STATUS_SAFE + RAIL_H + RAIL_GAP); }
 
     /** cell 坐标 → 实际 px 矩形 */

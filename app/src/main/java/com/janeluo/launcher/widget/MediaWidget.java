@@ -17,6 +17,7 @@ import com.janeluo.launcher.persist.LauncherDb;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 import com.janeluo.launcher.widget.media.AppIconView;
@@ -339,6 +340,7 @@ public class MediaWidget extends WidgetCard {
         play.setOverlay(tile);
         row.addView(play, new LinearLayout.LayoutParams(Ui.px(m.play), Ui.px(m.play)));
         play.setOnClickListener(v -> {
+            LocalStats.bump(getContext(), "media_play");
             MediaState s = DataHub.get().media;
             if (s.error) DataHub.get().media().retry();
             else DataHub.get().media().toggle();
@@ -589,17 +591,17 @@ public class MediaWidget extends WidgetCard {
             } else if (layout == L_LARGE) {
                 m.padX = 24; m.padY = 20; m.cover = 216; m.gap = 24;
                 m.chipH = 28; m.chipPadH = 10; m.chipPadV = 4;
-                m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 14;
+                m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 150; m.chevron = 13; m.dot = 6;
-                m.titleSize = 31; m.artistSize = 18; m.lyricSize = 15; m.timeSize = 14;
-                m.seekH = 56; m.timeH = 22; m.controlsH = 76;
+                m.titleSize = 31; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;
+                m.seekH = 56; m.timeH = 24; m.controlsH = 76;
                 m.play = 76; m.button = 72; m.buttonGap = 14;
             } else {
                 m.padX = 18; m.padY = 18; m.cover = 180; m.gap = 18;
                 m.chipH = 28; m.chipPadH = 10; m.chipPadV = 4;
-                m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 14;
+                m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 130; m.chevron = 13; m.dot = 6;
-                m.titleSize = 26; m.artistSize = 17; m.lyricSize = 14; m.timeSize = 14;
+                m.titleSize = 26; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;
                 m.seekH = 56; m.timeH = 22; m.controlsH = 72;
                 m.play = 72; m.button = 72; m.buttonGap = 14;
             }

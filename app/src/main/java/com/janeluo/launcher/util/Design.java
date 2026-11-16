@@ -27,18 +27,24 @@ public final class Design {
     // ---------- 圆角 ----------
     public static final float R_HERO = 28f, R_CARD = 24f, R_MED = 20f, R_SMALL = 16f, R_CHIP = 14f;
 
-    // ---------- 字阶（设计 px，驾驶可视下限 18） ----------
-    public static final float T_DISPLAY = 56f;   // 状态轨时钟
-    public static final float T_HERO = 44f;      // 主数字（续航/温度）
-    public static final float T_H1 = 34f;        // 大标题
-    public static final float T_H2 = 28f;        // 卡片主信息
-    public static final float T_H3 = 24f;        // 次级主信息
-    public static final float T_BODY = 20f;      // 正文
-    public static final float T_LABEL = 17f;     // 标签（导航/单位）
-    public static final float T_MICRO = 15f;     // 角标/极辅（非驾驶关键信息）
+    // ---------- 字阶（设计 px，6 档；驾驶可视下限 16，关键 ≥18） ----------
+    public static final float T_RAIL = 34f;      // 状态轨时间
+    public static final float T_DISPLAY = 40f;   // 主数字（转向距离/面板温度）
+    public static final float T_TITLE = 28f;     // 卡片主信息
+    public static final float T_BODY = 22f;      // 正文
+    public static final float T_LABEL = 18f;     // 标签/按钮
+    public static final float T_MICRO = 16f;     // 单位/时间戳（最小）
 
-    // ---------- 动效 ----------
-    public static final int DUR_FAST = 140, DUR_BASE = 260, DUR_SLOW = 420;
+    // 旧名保留，逐步迁移；新代码用上面的 6 档
+    public static final float T_HERO = 44f;
+    public static final float T_H1 = 34f;
+    public static final float T_H2 = 28f;
+    public static final float T_H3 = 24f;
+    public static final float T_BODY_OLD = 20f;
+    public static final float T_MICRO_OLD = 15f;
+
+    // ---------- 动效（克制：按下/状态/浮层三档） ----------
+    public static final int DUR_FAST = 100, DUR_BASE = 160, DUR_SLOW = 220;
 
     private static Typeface sLight, sRegular, sMedium, sBold;
 
@@ -72,9 +78,9 @@ public final class Design {
         return tv;
     }
 
-    /** 主数字：轻字重 + 负字距，接近仪表/高端车机的数字气质。 */
+    /** 主数字：Medium + 负字距；不再用 Light/Thin，避免细笔画在壁纸上闪烁。 */
     public static TextView number(TextView tv, float size, int color) {
-        return type(tv, size, color, light(), -0.02f);
+        return type(tv, size, color, medium(), -0.02f);
     }
 
     public static TextView body(TextView tv, float size, int color) {
@@ -83,6 +89,14 @@ public final class Design {
 
     public static TextView label(TextView tv, float size, int color) {
         return type(tv, size, color, medium(), 0.06f);
+    }
+
+    /** 轻触觉：只用于确认“值变了/选中了”，不做装饰性震动。 */
+    public static void tick(View v) {
+        if (v == null) return;
+        try {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        } catch (Throwable ignored) {}
     }
 
     public static int alpha(int color, int a) {
@@ -164,7 +178,8 @@ public final class Design {
     }
 
     public static android.view.animation.Interpolator spring() {
-        return new PathInterpolator(0.22f, 1.15f, 0.36f, 1f);
+        // 保留方法名兼容旧调用；改为标准缓出，不再回弹。
+        return new PathInterpolator(0.2f, 0f, 0f, 1f);
     }
 
     /** 圆角 Ripple（水波纹裁剪在圆角内）。 */

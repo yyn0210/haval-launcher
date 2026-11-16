@@ -68,8 +68,11 @@ public final class WidgetSpec {
                 return sizeMode == SIZE_LARGE ? 5 : 4;
             case TYPE_RECENT:
                 return sizeMode == SIZE_MEDIUM ? 6 : 2;
-            case TYPE_ENERGY: case TYPE_TIRE:
+            case TYPE_ENERGY:
                 return 3;
+            case TYPE_TIRE:
+                // 2026-11-16 用户实车布局：胎压 2×1，与天气/蓝牙同宽
+                return 2;
             case TYPE_STATUS:
                 return 12;
             default:

@@ -24,6 +24,7 @@ import com.janeluo.launcher.ui.GridGeometry;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.L;
 import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
@@ -66,6 +67,7 @@ public class NaviWidget extends WidgetCard {
     /** 12×3 全幅驾驶台（4×3 / 6×3 均为整幅地图，无右侧面板） */
     private final boolean cockpit;
     private NaviMapView mapView;
+    private View mapTint;
     private TextureView mapTexture;
     private Surface mapSurface;
     /** 上一次下发给高德画布的纹理尺寸（仅日志核对，不据此重挂） */
@@ -77,7 +79,7 @@ public class NaviWidget extends WidgetCard {
     private final FrameLayout mapPane;
 
     /** 悬浮球直径 / 展开胶囊高度 / 导航信息条高度（设计像素，经 Ui.px 缩放） */
-    private static final float BALL_D = 56f, ACTION_H = 42f, GUIDE_H = 64f;
+    private static final float BALL_D = 56f, ACTION_H = 48f, GUIDE_H = 64f;
     /** 与卡片边缘、球与胶囊之间的呼吸 */
     private static final float EDGE = 14f, GAP = 12f;
     /** 悬浮球/胶囊底色：半透明玻璃，底下的地图仍然透得出来 */
@@ -148,6 +150,13 @@ public class NaviWidget extends WidgetCard {
         mapView = new NaviMapView(c);
         mapPane.addView(mapView, mapCanvasLp());
 
+        // 夜间地图压暗层：高德 Surface 无日夜切换 API，深色主题下统一压暗 15%，
+        // 保留日间真实地图的同时避免夜里一块白屏。
+        mapTint = new View(c);
+        mapTint.setBackgroundColor(0x00000000);
+        mapPane.addView(mapTint, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         overlay = new FrameLayout(c);
         mapPane.addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -168,17 +177,18 @@ public class NaviWidget extends WidgetCard {
         dlp.rightMargin = Ui.px(6);
         statusChip.addView(dot, dlp);
         statusText = new TextView(c);
-        Design.label(statusText, 13f, Theme.ink());
+        Design.label(statusText, Design.T_MICRO, Theme.ink());
         statusChip.addView(statusText);
 
-        // 左下：导航信息胶囊（只放信息；点击打开地图）
+        // 左上：导航信息胶囊（只放信息；点击打开地图）。
+        // 转向信息贴近驾驶者视线，且空调面板从底部弹起时不会遮挡。
         guideBar = new FrameLayout(c);
         guideBar.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(20)));
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, Ui.px(GUIDE_H));
         blp.leftMargin = Ui.px(EDGE);
-        blp.bottomMargin = Ui.px(EDGE);
-        blp.gravity = Gravity.BOTTOM | Gravity.START;
+        blp.topMargin = Ui.px(EDGE);
+        blp.gravity = Gravity.TOP | Gravity.START;
         overlay.addView(guideBar, blp);
         guideBar.setOnClickListener(v -> onMapTap());
         Design.press(guideBar, 0.98f);
@@ -189,7 +199,7 @@ public class NaviWidget extends WidgetCard {
         guide.setPadding(Ui.px(11), 0, Ui.px(18), 0);
         guideBar.addView(guide, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         turnIcon = new TurnIcon(c);
-        guide.addView(turnIcon, new LinearLayout.LayoutParams(Ui.px(42), Ui.px(42)));
+        guide.addView(turnIcon, new LinearLayout.LayoutParams(Ui.px(48), Ui.px(48)));
         LinearLayout gtext = new LinearLayout(c);
         gtext.setOrientation(LinearLayout.VERTICAL);
         gtext.setGravity(Gravity.CENTER_VERTICAL);
@@ -198,15 +208,15 @@ public class NaviWidget extends WidgetCard {
         glp.leftMargin = Ui.px(10);
         guide.addView(gtext, glp);
         turnDist = new TextView(c);
-        Design.type(turnDist, 21f, Theme.ink(), Design.medium(), -0.01f);
+        Design.type(turnDist, Design.T_TITLE, Theme.ink(), Design.medium(), -0.01f);
         turnDist.setMaxLines(1);
-        turnDist.setMaxWidth(Ui.px(130));
+        turnDist.setMaxWidth(Ui.px(170));
         turnDist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         gtext.addView(turnDist);
         turnRoad = new TextView(c);
-        Design.body(turnRoad, 12.5f, Theme.inkSecondary());
+        Design.body(turnRoad, Design.T_MICRO, Theme.inkSecondary());
         turnRoad.setMaxLines(1);
-        turnRoad.setMaxWidth(Ui.px(190));
+        turnRoad.setMaxWidth(Ui.px(220));
         turnRoad.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams trlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -220,15 +230,15 @@ public class NaviWidget extends WidgetCard {
         elp.leftMargin = Ui.px(22);
         guide.addView(etaBox, elp);
         arrive = new TextView(c);
-        Design.type(arrive, 16f, Theme.ink(), Design.medium(), 0f);
+        Design.type(arrive, Design.T_LABEL, Theme.ink(), Design.medium(), 0f);
         arrive.setGravity(Gravity.END);
         etaBox.addView(arrive);
         remain = new TextView(c);
-        Design.body(remain, 10.5f, Theme.inkTertiary());
+        Design.body(remain, Design.T_MICRO, Theme.inkTertiary());
         remain.setGravity(Gravity.END);
         etaBox.addView(remain);
         speedChip = new TextView(c);
-        Design.label(speedChip, 11f, Theme.inkSecondary());
+        Design.label(speedChip, Design.T_MICRO, Theme.inkSecondary());
         speedChip.setGravity(Gravity.CENTER);
         speedChip.setPadding(Ui.px(9), Ui.px(4), Ui.px(9), Ui.px(4));
         speedChip.setBackground(Design.roundRect(Theme.chipBg(), Ui.px(11)));
@@ -270,10 +280,10 @@ public class NaviWidget extends WidgetCard {
         rlp.bottomMargin = Ui.px(EDGE + (BALL_D - ACTION_H) / 2f);
         rlp.gravity = Gravity.BOTTOM | Gravity.END;
         overlay.addView(fabRail, rlp);
-        actionPill(Icons.NAV, "地图", this::onMapTap);
-        actionPill(Icons.SEARCH, "搜索", () -> DataHub.get().navi().openSearch());
-        actionPill(Icons.WORK, "公司", () -> DataHub.get().navi().goCompany());
-        actionPill(Icons.HOME, "回家", () -> DataHub.get().navi().goHome());
+        actionPill(Icons.NAV, "地图", "nav_map", this::onMapTap);
+        actionPill(Icons.SEARCH, "搜索", "nav_search", () -> DataHub.get().navi().openSearch());
+        actionPill(Icons.WORK, "公司", "nav_company", () -> DataHub.get().navi().goCompany());
+        actionPill(Icons.HOME, "回家", "nav_home", () -> DataHub.get().navi().goHome());
 
         // ---------- 悬浮球 ----------
         ball = new FrameLayout(c);
@@ -318,7 +328,7 @@ public class NaviWidget extends WidgetCard {
         return g;
     }
 
-    private void actionPill(String icon, String label, Runnable action) {
+    private void actionPill(String icon, String label, String statsKey, Runnable action) {
         Context c = getContext();
         FrameLayout b = new FrameLayout(c);
         b.setBackground(Design.ripple(glass(ACTION_BG, ACTION_H / 2f),
@@ -335,9 +345,11 @@ public class NaviWidget extends WidgetCard {
         row.addView(iv, ilp);
         TextView t = new TextView(c);
         t.setText(label);
-        Design.label(t, 13.5f, 0xFFF3F6FB);
+        Design.label(t, Design.T_MICRO, 0xFFF3F6FB);
         row.addView(t);
         b.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), statsKey);
             setFabOpen(false);
             postDelayed(action, 120);
         });
@@ -728,11 +740,16 @@ public class NaviWidget extends WidgetCard {
         statusText.setText(nav ? "导航中" : "导航");
         dot.color(nav ? Theme.accent() : Theme.inkTertiary());
         ballIcon.color(nav ? Theme.accent() : 0xFFF3F6FB);
+        if (mapTint != null) {
+            mapTint.setBackgroundColor(Theme.isDark() ? 0x26000000 : 0x00000000);
+        }
         // 导航信息胶囊只在导航中出现；展开功能球时让位
         guideBar.setVisibility(nav ? VISIBLE : GONE);
         guideBar.setAlpha(fabOpen ? 0f : 1f);
-        // 未导航才显示「去哪儿？」引导，导航中不干扰地图
-        hint.setVisibility(nav || fabOpen ? GONE : VISIBLE);
+        // 导航中隐藏左上“导航中”状态 chip，让位给转向卡；idle 保留“导航”信息 chip。
+        statusChip.setVisibility(nav ? GONE : VISIBLE);
+        // 用户要求 idle 只留「+」：不再显示“去哪儿？”提示。
+        hint.setVisibility(GONE);
 
         if (nav) {
             turnIcon.setTurn(n.turnType);
@@ -861,6 +878,16 @@ public class NaviWidget extends WidgetCard {
         TurnIcon(Context c) { super(c); }
 
         void setTurn(int t) {
+            if (turn != t) {
+                // 只在转向语义变化时做一次 220ms 回弹，不持续呼吸。
+                animate().cancel();
+                setScaleX(0.9f);
+                setScaleY(0.9f);
+                animate().scaleX(1f).scaleY(1f)
+                        .setDuration(Design.DUR_SLOW)
+                        .setInterpolator(Design.easeOut())
+                        .start();
+            }
             turn = t;
             invalidate();
         }

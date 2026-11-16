@@ -322,11 +322,9 @@ public abstract class WidgetCard extends FrameLayout implements EventCenter.Even
         setDemoBadge(DataHub.get().demoActive());
         if (!entrancePlayed) {
             entrancePlayed = true;
-            int idx = sEntranceIndex++;
+            // 冷启动只做一次同步淡入；取消逐卡错峰与位移，避免首屏像“排队出场”。
             setAlpha(0f);
-            setTranslationY(Ui.px(16));
-            animate().alpha(1f).translationY(0f)
-                    .setStartDelay(Math.min(idx, 12) * 26L)
+            animate().alpha(1f)
                     .setDuration(Design.DUR_SLOW)
                     .setInterpolator(Design.easeOut())
                     .start();

@@ -17,6 +17,7 @@ import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
@@ -24,11 +25,12 @@ import com.janeluo.launcher.util.Ui;
 /**
  * 底部 Dock（2026-11-06 重构）：两个悬浮玻璃岛，而不是一条通栏任务栏。
  *
- * 左岛 = 桌面操作（应用/语音/编辑/设置 + 页码），右岛 = 车辆控制（主副驾温度/风量/循环/空调）。
- * 中间留出壁纸，视觉上把「内容」和「车控」分开；岛屿圆角 28、72 高内容、底部 6px 悬浮。
+ * 左岛 = 桌面操作（主页/导航/音乐/应用/设置 + 页码），右岛 = 车辆控制
+ * （主副驾温度/风量/循环/风向/空调）。语音入口按用户要求移除，仍可由方向盘/系统语音唤起。
+ * 中间留出壁纸，视觉上把「内容」和「车控」分开；岛高 80、底部 12、左右 50 与网格同轴。
  */
 public class Dock extends FrameLayout implements EventCenter.EventInterface {
-    public static final int HEIGHT = 96, ISLAND_H = 84;
+    public static final int HEIGHT = 96, ISLAND_H = 80;
 
     private final HvacQuickBar hvacBar;
     private final PageIndicator indicator;
@@ -46,22 +48,21 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
         appIsland.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(28)));
         FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, Ui.px(ISLAND_H), Gravity.BOTTOM | Gravity.START);
-        alp.leftMargin = Ui.px(40);
-        alp.bottomMargin = Ui.px(6);
+        alp.leftMargin = Ui.px(50);
+        alp.bottomMargin = Ui.px(12);
         addView(appIsland, alp);
 
-        // 主流座舱底部固定核心入口：主页 / 导航 / 音乐 / 应用；编辑收进长按与设置菜单
-        appIsland.addView(item(c, Icons.HOME, "主页", v -> home.goHome()));
-        appIsland.addView(item(c, Icons.NAV, "导航", v -> home.openNavi()));
-        appIsland.addView(item(c, Icons.MUSIC, "音乐", v -> home.openMusic()));
-        appIsland.addView(item(c, Icons.APPS, "应用", v -> home.showAllApps()));
-        appIsland.addView(item(c, Icons.MIC, "语音", v -> sendVoiceClick()));
-        appIsland.addView(item(c, Icons.SETTINGS, "设置", v -> home.showSettingsMenu()));
+        // 主流座舱底部固定核心入口：主页 / 导航 / 音乐 / 应用 / 设置；语音按用户要求移除。
+        appIsland.addView(item(c, Icons.HOME, "主页", "dock_home", v -> home.goHome()));
+        appIsland.addView(item(c, Icons.NAV, "导航", "dock_nav", v -> home.openNavi()));
+        appIsland.addView(item(c, Icons.MUSIC, "音乐", "dock_music", v -> home.openMusic()));
+        appIsland.addView(item(c, Icons.APPS, "应用", "dock_apps", v -> home.showAllApps()));
+        appIsland.addView(item(c, Icons.SETTINGS, "设置", "dock_settings", v -> home.showSettingsMenu()));
 
         indicator = new PageIndicator(c);
         LinearLayout.LayoutParams indLp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.px(64));
-        indLp.leftMargin = Ui.px(4);
+                LayoutParams.WRAP_CONTENT, Ui.px(72));
+        indLp.leftMargin = Ui.px(8);
         appIsland.addView(indicator, indLp);
 
         LinearLayout climateIsland = new LinearLayout(c);
@@ -71,8 +72,8 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
         climateIsland.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(28)));
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, Ui.px(ISLAND_H), Gravity.BOTTOM | Gravity.END);
-        clp.rightMargin = Ui.px(40);
-        clp.bottomMargin = Ui.px(6);
+        clp.rightMargin = Ui.px(50);
+        clp.bottomMargin = Ui.px(12);
         addView(climateIsland, clp);
 
         hvacBar = new HvacQuickBar(c);
@@ -117,16 +118,16 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
     }
 
     /** 图标 + 文字按钮（84×72，热区≥72）。 */
-    private FrameLayout item(Context c, String icon, String label, OnClickListener l) {
+    private FrameLayout item(Context c, String icon, String label, String statsKey, OnClickListener l) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
         IconView i = new IconView(c);
         i.icon(icon).stroke(1.7f).color(Theme.ink());
-        box.addView(i, new LinearLayout.LayoutParams(Ui.px(26), Ui.px(26)));
+        box.addView(i, new LinearLayout.LayoutParams(Ui.px(28), Ui.px(28)));
         TextView t = new TextView(c);
         t.setText(label);
-        Design.label(t, 14f, Theme.inkSecondary());
+        Design.label(t, Design.T_LABEL, Theme.inkSecondary());
         t.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -136,25 +137,20 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
         labels.add(t);
 
         FrameLayout click = new FrameLayout(c);
-        click.setMinimumWidth(Ui.px(72));
-        click.setMinimumHeight(Ui.px(72));
+        click.setMinimumWidth(Ui.dp(48));
+        click.setMinimumHeight(Ui.dp(48));
         click.addView(box, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        click.setOnClickListener(l);
-        Design.press(click, 0.92f);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.px(84), Ui.px(72));
+        click.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), statsKey);
+            l.onClick(v);
+        });
+        Design.press(click, 0.94f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.px(84), Ui.px(80));
         click.setLayoutParams(lp);
         return click;
     }
 
     public HvacQuickBar hvacBar() { return hvacBar; }
-
-    private void sendVoiceClick() {
-        try {
-            getContext().sendBroadcast(new android.content.Intent("com.gwm.voice.action.DOCK_CLICK"));
-            L.i("voice dock click sent");
-        } catch (Throwable t) {
-            L.e("voice click", t);
-        }
-    }
 }

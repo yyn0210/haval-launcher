@@ -50,6 +50,11 @@
     <string name="gallery_added_badge_n">已添加 ×%1$d</string>
     <string name="gallery_unsupported">该功能车机不支持，已置灰</string>
     <string name="gallery_title">小组件画廊</string>
+    <string name="gallery_subtitle">挑选并添加到桌面</string>
+    <string name="gallery_size_unavailable">车机暂不支持</string>
+    <string name="gallery_cd_add">点击添加</string>
+    <string name="gallery_cd_add_more">已添加 %1$d 个，点击再添加</string>
+    <string name="gallery_cd_unavailable">暂不支持</string>
     <string name="drawer_title">全部应用</string>
     <string name="drawer_search_hint">搜索应用</string>
     <string name="drawer_recent">最近</string>

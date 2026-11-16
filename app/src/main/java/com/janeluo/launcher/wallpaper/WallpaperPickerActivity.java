@@ -19,6 +19,7 @@ import android.widget.Toast;
 import com.janeluo.launcher.R;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.persist.LauncherDb;
+import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
@@ -188,6 +189,20 @@ public class WallpaperPickerActivity extends Activity
             iv.setImageBitmap(bmp);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             cell.addView(iv, new FrameLayout.LayoutParams(Ui.px(420), Ui.px(236)));
+            if ("builtin".equals(currentTab) && WallpaperPairs.isPaired(p)) {
+                TextView pair = new TextView(this);
+                pair.setText("亮/暗自动");
+                Design.label(pair, Design.T_MICRO, 0xFFF3F6FB);
+                pair.setPadding(Ui.px(10), Ui.px(4), Ui.px(10), Ui.px(4));
+                pair.setBackground(Design.roundRect(0xCC000000, Ui.px(14)));
+                FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.END);
+                plp.topMargin = Ui.px(10);
+                plp.rightMargin = Ui.px(10);
+                cell.addView(pair, plp);
+            }
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.px(420), Ui.px(236));
             GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
             glp.width = Ui.px(420); glp.height = Ui.px(236);
@@ -202,7 +217,10 @@ public class WallpaperPickerActivity extends Activity
         if ("builtin".equals(tab)) {
             try {
                 for (String name : getAssets().list("wallpapers")) {
-                    out.add("assets://wallpapers/" + name);
+                    String path = "assets://wallpapers/" + name;
+                    // 亮/暗成对只展示亮色代表图；实际应用时由 WallpaperLayer 按主题解析
+                    String rep = WallpaperPairs.representative(path);
+                    if (!out.contains(rep)) out.add(rep);
                 }
             } catch (Throwable ignored) {}
         } else {

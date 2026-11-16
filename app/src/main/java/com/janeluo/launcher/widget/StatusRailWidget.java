@@ -52,7 +52,7 @@ public class StatusRailWidget extends WidgetCard {
     private WeatherIconView weatherIcon;
     private SignalBars signalBars;
     private LinearLayout metrics, signalBox, connectivity, weatherBox, demoChipView;
-    private View profile, pullBar;
+    private View profile, pullBar, chromeScrim;
     private final List<TextView> labelViews = new ArrayList<>();
     private final List<View> hairlines = new ArrayList<>();
 
@@ -60,6 +60,12 @@ public class StatusRailWidget extends WidgetCard {
         super(c, fav);
         // 整条状态栏就是下拉把手（v5）：空白区也要吃下 DOWN，才能在空处起手的下滑也生效
         setClickable(true);
+
+        // 顶部 scrim：只覆盖状态轨自身，保证任意壁纸上的时间/读数对比；不拦截触摸。
+        chromeScrim = new View(c);
+        content.addView(chromeScrim, new LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
         LinearLayout root = new LinearLayout(c);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
@@ -79,17 +85,17 @@ public class StatusRailWidget extends WidgetCard {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         time = new TextView(c);
-        Design.number(time, 32f, Theme.wallpaperInk());
+        Design.number(time, Design.T_RAIL, Theme.wallpaperInk());
         time.setLetterSpacing(-0.035f);
         time.setFontFeatureSettings("tnum");   // 等宽数字：分钟跳动不抖位
         anchor.addView(time);
 
         period = new TextView(c);
-        Design.label(period, 11f, Theme.wallpaperInkTertiary());
+        Design.label(period, Design.T_MICRO, Theme.wallpaperInkTertiary());
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         plp.leftMargin = Ui.px(4);
-        plp.bottomMargin = Ui.px(6);
+        plp.bottomMargin = Ui.px(5);
         anchor.addView(period, plp);
 
         View anchorHair = divider(c);
@@ -101,11 +107,12 @@ public class StatusRailWidget extends WidgetCard {
         anchor.addView(anchorHair, ahlp);
 
         date = new TextView(c);
-        Design.body(date, 13f, Theme.wallpaperInkSecondary());
+        Design.body(date, Design.T_MICRO, Theme.wallpaperInkSecondary());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        dlp.bottomMargin = Ui.px(6);
+        dlp.bottomMargin = Ui.px(5);
         anchor.addView(date, dlp);
+        anchor.setMinimumHeight(Ui.dp(48));
         anchor.setOnClickListener(v -> DataHub.get().sys().openTimeSettings((Activity) getContext()));
         Design.press(anchor, 0.97f);
 
@@ -125,10 +132,10 @@ public class StatusRailWidget extends WidgetCard {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
 
         weatherIcon = new WeatherIconView(c);
-        weatherBox.addView(weatherIcon, new LinearLayout.LayoutParams(Ui.px(22), Ui.px(22)));
+        weatherBox.addView(weatherIcon, new LinearLayout.LayoutParams(Ui.px(24), Ui.px(24)));
 
         weatherTemp = new TextView(c);
-        Design.number(weatherTemp, 21f, Theme.wallpaperInk());
+        Design.number(weatherTemp, Design.T_BODY, Theme.wallpaperInk());
         weatherTemp.setFontFeatureSettings("tnum");
         LinearLayout.LayoutParams wtlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -136,18 +143,19 @@ public class StatusRailWidget extends WidgetCard {
         weatherBox.addView(weatherTemp, wtlp);
 
         weatherTxt = new TextView(c);
-        Design.body(weatherTxt, 13f, Theme.wallpaperInkSecondary());
+        Design.body(weatherTxt, Design.T_MICRO, Theme.wallpaperInkSecondary());
         LinearLayout.LayoutParams wtxtlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         wtxtlp.leftMargin = Ui.px(6);
         weatherBox.addView(weatherTxt, wtxtlp);
 
         weatherCity = new TextView(c);
-        Design.body(weatherCity, 11f, Theme.wallpaperInkTertiary());
+        Design.body(weatherCity, Design.T_MICRO, Theme.wallpaperInkTertiary());
         LinearLayout.LayoutParams wclp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        wclp.leftMargin = Ui.px(5);
+        wclp.leftMargin = Ui.px(6);
         weatherBox.addView(weatherCity, wclp);
+        weatherBox.setMinimumHeight(Ui.dp(48));
         weatherBox.setOnClickListener(v -> WeatherDetailPanel.show(getContext(), DataHub.get().weather));
         Design.press(weatherBox, 0.96f);
 
@@ -155,6 +163,7 @@ public class StatusRailWidget extends WidgetCard {
         metrics = new LinearLayout(c);
         metrics.setOrientation(LinearLayout.HORIZONTAL);
         metrics.setGravity(Gravity.CENTER_VERTICAL);
+        metrics.setMinimumHeight(Ui.dp(48));
         root.addView(metrics, new LinearLayout.LayoutParams(
                 Ui.px(420), LayoutParams.MATCH_PARENT));
 
@@ -195,7 +204,7 @@ public class StatusRailWidget extends WidgetCard {
         connectivity.setBackground(Design.ripple(
                 Design.roundRect(Theme.wallpaperChipBg(), Ui.px(18)), Ui.px(18), 0x1FFFFFFF));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.px(36));
+                LayoutParams.WRAP_CONTENT, Ui.px(48));
         clp.leftMargin = Ui.px(0);
         rightZone.addView(connectivity, clp);
         connectivity.setOnClickListener(v -> {
@@ -213,10 +222,10 @@ public class StatusRailWidget extends WidgetCard {
         connectivity.addView(signalBox, sblp);
 
         signalBars = new SignalBars(c);
-        signalBox.addView(signalBars, new LinearLayout.LayoutParams(Ui.px(20), Ui.px(16)));
+        signalBox.addView(signalBars, new LinearLayout.LayoutParams(Ui.px(20), Ui.px(18)));
 
         signalType = new TextView(c);
-        Design.label(signalType, 11f, Theme.wallpaperInkTertiary());
+        Design.label(signalType, Design.T_MICRO, Theme.wallpaperInkTertiary());
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         stlp.leftMargin = Ui.px(3);
@@ -229,7 +238,7 @@ public class StatusRailWidget extends WidgetCard {
                 LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         wifiIcon = new WifiBars(c);
         wifiWrap.addView(wifiIcon, new FrameLayout.LayoutParams(
-                Ui.px(18), Ui.px(18), Gravity.CENTER));
+                Ui.px(20), Ui.px(20), Gravity.CENTER));
 
         // 蓝牙
         FrameLayout btnWrap = new FrameLayout(c);
@@ -239,16 +248,16 @@ public class StatusRailWidget extends WidgetCard {
         btIcon = new IconView(c);
         btIcon.icon(Icons.BT).stroke(1.7f).color(Theme.wallpaperInkTertiary());
         btnWrap.addView(btIcon, new FrameLayout.LayoutParams(
-                Ui.px(17), Ui.px(17), Gravity.CENTER));
+                Ui.px(20), Ui.px(20), Gravity.CENTER));
 
         profile = new FrameLayout(c);
         profile.setBackground(Design.ripple(
-                Design.roundRect(Theme.wallpaperChipBgStrong(), Ui.px(20)), Ui.px(20), 0x22FFFFFF));
+                Design.roundRect(Theme.wallpaperChipBgStrong(), Ui.px(24)), Ui.px(24), 0x22FFFFFF));
         profileIcon = new IconView(c);
         profileIcon.icon(Icons.PROFILE).stroke(1.6f).color(Theme.wallpaperInkSecondary());
         ((FrameLayout) profile).addView(profileIcon, new FrameLayout.LayoutParams(
-                Ui.px(18), Ui.px(18), Gravity.CENTER));
-        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(Ui.px(40), Ui.px(40));
+                Ui.px(20), Ui.px(20), Gravity.CENTER));
+        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(Ui.px(48), Ui.px(48));
         pfLp.leftMargin = Ui.px(12);
         rightZone.addView(profile, pfLp);
         profile.setContentDescription("设置");
@@ -262,16 +271,15 @@ public class StatusRailWidget extends WidgetCard {
         // 对位到栏内顶部 y13..17；热区 240×14（y10..24）刚好在续航/档位字形上沿之上，
         // 不会抢走车辆读数的点击。
         FrameLayout handle = new FrameLayout(c);
-        handle.setContentDescription("下拉通知栏");
+        // 纯视觉把手：点击由整条状态栏接管，避免 24px 高的“小热区”不达 48dp。
+        handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         pullBar = new View(c);
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
-                Ui.px(70), Ui.px(4), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                Ui.px(56), Ui.px(4), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         barLp.topMargin = Ui.px(3);
         handle.addView(pullBar, barLp);
         content.addView(handle, new FrameLayout.LayoutParams(
-                Ui.px(240), Ui.px(14), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        handle.setOnClickListener(v -> openTopPanel());
-        Design.press(handle, 0.92f);
+                Ui.px(240), Ui.px(24), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
         // 状态栏空白区点击也可拉面板（原车是整条 80px 状态栏做手势区）
         setOnClickListener(v -> openTopPanel());
@@ -300,7 +308,7 @@ public class StatusRailWidget extends WidgetCard {
         chip.addView(dot, ddlp);
         demoText = new TextView(c);
         demoText.setText("演示");
-        Design.label(demoText, 11f, Theme.warn());
+        Design.label(demoText, Design.T_MICRO, Theme.warn());
         chip.addView(demoText);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -332,7 +340,7 @@ public class StatusRailWidget extends WidgetCard {
         box.setGravity(Gravity.CENTER);
         TextView l = new TextView(c);
         l.setText(label);
-        Design.label(l, 12f, Theme.wallpaperInkTertiary());
+        Design.label(l, Design.T_MICRO, Theme.wallpaperInkTertiary());
         labelViews.add(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -343,7 +351,7 @@ public class StatusRailWidget extends WidgetCard {
 
     private TextView value(LinearLayout row) {
         TextView v = new TextView(getContext());
-        Design.number(v, 24f, Theme.wallpaperInk());
+        Design.number(v, 26f, Theme.wallpaperInk());
         v.setFontFeatureSettings("tnum");
         row.addView(v);
         return v;
@@ -352,7 +360,7 @@ public class StatusRailWidget extends WidgetCard {
     private TextView unit(LinearLayout row, String u) {
         TextView v = new TextView(getContext());
         v.setText(u);
-        Design.label(v, 11f, Theme.wallpaperInkSecondary());
+        Design.label(v, Design.T_MICRO, Theme.wallpaperInkSecondary());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Ui.px(3);
@@ -512,6 +520,13 @@ public class StatusRailWidget extends WidgetCard {
 
     /** 只在主题切换时重建的水波纹底：避免每分钟时间 tick 都新分配 Drawable。 */
     private void applyChrome() {
+        if (chromeScrim != null) {
+            android.graphics.drawable.GradientDrawable g =
+                    new android.graphics.drawable.GradientDrawable(
+                            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                            new int[]{Theme.scrimTop(), Design.alpha(Theme.scrimTop(), 0x08)});
+            chromeScrim.setBackground(g);
+        }
         profile.setBackground(Design.ripple(
                 Design.roundRect(Theme.wallpaperChipBgStrong(), Ui.px(20)), Ui.px(20), 0x22FFFFFF));
         connectivity.setBackground(Design.ripple(

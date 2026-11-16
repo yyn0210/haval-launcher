@@ -15,6 +15,7 @@ import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
@@ -31,6 +32,7 @@ public class SettingsMenu extends LinearLayout
     private TextView pullTrailing;
     private TextView themeTrailing;
     private TextView adbTrailing;
+    private TextView statsTrailing;
     private boolean demo;
 
     public SettingsMenu(HomeActivity home) {
@@ -109,6 +111,36 @@ public class SettingsMenu extends LinearLayout
         addView(demoRow);
         addDivider();
 
+        row(Icons.APPS, "布局预设", chevron(), v -> GlassDialog.menu(home, "布局预设",
+                new String[]{"越野版（当前）", "经典六卡", "极简地图"}, -1,
+                which -> home.applyLayoutPreset(which)));
+        addDivider();
+
+        LinearLayout statsRow = rowBase(Icons.GAUGE, "本地统计");
+        statsTrailing = new TextView(home);
+        Design.label(statsTrailing, Design.T_MICRO, Theme.accent());
+        statsTrailing.setPadding(Ui.px(12), Ui.px(5), Ui.px(12), Ui.px(5));
+        addRowTrailing(statsRow, statsTrailing);
+        statsRow.setOnClickListener(v -> GlassDialog.menu(home, "本地统计",
+                new String[]{"开启本地统计", "关闭本地统计", "查看统计", "清空统计"},
+                LocalStats.enabled(home) ? 0 : 1, which -> {
+                    if (which == 0) {
+                        LocalStats.setEnabled(home, true);
+                        home.toast("本地统计：开");
+                    } else if (which == 1) {
+                        LocalStats.setEnabled(home, false);
+                        home.toast("本地统计：关");
+                    } else if (which == 2) {
+                        GlassDialog.info(home, "本地统计", LocalStats.summary(home));
+                    } else {
+                        LocalStats.clear(home);
+                        home.toast("本地统计已清空");
+                    }
+                    renderStats();
+                }));
+        addView(statsRow);
+        addDivider();
+
         resetItem = row(Icons.REFRESH, home.getString(R.string.menu_reset_layout), null, v -> home.resetLayout());
         addDivider();
         row(Icons.IMAGE, "更换壁纸", chevron(), v -> {
@@ -140,7 +172,14 @@ public class SettingsMenu extends LinearLayout
         renderPullPanel();
         renderTheme();
         renderWifiAdb();
+        renderStats();
         refreshDrivingLock();
+    }
+
+    private void renderStats() {
+        if (statsTrailing == null) return;
+        statsTrailing.setText(LocalStats.enabled(home) ? "开" : "关");
+        statsTrailing.setTextColor(LocalStats.enabled(home) ? Theme.accent() : Theme.inkTertiary());
     }
 
     private TextView chevron() {

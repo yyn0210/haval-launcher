@@ -53,12 +53,13 @@ public final class ColorExtractor {
         return r;
     }
 
-    /** 应用到全局 Theme（壁纸亮度作为自动模式兜底；同时推导氛围强调色） */
+    /**
+     * 只缓存壁纸主色供状态栏建议色使用；不再用壁纸亮度决定主题、不再推导强调色。
+     * 主题由大灯/时间驱动，壁纸本身成对跟随主题，避免循环。
+     */
     public static void apply(Bitmap src) {
         Result r = extract(src);
-        Theme.setWallpaperDark(r.dark);
-        Theme.setAmbientColor(r.mainColor);
-        com.janeluo.launcher.data.EventCenter.sendEvent(com.janeluo.launcher.data.EventConstant.EVENT_THEME_CHANGE);
+        WallpaperLayer.sMainColor = r.mainColor;
     }
 
     private ColorExtractor() {}

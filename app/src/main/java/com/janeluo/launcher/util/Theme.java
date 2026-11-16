@@ -5,9 +5,9 @@ import android.graphics.Color;
 /**
  * 视觉 token（2026-11-06「深空座舱」重构）。
  *
- * 设计逻辑：深色玻璃仪表 + 自适应氛围色。
+ * 设计逻辑：深色玻璃仪表 + 固定品牌强调色。
  * - 卡片不再靠固定色块区分，靠三级表面（hero/card/subtle）+ 顶部高光 + 发丝描边；
- * - 强调色从壁纸主色推导（同色相、受控饱和/明度），保证整体色彩统一；
+ * - 强调色固定冰蓝，不从壁纸推导；壁纸随明暗成对切换，避免主题与壁纸互相驱动；
  * - 保留旧 token 方法名，浮层/旧组件可平滑迁移。
  */
 public final class Theme {
@@ -15,10 +15,11 @@ public final class Theme {
 
     private static int sOverride = MODE_AUTO;
     private static int sDetected = MODE_DARK;
+    /** 旧版本壁纸亮度判定；P0 起不再参与主题决策，仅保留兼容字段。 */
     private static boolean sWallpaperDark = true;
-    /** 自动模式的车灯判定：null=未知（回落壁纸亮度）；true=大灯开→深色 */
+    /** 自动模式的车灯判定：null=未知（回落本地时间）；true=大灯开→深色 */
     private static volatile Boolean sCarNight;
-    private static int sAmbient = 0;          // 壁纸推导的强调色（0=未设置）
+    private static int sAmbient = 0;          // 旧氛围色（P0 起不参与 accent 计算）
     private static int sAccentOverride = 0;   // 用户自定义强调色（预留）
 
     public static int mode() {
@@ -26,10 +27,18 @@ public final class Theme {
             case MODE_LIGHT: return MODE_LIGHT;
             case MODE_DARK: return MODE_DARK;
             default:
-                // 自动：优先跟随大灯（灵控球同款语义），无车灯信号时回落壁纸亮度
+                // 自动：优先跟随大灯/夜间信号；无信号时按本地时间（7:00–18:00 亮）。
+                // 不再用壁纸亮度判定——壁纸本身会随明暗成对切换，否则会形成循环。
                 if (sCarNight != null) return sCarNight ? MODE_DARK : MODE_LIGHT;
-                return sDetected;
+                return isNightByClock() ? MODE_DARK : MODE_LIGHT;
         }
+    }
+
+    /** 无车灯信号时的时钟兜底：7:00–18:00 视为白天。 */
+    private static boolean isNightByClock() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
+        return h < 7 || h >= 18;
     }
 
     public static boolean isDark() { return mode() == MODE_DARK; }
@@ -87,18 +96,10 @@ public final class Theme {
 
     // ---------------- 核心色 ----------------
 
-    /** 强调色：氛围色优先，否则品牌冰蓝。 */
+    /** 强调色固定为品牌冰蓝：不再从壁纸推导，保证交互色可预测、对比可控。 */
     public static int accent() {
         if (sAccentOverride != 0) return sAccentOverride;
-        if (sAmbient != 0) return isDark() ? sAmbient : deepen(sAmbient);
         return isDark() ? 0xFF5CA8FF : 0xFF0B63E8;
-    }
-
-    private static int deepen(int c) {
-        float[] hsv = new float[3];
-        Color.colorToHSV(c, hsv);
-        hsv[2] = Math.min(0.58f, hsv[2]);
-        return Color.HSVToColor(hsv);
     }
 
     /** 强调色的低透明度版本（用于发光/底纹）。 */
@@ -112,30 +113,35 @@ public final class Theme {
     public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF4B5769; }
     public static int inkTertiary() { return isDark() ? 0xFF718096 : 0xFF7B8798; }
 
-    // ---- 直接画在壁纸上的 chrome（状态轨）：按壁纸明暗取色，保证强制浅/深色时仍可读 ----
+    // ---- 直接画在壁纸上的 chrome（状态轨）：跟随主题取色，配合顶部 scrim 保证对比 ----
 
     public static int wallpaperInk() {
-        return sWallpaperDark ? 0xFFF3F6FB : 0xFF0C1320;
+        return isDark() ? 0xFFF3F6FB : 0xFF0C1320;
     }
 
     public static int wallpaperInkSecondary() {
-        return sWallpaperDark ? 0xFFA8B5C8 : 0xFF4B5769;
+        return isDark() ? 0xFFA8B5C8 : 0xFF4B5769;
     }
 
     public static int wallpaperInkTertiary() {
-        return sWallpaperDark ? 0xFF718096 : 0xFF7B8798;
+        return isDark() ? 0xFF8493A8 : 0xFF66758A;
     }
 
     public static int wallpaperBorder() {
-        return sWallpaperDark ? 0x1AFFFFFF : 0x120C1626;
+        return isDark() ? 0x1AFFFFFF : 0x120C1626;
     }
 
     public static int wallpaperChipBg() {
-        return sWallpaperDark ? 0x1FFFFFFF : 0x140C1626;
+        return isDark() ? 0x1FFFFFFF : 0x140C1626;
     }
 
     public static int wallpaperChipBgStrong() {
-        return sWallpaperDark ? 0x33FFFFFF : 0x1F0C1626;
+        return isDark() ? 0x33FFFFFF : 0x1F0C1626;
+    }
+
+    /** 状态轨顶部 scrim：亮 14% → 暗 22% 的黑，向下渐隐。 */
+    public static int scrimTop() {
+        return isDark() ? 0x38000000 : 0x24000000;
     }
 
     public static int good() { return Color.parseColor(isDark() ? "#5BE3A6" : "#0E9F62"); }

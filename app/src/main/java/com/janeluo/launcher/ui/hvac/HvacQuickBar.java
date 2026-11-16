@@ -20,6 +20,7 @@ import com.janeluo.launcher.ui.HomeActivity;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
@@ -33,11 +34,18 @@ import com.janeluo.launcher.util.Ui;
  * 避免点一次循环就让整条栏闪灰。
  */
 public class HvacQuickBar extends LinearLayout implements EventCenter.EventInterface {
-    private final LinearLayout driverBox, passBox, fanBox, cycleBox;
-    private final TextView driverTemp, passTemp, cycleText, acLabel;
+    private final LinearLayout driverBox, passBox, fanBox, cycleBox, airBox;
+    private final TextView driverTemp, passTemp, cycleText, airText, acLabel;
     private final FanBars fanBars;
     private final FrameLayout acBtn;
     private final IconView acIcon;
+    private FrameLayout airBtn;
+
+    /** 与空调面板同序：自动 → 吹面 → 面+脚 → 吹脚 → 脚+霜 → 除霜。 */
+    private static final int[] AIR_ORDER = {
+            HvacState.AIR_AUTO, HvacState.AIR_FACE, HvacState.AIR_FACE_FOOT,
+            HvacState.AIR_FOOT, HvacState.AIR_FOOT_DEFROST, HvacState.AIR_DEFROST,
+    };
 
     public HvacQuickBar(Context c) {
         super(c);
@@ -47,10 +55,10 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
 
         // 主驾
         driverBox = section(c, "主驾");
-        driverBox.addView(step(c, Icons.MINUS, v -> DataHub.get().hvac().stepDriverTemp(-0.5f)));
+        driverBox.addView(step(c, Icons.MINUS, "hvac_temp", v -> DataHub.get().hvac().stepDriverTemp(-0.5f)));
         driverTemp = value(c);
-        driverBox.addView(driverTemp, new LinearLayout.LayoutParams(Ui.px(64), Ui.px(72)));
-        driverBox.addView(step(c, Icons.PLUS, v -> DataHub.get().hvac().stepDriverTemp(0.5f)));
+        driverBox.addView(driverTemp, new LinearLayout.LayoutParams(Ui.px(60), Ui.px(72)));
+        driverBox.addView(step(c, Icons.PLUS, "hvac_temp", v -> DataHub.get().hvac().stepDriverTemp(0.5f)));
         addView(driverBox);
         driverTemp.setOnClickListener(v -> openPanel());
 
@@ -58,10 +66,10 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
 
         // 副驾
         passBox = section(c, "副驾");
-        passBox.addView(step(c, Icons.MINUS, v -> DataHub.get().hvac().stepPassTemp(-0.5f)));
+        passBox.addView(step(c, Icons.MINUS, "hvac_temp", v -> DataHub.get().hvac().stepPassTemp(-0.5f)));
         passTemp = value(c);
-        passBox.addView(passTemp, new LinearLayout.LayoutParams(Ui.px(64), Ui.px(72)));
-        passBox.addView(step(c, Icons.PLUS, v -> DataHub.get().hvac().stepPassTemp(0.5f)));
+        passBox.addView(passTemp, new LinearLayout.LayoutParams(Ui.px(60), Ui.px(72)));
+        passBox.addView(step(c, Icons.PLUS, "hvac_temp", v -> DataHub.get().hvac().stepPassTemp(0.5f)));
         addView(passBox);
         passTemp.setOnClickListener(v -> openPanel());
 
@@ -69,13 +77,15 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
 
         // 风量
         fanBox = section(c, "风量");
-        fanBox.addView(step(c, Icons.MINUS, v -> DataHub.get().hvac().stepFan(-1)));
+        fanBox.addView(step(c, Icons.MINUS, "hvac_fan", v -> DataHub.get().hvac().stepFan(-1)));
         fanBars = new FanBars(c);
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(Ui.px(70), Ui.px(30));
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(Ui.px(64), Ui.px(48));
         fblp.leftMargin = Ui.px(2);
         fblp.rightMargin = Ui.px(2);
         fanBox.addView(fanBars, fblp);
-        fanBox.addView(step(c, Icons.PLUS, v -> DataHub.get().hvac().stepFan(1)));
+        fanBars.setOnClickListener(v -> openPanel());
+        fanBars.setMinimumHeight(Ui.dp(48));
+        fanBox.addView(step(c, Icons.PLUS, "hvac_fan", v -> DataHub.get().hvac().stepFan(1)));
         addView(fanBox);
 
         addView(divider(c));
@@ -83,20 +93,66 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         // 循环
         cycleBox = section(c, "循环");
         cycleText = new TextView(c);
-        Design.type(cycleText, 16f, Theme.ink(), Design.medium(), 0f);
+        Design.type(cycleText, Design.T_LABEL, Theme.ink(), Design.medium(), 0f);
         cycleText.setGravity(Gravity.CENTER);
         FrameLayout cycleOuter = new FrameLayout(c);
         FrameLayout cycleHit = new FrameLayout(c);
-        cycleHit.setBackground(Design.ripple(Design.roundRect(Theme.chipBg(), Ui.px(25)),
+        cycleHit.setBackground(Design.ripple(Design.roundRect(Theme.chipBgStrong(), Ui.px(25)),
                 Ui.px(25), 0x22FFFFFF));
         cycleHit.addView(cycleText, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         cycleOuter.addView(cycleHit, new FrameLayout.LayoutParams(
                 Ui.px(50), Ui.px(50), Gravity.CENTER));
-        cycleOuter.setOnClickListener(v -> DataHub.get().hvac().cycleToggle());
+        cycleOuter.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), "hvac_cycle");
+            DataHub.get().hvac().cycleToggle();
+        });
         cycleBox.addView(cycleOuter, new LinearLayout.LayoutParams(Ui.px(64), Ui.px(72)));
         addView(cycleBox);
         Design.press(cycleOuter, 0.9f);
+
+        addView(divider(c));
+
+        // 风向：点击循环 6 模式；长按 500ms 直达除霜（不新增按钮的安全兜底）
+        airBox = section(c, "风向");
+        airText = new TextView(c);
+        Design.type(airText, Design.T_MICRO, Theme.ink(), Design.medium(), 0f);
+        airText.setGravity(Gravity.CENTER);
+        FrameLayout airOuter = new FrameLayout(c);
+        FrameLayout airHit = new FrameLayout(c);
+        airHit.setBackground(Design.ripple(Design.roundRect(Theme.chipBgStrong(), Ui.px(28)),
+                Ui.px(28), 0x22FFFFFF));
+        LinearLayout airInner = new LinearLayout(c);
+        airInner.setOrientation(LinearLayout.VERTICAL);
+        airInner.setGravity(Gravity.CENTER);
+        IconView airIcon = new IconView(c);
+        airIcon.icon(Icons.WIND).stroke(1.8f).color(Theme.inkSecondary()).iconScale(0.40f);
+        airInner.addView(airIcon, new LinearLayout.LayoutParams(Ui.px(20), Ui.px(20)));
+        LinearLayout.LayoutParams atlp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        atlp.topMargin = Ui.px(2);
+        airInner.addView(airText, atlp);
+        airHit.addView(airInner, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        airOuter.addView(airHit, new FrameLayout.LayoutParams(
+                Ui.px(56), Ui.px(56), Gravity.CENTER));
+        airBtn = airOuter;
+        airOuter.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), "hvac_air");
+            cycleAir();
+        });
+        airOuter.setOnLongClickListener(v -> {
+            Design.tick(v);
+            setAirMode(HvacState.AIR_DEFROST);
+            return true;
+        });
+        airBox.addView(airOuter, new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
+        airOuter.setMinimumWidth(Ui.dp(48));
+        airOuter.setMinimumHeight(Ui.dp(48));
+        addView(airBox);
+        Design.press(airOuter, 0.92f);
 
         addView(divider(c));
 
@@ -114,12 +170,16 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         acInner.addView(acIcon, new LinearLayout.LayoutParams(Ui.px(20), Ui.px(20)));
         acLabel = new TextView(c);
         acLabel.setText("空调");
-        Design.label(acLabel, 14f, Theme.accent());
+        Design.label(acLabel, Design.T_MICRO, Theme.accent());
         LinearLayout.LayoutParams allp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         allp.leftMargin = Ui.px(6);
         acInner.addView(acLabel, allp);
-        acBtn.setOnClickListener(v -> openPanel());
+        acBtn.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), "hvac_panel");
+            openPanel();
+        });
         LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(Ui.px(92), Ui.px(72));
         ablp.leftMargin = Ui.px(2);
         addView(acBtn, ablp);
@@ -135,32 +195,40 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         box.setGravity(Gravity.CENTER_VERTICAL);
         TextView l = new TextView(c);
         l.setText(label);
-        Design.label(l, 13f, Theme.inkTertiary());
-        box.addView(l, new LinearLayout.LayoutParams(Ui.px(30), LayoutParams.WRAP_CONTENT));
+        l.setSingleLine(true);
+        l.setMaxLines(1);
+        Design.label(l, Design.T_MICRO, Theme.inkTertiary());
+        box.addView(l, new LinearLayout.LayoutParams(Ui.px(38), LayoutParams.WRAP_CONTENT));
         return box;
     }
 
     private TextView value(Context c) {
         TextView t = new TextView(c);
-        Design.number(t, 24f, Theme.ink());
+        Design.number(t, Design.T_TITLE, Theme.ink());
         t.setGravity(Gravity.CENTER);
         return t;
     }
 
-    /** 圆形步进按钮：可点 44 圆、热区 72×72、长按连续步进。 */
-    private FrameLayout step(Context c, String icon, OnClickListener l) {
+    /** 圆形步进按钮：可点 48 圆、热区 72×72、长按连续步进。 */
+    private FrameLayout step(Context c, String icon, String statsKey, OnClickListener l) {
         FrameLayout outer = new FrameLayout(c);
         FrameLayout circle = new FrameLayout(c);
-        circle.setBackground(Design.ripple(Design.roundRect(Theme.chipBg(), Ui.px(22)),
+        circle.setBackground(Design.ripple(Design.roundRect(Theme.chipBgStrong(), Ui.px(22)),
                 Ui.px(22), 0x22FFFFFF));
         IconView iv = new IconView(c);
         iv.icon(icon).stroke(2.2f).color(Theme.inkSecondary()).iconScale(0.36f);
         circle.addView(iv, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         outer.addView(circle, new FrameLayout.LayoutParams(
-                Ui.px(44), Ui.px(44), Gravity.CENTER));
-        outer.setOnClickListener(l);
-        Design.repeatPress(outer, 0.9f);
+                Ui.px(48), Ui.px(48), Gravity.CENTER));
+        outer.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), statsKey);
+            l.onClick(v);
+        });
+        Design.repeatPress(outer, 0.92f);
+        outer.setMinimumWidth(Ui.dp(48));
+        outer.setMinimumHeight(Ui.dp(48));
         outer.setLayoutParams(new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
         return outer;
     }
@@ -179,6 +247,38 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         if (getContext() instanceof HomeActivity) ((HomeActivity) getContext()).showHvacPanel();
     }
 
+    /** 点击风向：按面板同序循环；空调关闭/不支持时不写车控。 */
+    private void cycleAir() {
+        HvacState s = DataHub.get().hvac;
+        if (!s.supported) return;
+        if (!s.hvacOn) {
+            toast("空调已关闭");
+            return;
+        }
+        int next = AIR_ORDER[1];
+        for (int i = 0; i < AIR_ORDER.length; i++) {
+            if (AIR_ORDER[i] == s.airMode) {
+                next = AIR_ORDER[(i + 1) % AIR_ORDER.length];
+                break;
+            }
+        }
+        DataHub.get().hvac().setAirMode(next);
+    }
+
+    private void setAirMode(int mode) {
+        HvacState s = DataHub.get().hvac;
+        if (!s.supported) return;
+        if (!s.hvacOn) {
+            toast("空调已关闭");
+            return;
+        }
+        DataHub.get().hvac().setAirMode(mode);
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(getContext(), text, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     @Override public int[] getAcceptIds() {
         return new int[]{EventConstant.V3_HVAC_POWER, EventConstant.EVENT_THEME_CHANGE};
     }
@@ -188,20 +288,26 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
     private void render() {
         HvacState s = DataHub.get().hvac;
         if (!s.supported) {
-            driverTemp.setText("--");
-            passTemp.setText("--");
-            cycleText.setText("--");
+            setValueText(driverTemp, "--");
+            setValueText(passTemp, "--");
+            setValueText(cycleText, "--");
+            setValueText(airText, "--");
             fanBars.setLevel(0);
         } else {
-            driverTemp.setText(fmt(s.driverTemp) + "°");
-            passTemp.setText(fmt(s.passTemp) + "°");
+            setValueText(driverTemp, fmt(s.driverTemp) + "°");
+            setValueText(passTemp, fmt(s.passTemp) + "°");
             fanBars.setLevel(s.fanSpeed);
-            cycleText.setText(s.cycle == 0 ? "内" : s.cycle == 1 ? "外" : "A");
+            setValueText(cycleText, s.cycle == 0 ? "内" : s.cycle == 1 ? "外" : "A");
+            setValueText(airText, HvacState.airModeLabel(s.airMode));
         }
 
+        if (airBtn != null) {
+            airBtn.setContentDescription("风向 " + airText.getText() + "，点击循环，长按除霜");
+        }
         driverTemp.setTextColor(Theme.ink());
         passTemp.setTextColor(Theme.ink());
         cycleText.setTextColor(Theme.ink());
+        airText.setTextColor(Theme.ink());
         acLabel.setTextColor(Theme.accent());
         acIcon.color(Theme.accent());
         acBtn.setBackground(Design.ripple(Design.roundRect(Theme.accentSoft(0x2A), Ui.px(26)),
@@ -215,7 +321,25 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         passBox.setAlpha(air * pendingFactor(pending, HvacBridge.K_PASS_TEMP));
         fanBox.setAlpha(air * pendingFactor(pending, HvacBridge.K_FAN));
         cycleBox.setAlpha(base); // 内外循环独立于空调总开关，点按也不整组变灰
+        airBox.setAlpha(air * pendingFactor(pending, HvacBridge.K_AIR_MODE));
         acBtn.setAlpha(s.supported ? 1f : 0.45f);
+        setContentDescription(!s.supported ? "空调不可用"
+                : !s.hvacOn ? "空调已关闭" : "空调控制");
+    }
+
+    /** 值变化时做 160ms 的轻微回弹；不改变布局、不做连续动画。 */
+    private void setValueText(TextView tv, String text) {
+        CharSequence old = tv.getText();
+        if (old != null && text.contentEquals(old)) return;
+        tv.setText(text);
+        tv.animate().cancel();
+        tv.setScaleX(0.96f);
+        tv.setScaleY(0.96f);
+        tv.setAlpha(0.55f);
+        tv.animate().scaleX(1f).scaleY(1f).alpha(1f)
+                .setDuration(Design.DUR_BASE)
+                .setInterpolator(Design.easeOut())
+                .start();
     }
 
     private static String fmt(float t) {

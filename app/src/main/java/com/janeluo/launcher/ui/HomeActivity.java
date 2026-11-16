@@ -28,6 +28,7 @@ import com.janeluo.launcher.persist.LauncherDb;
 import com.janeluo.launcher.service.LauncherService;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.LocalStats;
 import com.janeluo.launcher.util.OverlayAnim;
 import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
@@ -66,6 +67,22 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     private Dock dock;
     private View statusRail;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private int lastThemeMode = -1;
+    /** AUTO 无大灯信号时按时间兜底：每分钟检查一次，跨过 7:00/18:00 才发主题事件。 */
+    private final Runnable themeClockTick = new Runnable() {
+        @Override public void run() {
+            if (Theme.override() == Theme.MODE_AUTO) {
+                int m = Theme.mode();
+                if (lastThemeMode != -1 && m != lastThemeMode) {
+                    EventCenter.sendEvent(EventConstant.EVENT_THEME_CHANGE);
+                }
+                lastThemeMode = m;
+            } else {
+                lastThemeMode = Theme.mode();
+            }
+            main.postDelayed(this, 60_000);
+        }
+    };
     private View currentOverlay;
     private ToastView toastView;
 
@@ -128,10 +145,14 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         dragLayer.addView(wallpaperLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // z1 卡片层
+        // z1 卡片层：高度跟窗口走（底部留 96px 给 Dock）。
+        // 不能用 DisplayMetrics.heightPixels——车机会扣掉 80px 系统状态栏，但窗口按
+        // LAYOUT_FULLSCREEN 仍画到 720，差出来的 80px 会把底排卡片截在 Dock 上方。
         workspace = new Workspace(this);
-        dragLayer.addView(workspace, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dockTop()));
+        FrameLayout.LayoutParams wlp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        wlp.bottomMargin = Ui.px(DOCK_H);
+        dragLayer.addView(workspace, wlp);
         workspace.setScrollListener(new Workspace.ScrollListener() {
             @Override public void onPageScrolled(float fraction, int page) {
                 wallpaperLayer.onWorkspaceScroll(fraction);
@@ -594,18 +615,20 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     /**
-     * 默认布局（2026-11-12 导航全高三档版，12×3 完全排满无空洞）：
-     * 顶部 64px 仪表带（常驻 chrome，不入网格）
-     * 导航 4×3（纵向铺满，地图=高德绘制区宽度）｜媒体 4×2 + 天气 4×2｜能耗 3×1 + 胎压 3×1 + 最近 2×1
+     * 默认布局（2026-11-16 用户实车布局）：
+     * 导航 4×3（用户常用档位）｜媒体 4×2 + 越野 4×2｜
+     * 底排天气 2×1 + 胎压 2×1 + 蓝牙 2×1，右下 2×1 留空（可自行放能耗/最近）。
+     *
+     * 仅首次安装/重置时使用；存量用户布局不迁移、不覆盖。
      */
     public static java.util.ArrayList<LauncherDb.Favorite> defaultLayout() {
         java.util.ArrayList<LauncherDb.Favorite> out = new java.util.ArrayList<>();
         out.add(fav(WidgetSpec.TYPE_NAVI, WidgetSpec.SIZE_LARGE_TALL, 0, 0, 4, 3));
         out.add(fav(WidgetSpec.TYPE_MEDIA, WidgetSpec.SIZE_MEDIUM, 4, 0, 4, 2));
-        out.add(fav(WidgetSpec.TYPE_WEATHER, WidgetSpec.SIZE_MEDIUM, 8, 0, 4, 2));
-        out.add(fav(WidgetSpec.TYPE_ENERGY, WidgetSpec.SIZE_SMALL, 4, 2, 3, 1));
-        out.add(fav(WidgetSpec.TYPE_TIRE, WidgetSpec.SIZE_SMALL, 7, 2, 3, 1));
-        out.add(fav(WidgetSpec.TYPE_RECENT, WidgetSpec.SIZE_SMALL, 10, 2, 2, 1));
+        out.add(fav(WidgetSpec.TYPE_OFFROAD, WidgetSpec.SIZE_MEDIUM, 8, 0, 4, 2));
+        out.add(fav(WidgetSpec.TYPE_WEATHER, WidgetSpec.SIZE_SMALL, 4, 2, 2, 1));
+        out.add(fav(WidgetSpec.TYPE_TIRE, WidgetSpec.SIZE_SMALL, 6, 2, 2, 1));
+        out.add(fav(WidgetSpec.TYPE_BT, WidgetSpec.SIZE_SMALL, 8, 2, 2, 1));
         return out;
     }
 
@@ -645,6 +668,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
             toast(getString(R.string.toast_driving_lock));
             return;
         }
+        LocalStats.bump(this, "edit_enter");
         editController.enter();
     }
 
@@ -998,7 +1022,13 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     /** 添加组件至当前页首个空位（无空位自动新页） */
-    public void addWidget(LauncherDb.Favorite f) {
+    public void addWidget(LauncherDb.Favorite f) { addWidget(f, false); }
+
+    /**
+     * @param silent true 时不弹「已添加」中心 Toast——画廊已有底部提示条，避免双重反馈。
+     *               分页/空间不足的提示仍然保留。
+     */
+    public void addWidget(LauncherDb.Favorite f, boolean silent) {
         // 状态轨是常驻 chrome，已不再作为可添加组件
         if (f.widgetType == WidgetSpec.TYPE_STATUS) return;
         int sx, sy;
@@ -1044,7 +1074,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         }
         // 连续添加（M4）：记住刚添加的卡片，画廊关闭返回编辑态时脉冲指引视线
         lastAddedCard = card;
-        toast(getString(R.string.toast_added));
+        if (!silent) toast(getString(R.string.toast_added));
     }
 
     /** 从画廊返回编辑态：刚添加的卡片脉冲一次（scale 1→1.04→1），把视线引到落位处。 */
@@ -1084,6 +1114,53 @@ public class HomeActivity extends Activity implements EditModeController.Host {
                 });
     }
 
+    /** P1 布局预设：越野版（当前默认）/ 经典六卡 / 极简地图；二次确认，不锁定。 */
+    public void applyLayoutPreset(int preset) {
+        if (DataHub.get().drivingLocked()) {
+            toast(getString(R.string.toast_reset_disabled));
+            return;
+        }
+        String[] names = {"越野版（当前）", "经典六卡", "极简地图"};
+        String name = names[Math.max(0, Math.min(names.length - 1, preset))];
+        GlassDialog.confirm(this, "切换布局：" + name,
+                "将替换当前桌面布局；已添加的快捷方式/卡片会被清除。",
+                "切换", () -> {
+                    if (DataHub.get().drivingLocked()) {
+                        toast(getString(R.string.toast_reset_disabled));
+                        return;
+                    }
+                    closeOverlayNow();
+                    undoSnapshots.clear();
+                    hideUndo(false);
+                    LocalStats.bump(this, "layout_preset");
+                    LauncherDb db = LauncherDb.get(this);
+                    db.clearFavorites();
+                    for (LauncherDb.Favorite f : presetLayout(preset)) db.insertFavorite(f);
+                    rebuildPages();
+                    workspace.snapToPage(0);
+                    workspace.persistAll();
+                    toast("布局已切换：" + name);
+                });
+    }
+
+    private static java.util.ArrayList<LauncherDb.Favorite> presetLayout(int preset) {
+        if (preset == 0) return defaultLayout();
+        java.util.ArrayList<LauncherDb.Favorite> out = new java.util.ArrayList<>();
+        if (preset == 1) {
+            // 经典六卡：地图 4×3 + 媒体/天气 4×2 + 能耗/胎压/最近
+            out.add(fav(WidgetSpec.TYPE_NAVI, WidgetSpec.SIZE_LARGE_TALL, 0, 0, 4, 3));
+            out.add(fav(WidgetSpec.TYPE_MEDIA, WidgetSpec.SIZE_MEDIUM, 4, 0, 4, 2));
+            out.add(fav(WidgetSpec.TYPE_WEATHER, WidgetSpec.SIZE_MEDIUM, 8, 0, 4, 2));
+            out.add(fav(WidgetSpec.TYPE_ENERGY, WidgetSpec.SIZE_SMALL, 4, 2, 3, 1));
+            out.add(fav(WidgetSpec.TYPE_TIRE, WidgetSpec.SIZE_SMALL, 7, 2, 3, 1));
+            out.add(fav(WidgetSpec.TYPE_RECENT, WidgetSpec.SIZE_SMALL, 10, 2, 2, 1));
+        } else {
+            // 极简地图：整幅 12×3 导航
+            out.add(fav(WidgetSpec.TYPE_NAVI, WidgetSpec.SIZE_WIDE, 0, 0, 12, 3));
+        }
+        return out;
+    }
+
     // ================= 浮层 =================
 
     public void showAllApps() {
@@ -1114,14 +1191,17 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         // 设置项可能超过「状态栏底 ~ Dock 上方」：套一层 ScrollView，
         // 避免原车 80px 状态栏把标题和首行盖住（emulator 24px 时仍完整显示）。
         int sb = com.janeluo.launcher.util.SystemPanel.statusBarHeight(this);
-        int screenH = getResources().getDisplayMetrics().heightPixels;
+        // 用窗口实际高度；DisplayMetrics 在车机会少掉 80px 状态栏
+        int screenH = dragLayer != null && dragLayer.getHeight() > 0
+                ? dragLayer.getHeight() : Ui.px(720);
         int maxH = Math.max(Ui.px(260), screenH - Ui.px(120) - (sb + Ui.px(8)));
         menu.measure(View.MeasureSpec.makeMeasureSpec(Ui.px(380), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         int contentH = menu.getMeasuredHeight();
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(false);
-        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setScrollbarFadingEnabled(false);
         android.graphics.drawable.Drawable bg = menu.getBackground();
         menu.setBackground(null);
         scroll.setBackground(bg);
@@ -1153,6 +1233,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     public void setThemeMode(int mode) {
         Theme.setOverride(mode);
         Theme.saveOverride(this, mode);
+        lastThemeMode = Theme.mode();
         EventCenter.sendEvent(EventConstant.EVENT_THEME_CHANGE);
     }
 
@@ -1400,6 +1481,9 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         AmapMapClient.get().setForeground(true);
         hideOriginalDock();
         applyStatusBarColor();
+        lastThemeMode = Theme.mode();
+        main.removeCallbacks(themeClockTick);
+        main.postDelayed(themeClockTick, 60_000);
         // 原车 GwmVehicle 在 FUNCTION_HVAC_HMI_DISPLAY=2（空调被写入）时读这个键：
         // =2 且非息屏/TOD → 不拉原车空调面板；!=2 → 拉面板（实车 2026-11-11 实证）。
         // 该键会被库存/灵控球动态写 1，必须前台看门狗 + 每次车控写入前断言，不能只写一次。
@@ -1408,6 +1492,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     @Override protected void onPause() {
+        main.removeCallbacks(themeClockTick);
         // 离开桌面（打开应用/全屏地图/息屏）：撤掉地图渲染层，Surface 对象保留，
         // 回前台由 setForeground(true) 重新 remove→add。库存 pause 时同样 removedSurface。
         com.janeluo.launcher.data.HvacWidgetBridge.stopWatchdog();
@@ -1481,5 +1566,13 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     public WallpaperLayer wallpaperLayer() { return wallpaperLayer; }
     public Dock dock() { return dock; }
 
-    private int dockTop() { return Ui.px(720 - DOCK_H); }
+    /**
+     * 内容区底缘 = Dock 顶缘。优先用窗口实际高度：车机 DisplayMetrics 会排除 80px
+     * 系统状态栏，直接减 96 会让编辑层/空调面板也短 80px。首帧前回落到 720 设计稿。
+     */
+    private int dockTop() {
+        int h = dragLayer != null ? dragLayer.getHeight() : 0;
+        if (h <= 0) h = Ui.px(720);
+        return h - Ui.px(DOCK_H);
+    }
 }
