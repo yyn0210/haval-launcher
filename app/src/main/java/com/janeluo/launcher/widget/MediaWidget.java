@@ -23,6 +23,7 @@ import com.janeluo.launcher.util.Ui;
 import com.janeluo.launcher.widget.media.AppIconView;
 import com.janeluo.launcher.widget.media.CoverArtView;
 import com.janeluo.launcher.widget.media.EqBars;
+import com.janeluo.launcher.widget.media.LyricView;
 import com.janeluo.launcher.widget.media.MediaEmptyState;
 import com.janeluo.launcher.widget.media.MediaGlowView;
 import com.janeluo.launcher.widget.media.MediaPalette;
@@ -62,7 +63,8 @@ public class MediaWidget extends WidgetCard {
     private IconView chevron;
     private EqBars eq;
     private AppIconView sourceIcon;
-    private TextView sourceText, title, artist, lyric, curTime, durTime;
+    private TextView sourceText, title, artist, curTime, durTime;
+    private LyricView lyric;
     private View sessionDot;
     private MediaSeekView seek;
     private MediaTransportButton prev, play, next;
@@ -106,11 +108,10 @@ public class MediaWidget extends WidgetCard {
         artist.setMaxLines(1);
         artist.setEllipsize(TextUtils.TruncateAt.END);
 
-        lyric = new TextView(c);
-        Design.body(lyric, m.lyricSize, Theme.inkTertiary());
-        lyric.setMaxLines(1);
-        lyric.setEllipsize(TextUtils.TruncateAt.END);
-        lyric.setMinHeight(Ui.px(18));
+        lyric = new LyricView(c);
+        // 宽卡把当前句放大 2 档并使用 medium 字重：主流播放器的「正在唱」行更醒目；
+        // 2×2 满铺封面留给歌词的高度有限，维持原字号。
+        lyric.setStyle(tile ? m.lyricSize : m.lyricSize + 2f, !tile, !tile);
 
         textGroup = new LinearLayout(c);
         textGroup.setOrientation(LinearLayout.VERTICAL);
@@ -120,10 +121,13 @@ public class MediaWidget extends WidgetCard {
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         alp.topMargin = Ui.px(2);
         textGroup.addView(artist, alp);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        llp.topMargin = Ui.px(2);
-        textGroup.addView(lyric, llp);
+        if (tile) {
+            // 2×2 的文本块是底部对齐的：歌词行必须固定高度，出现/消失时整组文字不再上下跳
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT, Ui.px(m.lyricSize * 1.5f));
+            llp.topMargin = Ui.px(2);
+            textGroup.addView(lyric, llp);
+        }
 
         seek = new MediaSeekView(c);
         seek.setOverlay(tile);
@@ -215,7 +219,13 @@ public class MediaWidget extends WidgetCard {
         tgLp.topMargin = Ui.px(8);
         mid.addView(textGroup, tgLp);
 
-        mid.addView(new View(c), new LinearLayout.LayoutParams(0, 0, 1f));
+        // 歌词井吃掉标题/歌手与进度条之间的全部留白：固定行位，换句不抖，
+        // 当前句靠近进度条，读起来像一条「正在唱」的卡拉 OK 行。
+        LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, 0, 1f);
+        lyricLp.topMargin = Ui.px(6);
+        mid.addView(lyric, lyricLp);
+
         mid.addView(seek, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(m.seekH)));
         mid.addView(timeRow, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(m.timeH)));
         LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(
@@ -401,9 +411,16 @@ public class MediaWidget extends WidgetCard {
         eq.setPlaying(media.playing && !media.buffering && !media.error);
 
         setText(title, media.name);
-        setText(artist, media.singer);
+        // 主流播放器格式：歌手为主，专辑作为副标题的补充（已包含在歌手/歌名里就不重复）
+        String subtitle = media.singer == null ? "" : media.singer.trim();
+        if (!TextUtils.isEmpty(media.album) && !media.album.equals(media.name)
+                && !subtitle.contains(media.album)) {
+            subtitle = subtitle.isEmpty() ? media.album : subtitle + " · " + media.album;
+        }
+        setText(artist, subtitle);
         String lyricText;
         int lyricColor;
+        boolean realLyric = false;
         if (media.error) {
             lyricText = TextUtils.isEmpty(media.errorMessage) ? "播放出错，点按播放键重试" : media.errorMessage;
             lyricColor = tile ? 0xFFFFC46B : Theme.warn();
@@ -412,16 +429,17 @@ public class MediaWidget extends WidgetCard {
             lyricColor = Design.alpha(tint, tile ? 255 : 235);
         } else if (!TextUtils.isEmpty(media.lrcLine)) {
             lyricText = media.lrcLine;
-            lyricColor = tile ? 0xE6FFFFFF : Design.alpha(tint, 225);
-        } else if (!TextUtils.isEmpty(media.album) && !media.album.equals(media.name)) {
-            lyricText = media.album;
-            lyricColor = tile ? 0x99F3F6FB : Theme.inkTertiary();
-        } else {
+            lyricColor = tile ? 0xE6FFFFFF : Design.alpha(tint, 235);
+            realLyric = true;
+        } else if (media.isRadio) {
             lyricText = "";
             lyricColor = tile ? 0x99F3F6FB : Theme.inkTertiary();
+        } else {
+            // 歌词区只放歌词；没有歌词就显示占位，不再把专辑名当第三行（避免与副标题重复）
+            lyricText = "暂无歌词";
+            lyricColor = tile ? 0x99F3F6FB : Theme.inkTertiary();
         }
-        setText(lyric, lyricText);
-        lyric.setTextColor(lyricColor);
+        lyric.setLine(lyricText, lyricColor, realLyric);
 
         String key = media.coverKey + "|" + media.name;
         if (lastTrackKey.isEmpty()) {
@@ -533,6 +551,9 @@ public class MediaWidget extends WidgetCard {
         applyColors();
         render();
     }
+
+    /** 2×2 档封面满铺整卡，底板描边会被盖住：交给 foreground 收边。 */
+    @Override protected boolean bleedsSurface() { return tile; }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();

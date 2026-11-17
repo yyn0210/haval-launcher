@@ -438,6 +438,9 @@ public class WeatherWidget extends WidgetCard {
 
     @Override protected void onRetry() { DataHub.get().weather().refresh(); }
 
+    /** 天空底铺满整卡，底板描边会被盖住：交给 foreground 收边。 */
+    @Override protected boolean bleedsSurface() { return true; }
+
     /** 三日预报的一列：日期 / 图形 / 温度区间。 */
     private static final class DayColumn {
         final LinearLayout root;

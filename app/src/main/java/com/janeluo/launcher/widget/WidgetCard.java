@@ -2,17 +2,12 @@ package com.janeluo.launcher.widget;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.graphics.Paint;
-import android.graphics.LinearGradient;
-import android.graphics.RectF;
-import android.graphics.Shader;
 
 import com.janeluo.launcher.R;
 import com.janeluo.launcher.data.DataHub;
@@ -23,6 +18,7 @@ import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.SurfaceDrawable;
+import com.janeluo.launcher.util.SurfaceRimDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
@@ -300,8 +296,11 @@ public abstract class WidgetCard extends FrameLayout implements EventCenter.Even
         demoBadge.setVisibility(GONE);
         addView(demoBadge, bp);
 
-        if (drawsSurface()) addView(new BorderOverlay(c), new LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        if (drawsSurface() && bleedsSurface()) {
+            // 满铺内容（地图/封面/天空底）会盖住底板描边：用 foreground 收一圈边。
+            // 普通卡不叠加：SurfaceDrawable 自己已经画了发丝边 + 顶部高光。
+            setForeground(new SurfaceRimDrawable(surfaceRadius()));
+        }
 
         applyCardBg();
     }
@@ -367,6 +366,12 @@ public abstract class WidgetCard extends FrameLayout implements EventCenter.Even
 
     /** 是否绘制卡片底板；状态轨等「无框」组件返回 false。 */
     protected boolean drawsSurface() { return true; }
+
+    /**
+     * 内容是否满铺到卡片边缘、把底板描边盖住（地图 / 满铺封面 / 天空底）。
+     * 返回 true 时用 foreground 补一圈发丝边，避免为了收边再加一个满屏子 View。
+     */
+    protected boolean bleedsSurface() { return false; }
 
     /** 点按是否做整卡缩放；顶部仪表带等常驻 chrome 可关闭。 */
     protected boolean pressFeedback() { return true; }
@@ -455,37 +460,6 @@ public abstract class WidgetCard extends FrameLayout implements EventCenter.Even
         stateTitle.setTextColor(Theme.inkSecondary());
         stateIcon.color(Theme.inkTertiary());
         stateAction.setTextColor(Theme.inkTertiary());
-    }
-
-    /** 覆盖在所有内容之上的发丝边 + 顶部高光（地图/封面满铺时仍保留玻璃轮廓）。 */
-    private final class BorderOverlay extends View {
-        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint hi = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-
-        BorderOverlay(Context c) {
-            super(c);
-            setClickable(false);
-            setFocusable(false);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            float ins = Math.max(0.5f, Ui.px(0.5f));
-            rect.set(ins, ins, getWidth() - ins, getHeight() - ins);
-            float rad = Math.max(0f, surfaceRadius() - ins);
-            stroke.setStyle(Paint.Style.STROKE);
-            stroke.setStrokeWidth(Math.max(1f, Ui.px(1f)));
-            stroke.setColor(Theme.surfaceBorder());
-            canvas.drawRoundRect(rect, rad, rad, stroke);
-            hi.setStrokeWidth(Math.max(1f, Ui.px(1f)));
-            hi.setShader(new LinearGradient(rect.left, 0, rect.right, 0,
-                    new int[]{Design.alpha(Theme.surfaceHighlight(), 20),
-                            Design.alpha(Theme.surfaceHighlight(), 210),
-                            Design.alpha(Theme.surfaceHighlight(), 40)},
-                    new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawLine(rect.left + rad * 0.5f, rect.top + hi.getStrokeWidth() / 2f,
-                    rect.right - rad * 0.5f, rect.top + hi.getStrokeWidth() / 2f, hi);
-        }
     }
 
     /** 兼容旧代码的圆角描边底（快捷方式卡/拖拽虚影等）。 */

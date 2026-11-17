@@ -732,6 +732,9 @@ public class NaviWidget extends WidgetCard {
 
     @Override protected int surfaceLevel() { return Theme.LEVEL_HERO; }
 
+    /** 地图纹理铺满卡片，底板描边被盖住：交给 foreground 收边。 */
+    @Override protected boolean bleedsSurface() { return true; }
+
     private void render() {
         NaviState n = DataHub.get().navi;
         showContent();
