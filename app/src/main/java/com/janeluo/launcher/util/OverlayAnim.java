@@ -8,6 +8,11 @@ import android.view.View;
  * 设置菜单等小面板只用淡入，避免整块遮罩跟着位移。
  */
 public final class OverlayAnim {
+    /** 浮层自定义退场（控制中心等需要「面板上滑 + 遮罩淡出」而非整体位移）。 */
+    public interface Transition {
+        void animateOut(Runnable end);
+    }
+
     public static void in(View v) {
         if (v == null) return;
         v.setAlpha(0f);

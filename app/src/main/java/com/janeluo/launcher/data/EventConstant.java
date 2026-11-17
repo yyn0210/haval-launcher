@@ -50,6 +50,7 @@ public final class EventConstant {
     public static final int VEHICLE_HVAC = 2011;
     public static final int VEHICLE_POWER_STATE = 2038;
     public static final int EVENT_OFFROAD_STATE = 2050;     // 越野数据（姿态/海拔/模式/扭矩）
+    public static final int EVENT_VEHICLE_SETTING = 2051;   // 车辆设置（方向盘力度/驾驶模式/座椅记忆）
 
     // ---- 系统杂项 ----
     public static final int EVENT_WALLPAPER = 420;

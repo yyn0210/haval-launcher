@@ -38,6 +38,10 @@ public final class LocalStats {
             {"edit_enter", "编辑桌面"},
             {"layout_preset", "布局预设"},
             {"gallery_add", "画廊 · 添加组件"},
+            {"cc_quick", "控制中心 · 快捷开关"},
+            {"cc_driving_mode", "控制中心 · 驾驶模式"},
+            {"cc_eps_steering", "控制中心 · 方向盘力度"},
+            {"cc_seat_memory", "控制中心 · 座椅记忆"},
     };
 
     private static SharedPreferences sp(Context c) {

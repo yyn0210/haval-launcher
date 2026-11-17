@@ -118,4 +118,78 @@
     <string name="size_large">大卡 6×2</string>
     <string name="size_large_tall">大卡 6×4</string>
     <string name="size_wide">宽条 12×1</string>
+
+    <!-- 控制中心（下拉通知栏） -->
+    <string name="cc_title">控制中心</string>
+    <string name="cc_subtitle">声音 · 显示 · 车辆</string>
+    <string name="cc_section_quick">快捷开关</string>
+    <string name="cc_section_entries">快捷入口</string>
+    <string name="cc_section_display">声音与显示</string>
+    <string name="cc_section_vehicle">车辆控制</string>
+    <string name="cc_brightness">亮度</string>
+    <string name="cc_volume">音量</string>
+    <string name="cc_mute">静音</string>
+    <string name="cc_bt">蓝牙</string>
+    <string name="cc_wifi">Wi-Fi</string>
+    <string name="cc_theme">桌面主题</string>
+    <string name="cc_wallpaper">更换壁纸</string>
+    <string name="cc_edit">编辑桌面</string>
+    <string name="cc_settings">桌面设置</string>
+    <string name="cc_apps">全部应用</string>
+    <string name="cc_state_on">已开启</string>
+    <string name="cc_state_off">已关闭</string>
+    <string name="cc_state_connected">已连接</string>
+    <string name="cc_state_muted">已静音</string>
+    <string name="cc_theme_auto">自动</string>
+    <string name="cc_theme_light">浅色</string>
+    <string name="cc_theme_dark">深色</string>
+    <string name="cc_brightness_fallback">系统限制：亮度仅本桌面生效</string>
+    <string name="cc_unavailable">暂不可用</string>
+    <string name="cc_writing">写入中…</string>
+    <string name="cc_demo">演示</string>
+    <string name="cc_vehicle_unavailable">车辆数据未连接</string>
+    <string name="cc_range">续航</string>
+    <string name="cc_gear">档位</string>
+
+    <string name="cc_driving_mode">驾驶模式</string>
+    <string name="cc_driving_mode_current">当前：%1$s</string>
+    <string name="cc_driving_standard">标准</string>
+    <string name="cc_driving_sport">运动</string>
+    <string name="cc_driving_economic">经济</string>
+    <string name="cc_driving_mode_done">驾驶模式：%1$s</string>
+
+    <string name="cc_eps">方向盘力度</string>
+    <string name="cc_eps_current">当前：%1$s</string>
+    <string name="cc_eps_light">轻便</string>
+    <string name="cc_eps_comfort">舒适</string>
+    <string name="cc_eps_sport">运动</string>
+    <string name="cc_eps_unavailable">转向助力不可用</string>
+    <string name="cc_eps_done">方向盘力度：%1$s</string>
+
+    <string name="cc_seat_memory">座椅记忆</string>
+    <string name="cc_seat_memory_driver">主驾</string>
+    <string name="cc_seat_memory_current">当前</string>
+    <string name="cc_weather">天气</string>
+    <string name="cc_vehicle_setting_unavailable">车辆设置服务未连接</string>
+    <string name="cc_seat_memory_slot">位置 %1$d</string>
+    <string name="cc_seat_memory_recall">切换</string>
+    <string name="cc_seat_memory_save">保存</string>
+    <string name="cc_seat_memory_unavailable">本车不支持座椅记忆</string>
+    <string name="cc_seat_save_title">保存座椅记忆</string>
+    <string name="cc_seat_save_msg">将当前主驾座椅位置保存到「位置 %1$d」？原有记忆会被覆盖。</string>
+    <string name="cc_seat_save_ok">保存</string>
+
+    <string name="cc_cd_close">关闭控制中心</string>
+    <string name="cc_cd_settings">打开桌面设置</string>
+
+    <string name="toast_vehicle_setting_unavailable">车辆设置服务未连接，操作未生效</string>
+    <string name="toast_vehicle_setting_failed">车辆设置操作未生效</string>
+    <string name="toast_driving_mode_timeout">驾驶模式切换未生效，请停车后重试</string>
+    <string name="toast_eps_timeout">方向盘力度切换未生效</string>
+    <!-- 座椅动作慢、部分车不回显结果：超时只提示指令已下发，不误报失败 -->
+    <string name="toast_chair_save_sent">座椅记忆保存指令已下发</string>
+    <string name="toast_chair_recall_sent">座椅记忆切换指令已下发</string>
+    <string name="toast_chair_saved">座椅记忆 %1$d 已保存</string>
+    <string name="toast_chair_save_failed">座椅记忆 %1$d 保存失败</string>
+    <string name="toast_chair_recalled">已切换到座椅记忆 %1$d</string>
 </resources>

@@ -10,6 +10,8 @@
     <!-- Aptiv 车辆 function 通道（越野/胎压/驾驶模式；platform 签名满足 signature 级） -->
     <uses-permission android:name="android.car.permission.CAR_VENDOR_EXTENSION" />
     <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
+    <!-- 控制中心音量：CarAudioManager 音量组（VG_MEDIA），与库存 VehicleV3Actor 同源 -->
+    <uses-permission android:name="android.car.permission.CAR_CONTROL_AUDIO_VOLUME" />
     <!-- 车灯/夜间传感器与车速属性（自动深浅色 / 驾驶锁） -->
     <uses-permission android:name="android.car.permission.CAR_EXTERIOR_ENVIRONMENT" />
     <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />

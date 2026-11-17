@@ -33,6 +33,7 @@ import com.janeluo.launcher.util.OverlayAnim;
 import com.janeluo.launcher.util.SurfaceDrawable;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
+import com.janeluo.launcher.ui.control.ControlCenterView;
 import com.janeluo.launcher.ui.edit.CardEditChrome;
 import com.janeluo.launcher.ui.edit.DragController;
 import com.janeluo.launcher.ui.edit.EditModeController;
@@ -1252,9 +1253,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.TOP);
-        lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
+        // 全屏承载：scrim 要覆盖贴顶的状态轨；入场由视图自己播（遮罩淡入 + 面板下滑）
         dragLayer.addView(currentOverlay, lp);
-        OverlayAnim.in(currentOverlay);
     }
 
     /**
@@ -1310,7 +1310,10 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         if (currentOverlay != null && currentOverlay != editOverlayView) {
             final View v = currentOverlay;
             currentOverlay = null;
-            if (animate) {
+            if (animate && v instanceof OverlayAnim.Transition) {
+                ((OverlayAnim.Transition) v).animateOut(
+                        () -> { if (v.getParent() == dragLayer) dragLayer.removeView(v); });
+            } else if (animate) {
                 OverlayAnim.out(v, () -> { if (v.getParent() == dragLayer) dragLayer.removeView(v); });
             } else if (v.getParent() == dragLayer) {
                 dragLayer.removeView(v);

@@ -25,6 +25,7 @@ public final class DataHub {
     public final OffroadState offroad = new OffroadState();
     public final HvacState hvac = new HvacState();
     public final ConnectivityState connectivity = new ConnectivityState();
+    public final VehicleSettingState vehicleSetting = new VehicleSettingState();
 
     private Context mApp;
     private SharedPreferences mSp;
@@ -36,6 +37,7 @@ public final class DataHub {
     private HvacBridge mHvacBridge;
     private SysBridge mSysBridge;
     private ConnectivityBridge mConnectivityBridge;
+    private VehicleSettingBridge mVehicleSettingBridge;
     private volatile boolean mAdapterConnected;
     private Boolean mLastDemoActive;
 
@@ -69,6 +71,7 @@ public final class DataHub {
         mWeatherBridge = new WeatherBridge(mApp);
         mNaviBridge = new NaviBridge(mApp);
         mConnectivityBridge = new ConnectivityBridge(mApp);
+        mVehicleSettingBridge = new VehicleSettingBridge(mApp);
 
         AptivFunctionClient.get().attach(mApp);
         AptivFunctionClient.get().setAvailabilityListener(this::applySourceMode);
@@ -81,6 +84,7 @@ public final class DataHub {
         mWeatherBridge.start();
         mNaviBridge.start();
         mConnectivityBridge.start();
+        mVehicleSettingBridge.start();
         applySourceMode();
         EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE);
     }
@@ -123,11 +127,13 @@ public final class DataHub {
             vehicle.reset();
             offroad.reset();
             hvac.reset();
+            vehicleSetting.reset();
             EventCenter.sendEvent(EventConstant.MEDIA_INFO);
             EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE);
             EventCenter.sendEvent(EventConstant.WEATHER_INFO);
             EventCenter.sendEvent(EventConstant.VEHICLE_CAR_STATE);
             EventCenter.sendEvent(EventConstant.EVENT_OFFROAD_STATE, offroad);
+            EventCenter.sendEvent(EventConstant.EVENT_VEHICLE_SETTING, vehicleSetting);
         }
         mVehicleBridge.setDemo(demo);
         mOffroadBridge.setDemo(demo);
@@ -135,6 +141,7 @@ public final class DataHub {
         mMediaBridge.setDemo(demo);
         mWeatherBridge.setDemo(demo);
         mNaviBridge.setDemo(demo);
+        mVehicleSettingBridge.setDemo(demo);
         if (!demo) {
             // 真实源：主动补拉初值（adapter 重连不补初值；Aptiv 只在变化时回调）
             mVehicleBridge.refresh();
@@ -154,6 +161,7 @@ public final class DataHub {
     public HvacBridge hvac() { return mHvacBridge; }
     public SysBridge sys() { return mSysBridge; }
     public ConnectivityBridge connectivity() { return mConnectivityBridge; }
+    public VehicleSettingBridge vehicleSetting() { return mVehicleSettingBridge; }
     public Context appContext() { return mApp; }
 
     /** 驾驶安全锁：车速 > 5km/h（无车机数据时由演示数据或 0 判定） */

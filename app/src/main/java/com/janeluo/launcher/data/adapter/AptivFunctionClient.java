@@ -17,7 +17,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * AptivCarSettingFunction 只读轮询客户端（胎压/越野 function）。
+ * AptivCarSettingFunction 轮询 + 写通道客户端（胎压/越野/车辆设置 function）。
+ *
+ * 读路径为 2s 轮询；写路径（方向盘力度 58 / 驾驶模式 57 / 座椅记忆 155）
+ * 与库存 VehicleV3ActorSetting 同源：setSettingFunctionValue(id, value)。
+ * 写入后仍以轮询回读为准，UI 不得用写入值直接覆盖真实状态。
  *
  * 实车探针结论（2026-11-05，哈弗 H6）：
  *  - 函数值/状态可读，但整车不会主动上报这些 function（注册回调后无事件）；
@@ -79,6 +83,11 @@ public final class AptivFunctionClient {
         void onPowertrain(float torqueNm, float torquePct, int rpm);
     }
 
+    /** 写入结果（主线程）；ok=false 表示设置函数通道未就绪或 SDK 下发失败。 */
+    public interface WriteCallback {
+        void onResult(boolean ok);
+    }
+
     public static final int STATE_NORMAL = 64;          // FUNCTION_STATE_NORMAL
     public static final int STATE_NOT_ACCESSIBLE = 16;  // STATE_NOT_ACCESSIBLE
     public static final int STATE_NOT_EXIST = 0;        // STATE_NOT_EXIST
@@ -89,6 +98,22 @@ public final class AptivFunctionClient {
     public static final int F_OFFROAD_SETTINGS = 8;
     public static final int F_DRIVING_MODE_DIS = 57;
     public static final int F_DRIVING_MODE_ESP = 59;
+
+    /** 车辆设置 function id（与库存 VehicleV3ActorSetting 同源） */
+    public static final int F_DRIVING_MODE = 57;               // 0 标准 / 1 运动 / 6 经济
+    public static final int F_EPS_STEERING_MODE = 58;          // 0 舒适 / 1 运动 / 2 轻便
+    public static final int F_CHAIR_MEMORY_POSITION = 155;     // 1/2/3 保存，4/5/6 切换
+    public static final int F_CHAIR_MEMORY_RESULT = 156;       // 1/3/5 成功，2/4/6 失败
+    public static final int F_CHAIR_MEMORY_STATUS = 157;       // int[]，当前实现不解析
+
+    // EPS 方向盘力度（AptivCarSettingFunction.EPS_STEERING_MODE_*）
+    public static final int EPS_COMFORT = 0;
+    public static final int EPS_SPORT = 1;
+    public static final int EPS_LIGHT = 2;
+
+    // 座椅记忆动作（AptivCarSettingFunction.CHAIR_MEMORY_POSITION_*）
+    public static final int CHAIR_SET_1 = 1, CHAIR_SET_2 = 2, CHAIR_SET_3 = 3;
+    public static final int CHAIR_RECALL_1 = 4, CHAIR_RECALL_2 = 5, CHAIR_RECALL_3 = 6;
     public static final int F_TIRE_FL = 160, F_TIRE_FR = 161, F_TIRE_RL = 162, F_TIRE_RR = 163;
     public static final int F_TEMP_FL = 164, F_TEMP_FR = 165, F_TEMP_RL = 166, F_TEMP_RR = 167;
     public static final int F_TIRE_PRESSURE_UNIT = 184;
@@ -182,6 +207,9 @@ public final class AptivFunctionClient {
     private Object settingFunction; // 隔离 aptiv 类型引用，避免类加载期链接失败
     private Object propertyManager; // CarPropertyManager：车速原始 float（0x11600207）
     private Object variable;        // AptivCarVariable：档位/总里程（库存 VehicleV3ActorSpeed 同源）
+    private Object carAudio;        // AptivCarAudio：CarAudioManager 音量组（库存 VehicleV3Actor 同源）
+    private Object androidCarClient, aptivCarClient; // 构建 AptivCarAudio 用（音量组晚于 client 就绪时重建）
+    private long lastCarAudioTryMs;
     private HandlerThread workerThread;
     private Handler worker;
     private volatile boolean available;
@@ -295,6 +323,138 @@ public final class AptivFunctionClient {
                     } catch (Throwable ignored) {}
                 }
             });
+        }
+    }
+
+    /**
+     * 写设置函数（主线程回调）。只有 setting function 通路就绪时才下发；
+     * 不直接改本地缓存，等下一轮 2s 轮询回读后再由 listener 推送真实值。
+     */
+    public void setFunction(final int id, final int value, final WriteCallback cb) {
+        final Handler w = worker;
+        final Object fn = settingFunction;
+        if (!available || w == null || fn == null) {
+            if (cb != null) main.post(() -> cb.onResult(false));
+            return;
+        }
+        w.post(() -> {
+            boolean ok = false;
+            try {
+                ((aptiv.support.car.AptivCarSettingFunction) fn)
+                        .setSettingFunctionValue(id, value);
+                ok = true;
+                L.i("aptiv setting fn " + id + " -> " + value);
+            } catch (Throwable t) {
+                L.w("aptiv setting fn " + id + " write failed: " + t);
+            }
+            final boolean r = ok;
+            main.post(() -> { if (cb != null) cb.onResult(r); });
+        });
+    }
+
+    /** 最近一次轮询值；未读到时返回 {@link Integer#MIN_VALUE}。 */
+    public int lastValueOf(int id) {
+        Integer v = lastValue.get(id);
+        return v == null ? Integer.MIN_VALUE : v;
+    }
+
+    /** 最近一次 packed 状态（state&lt;&lt;4 | reason）；未读到时返回 {@link Integer#MIN_VALUE}。 */
+    public int lastStateOf(int id) {
+        Integer s = lastState.get(id);
+        return s == null ? Integer.MIN_VALUE : s;
+    }
+
+    // ---------------- 音量组（CarAudioManager） ----------------
+    //
+    // 实车 v3aptiv 的音量由 CarAudioService 的音量组管理：库存 VehicleV3Actor
+    // getGroupVolume/setGroupVolume → AptivCarAudio → CarAudioManager.setGroupVolume。
+    // 普通 AudioManager.setStreamVolume(STREAM_MUSIC) 改的是软件流音量，功放不跟随，
+    // 所以控制中心必须走这里；无 aptiv / 无 CarAudioManager 时由调用方回退。
+
+    /** 音量组（VG_MEDIA）是否可用。 */
+    public boolean carVolumeAvailable() {
+        if (!available) return false;
+        if (carAudio == null) {
+            // CarAudioManager 可能比 setting function 晚就绪：低频重试，别把音量永久锁死在流音量
+            long now = SystemClock.uptimeMillis();
+            if (now - lastCarAudioTryMs < 15000) return false;
+            lastCarAudioTryMs = now;
+            if (!buildCarAudio()) return false;
+        }
+        int max = carVolumeMax();
+        int min = carVolumeMin();
+        if (max > 0 && max > min) return true;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastCarAudioTryMs >= 15000) {
+            lastCarAudioTryMs = now;
+            buildCarAudio();
+        }
+        return false;
+    }
+
+    private boolean buildCarAudio() {
+        Object and = androidCarClient, apt = aptivCarClient;
+        if (and == null || apt == null) return false;
+        try {
+            carAudio = new aptiv.support.car.AptivCarAudio(
+                    (aptiv.support.car.AndroidCarClient) and,
+                    (aptiv.support.car.AptivCarClient) apt);
+            L.i("AptivCarAudio ready");
+            return true;
+        } catch (Throwable t) {
+            L.w("AptivCarAudio init failed: " + t);
+            return false;
+        }
+    }
+
+    public int carVolumeMax() {
+        Object a = carAudio;
+        if (a == null) return -1;
+        try {
+            return ((aptiv.support.car.AptivCarAudio) a)
+                    .getGroupMaxVolume(aptiv.support.car.AptivCarAudio.VolumeGroup.VG_MEDIA);
+        } catch (Throwable t) {
+            L.w("car volume max failed: " + t);
+            return -1;
+        }
+    }
+
+    public int carVolumeMin() {
+        Object a = carAudio;
+        if (a == null) return -1;
+        try {
+            return ((aptiv.support.car.AptivCarAudio) a)
+                    .getGroupMinVolume(aptiv.support.car.AptivCarAudio.VolumeGroup.VG_MEDIA);
+        } catch (Throwable t) {
+            L.w("car volume min failed: " + t);
+            return -1;
+        }
+    }
+
+    /** 当前媒体音量索引；失败返回 {@link Integer#MIN_VALUE}。 */
+    public int carVolumeIndex() {
+        Object a = carAudio;
+        if (a == null) return Integer.MIN_VALUE;
+        try {
+            return ((aptiv.support.car.AptivCarAudio) a)
+                    .getGroupVolume(aptiv.support.car.AptivCarAudio.VolumeGroup.VG_MEDIA);
+        } catch (Throwable t) {
+            L.w("car volume read failed: " + t);
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    /** 写入媒体音量索引；失败返回 false（权限/未连接）。 */
+    public boolean setCarVolumeIndex(int index) {
+        Object a = carAudio;
+        if (a == null) return false;
+        try {
+            ((aptiv.support.car.AptivCarAudio) a)
+                    .setGroupVolume(aptiv.support.car.AptivCarAudio.VolumeGroup.VG_MEDIA, index);
+            return true;
+        } catch (Throwable t) {
+            L.w("car volume write failed: " + t);
+            return false;
         }
     }
 
@@ -910,6 +1070,11 @@ public final class AptivFunctionClient {
                 } catch (Throwable t) {
                     L.w("AptivCarVariable init failed: " + t);
                 }
+            }
+            if (carAudio == null) {
+                androidCarClient = and;
+                aptivCarClient = apt;
+                buildCarAudio();
             }
             available = true;
             L.i("AptivCarSettingFunction ready, functions=" + snapshot.length);
