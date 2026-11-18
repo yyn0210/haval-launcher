@@ -1,0 +1,82 @@
+package com.janeluo.launcher.ui.voice;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.os.SystemClock;
+import android.view.View;
+
+import com.janeluo.launcher.util.Ui;
+
+/**
+ * 卡内矢量图标（Spec §9）：关闭按钮与"AI 生成中"的转圈。
+ *
+ * 复制/点赞/点踩用文字按钮（16px），在车机上比 24px 图标更易读，
+ * 也避免 emoji 在 API 28 上的字体差异。
+ */
+@SuppressLint("ViewConstructor")
+public final class VoiceIconButton extends View {
+    public static final int CLOSE = 1;
+    public static final int SPINNER = 2;
+
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF arc = new RectF();
+    private final int type;
+    private long startMs = SystemClock.elapsedRealtime();
+
+    public VoiceIconButton(Context c, int type, int sizePx) {
+        super(c);
+        this.type = type;
+        setLayerType(LAYER_TYPE_HARDWARE, null);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        setMinimumWidth(sizePx);
+        setMinimumHeight(sizePx);
+        if (type == CLOSE) {
+            setClickable(true);
+            setBackground(null);
+        }
+    }
+
+    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        setMeasuredDimension(getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
+    }
+
+    @Override protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        float w = getWidth();
+        float h = getHeight();
+        float s = Math.min(w, h) / 24f;
+        c.save();
+        c.scale(s, s);
+        if (type == CLOSE) {
+            // 半透明圆形底 + 细 X：与参考图左上角的关闭钮一致（深浅主题各自配色）
+            boolean dark = com.janeluo.launcher.util.Theme.isDark();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(dark ? 0x2EFFFFFF : 0x12000000);
+            c.drawCircle(12, 12, 11.5f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.6f);
+            paint.setColor(dark ? 0xD9FFFFFF : 0x99000000);
+            c.drawLine(8.5f, 8.5f, 15.5f, 15.5f, paint);
+            c.drawLine(15.5f, 8.5f, 8.5f, 15.5f, paint);
+        } else {
+            float t = (SystemClock.elapsedRealtime() - startMs) / 1000f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f);
+            paint.setColor(0x40000000);
+            arc.set(4, 4, 20, 20);
+            c.drawArc(arc, 0, 360, false, paint);
+            paint.setColor(0xF0000000);
+            c.drawArc(arc, -90 + t * 320, 100, false, paint);
+            postInvalidateOnAnimation();
+        }
+        c.restore();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        invalidate();
+    }
+}

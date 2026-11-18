@@ -35,6 +35,11 @@ public class DockReceiver extends BroadcastReceiver {
                     EventCenter.sendEvent(429, action);
                 }
                 break;
+            case "com.gwm.voice.action.DOCK_CLICK":
+            case "com.android.systemui.intent.action.DOCK_CLICK":
+                // 语音助手唤醒通道①：原车 Dock / 系统 UI 语音按钮
+                handleDockClick(context, intent);
+                break;
             case "com.gwm.dynamiclauncher.action.INSTALL_SHORTCUT":
             case "com.android.launcher.action.INSTALL_SHORTCUT":
                 handleInstallShortcut(context, intent);
@@ -48,6 +53,21 @@ public class DockReceiver extends BroadcastReceiver {
                 EventCenter.sendEvent(EVENT_USB_REFRESH, null);
                 break;
             default: break;
+        }
+    }
+
+    /** 语音入口广播：转给语音助手（通道①），并把 icon_type 记进诊断。 */
+    private void handleDockClick(Context ctx, Intent intent) {
+        try {
+            com.janeluo.launcher.voice.VoiceAssistant va =
+                    com.janeluo.launcher.voice.VoiceAssistant.get();
+            va.init(ctx);
+            va.start();
+            String iconType = intent.getStringExtra("icon_type");
+            if (iconType == null) iconType = intent.getStringExtra("iconType");
+            va.wakeFromDock(intent.getAction(), iconType);
+        } catch (Throwable t) {
+            L.e("dock click -> voice", t);
         }
     }
 

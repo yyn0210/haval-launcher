@@ -164,6 +164,9 @@ public class SettingsMenu extends LinearLayout
             home.showProbe();
         });
         addDivider();
+        // 语音助手：总开关 / 六条唤醒通道 / 唤醒词 / 后端 / 播报 / 诊断
+        row(Icons.MIC, "语音助手", chevron(), v -> home.showVoiceSettings());
+        addDivider();
         row(Icons.INFO, home.getString(R.string.menu_about), chevron(), v -> showAbout());
 
         setMinimumWidth(Ui.px(380));

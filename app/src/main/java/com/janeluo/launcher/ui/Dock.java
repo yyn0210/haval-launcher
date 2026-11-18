@@ -34,6 +34,7 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
 
     private final HvacQuickBar hvacBar;
     private final PageIndicator indicator;
+    private View voiceItem;
     private final java.util.List<IconView> icons = new java.util.ArrayList<>();
     private final java.util.List<TextView> labels = new java.util.ArrayList<>();
 
@@ -52,7 +53,11 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
         alp.bottomMargin = Ui.px(12);
         addView(appIsland, alp);
 
-        // 主流座舱底部固定核心入口：主页 / 导航 / 音乐 / 应用 / 设置；语音按用户要求移除。
+        // 主流座舱底部固定核心入口：语音 / 主页 / 导航 / 音乐 / 应用 / 设置。
+        // 语音入口可在「语音助手设置 → 屏幕入口」关闭（只隐藏入口，不影响方向盘与语音唤醒）。
+        voiceItem = item(c, Icons.MIC, "语音", "dock_voice",
+                v -> com.janeluo.launcher.voice.VoiceAssistant.get().wakeFromScreen());
+        appIsland.addView(voiceItem);
         appIsland.addView(item(c, Icons.HOME, "主页", "dock_home", v -> home.goHome()));
         appIsland.addView(item(c, Icons.NAV, "导航", "dock_nav", v -> home.openNavi()));
         appIsland.addView(item(c, Icons.MUSIC, "音乐", "dock_music", v -> home.openMusic()));
@@ -153,4 +158,11 @@ public class Dock extends FrameLayout implements EventCenter.EventInterface {
     }
 
     public HvacQuickBar hvacBar() { return hvacBar; }
+
+    /** 屏幕入口开关变化后刷新语音按钮可见性（设置页/回前台时调用）。 */
+    public void refreshVoiceEntry() {
+        if (voiceItem == null) return;
+        boolean on = new com.janeluo.launcher.voice.VoiceConfig(getContext()).screenEntry();
+        voiceItem.setVisibility(on ? VISIBLE : GONE);
+    }
 }

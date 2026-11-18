@@ -1,0 +1,244 @@
+package com.janeluo.launcher.voice.tts;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import com.janeluo.launcher.voice.VoiceProbe;
+import com.janeluo.launcher.voice.audio.AudioFocusHelper;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 播报调度：句级切分 + 排队 + 三级引擎降级 + 打断（A7）。
+ *
+ * 切句用 {@code 。！？；!?;\n}；同时把超长句在逗号处二次切分，保证首句尽快出声
+ * （LLM 流式输出时，第一个分句一完成就开始播，不必等整段回答）。
+ *
+ * 引擎顺序：讯飞 → GWM → 系统默认；单个引擎报错只影响当前句，换下一个引擎重试；
+ * 三者都不可用时通知调用方降级为纯文字气泡。
+ */
+public final class TtsPlayer {
+    public interface Listener {
+        void onSpeakStart(String sentence);
+        void onAllDone();
+        /** 全部引擎不可用（调用方应只显示文字）。 */
+        void onUnavailable(String reason);
+    }
+
+    private static final long READY_WAIT_MS = 1600L;
+    private static final int MAX_SENTENCE_CHARS = 42;
+
+    private final AudioFocusHelper focus;
+    private final List<TtsEngine> engines = new ArrayList<>();
+    private final ArrayDeque<String> queue = new ArrayDeque<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private Listener listener;
+    private volatile boolean speaking;
+    private boolean textOnly;
+    private boolean stopped;
+    /** 有句子因所有引擎失败被跳过（播报不完整，需要提示用户）。 */
+    private boolean degraded;
+    private long initAt;
+    private int consumed;
+    private float rate = 1.0f;
+
+    public TtsPlayer(Context c, AudioFocusHelper focusHelper, float rate) {
+        focus = focusHelper;
+        this.rate = rate;
+        engines.add(new IflytekTtsEngine(c));
+        engines.add(new GwmTtsEngine(c));
+        engines.add(new SystemTtsEngine());
+    }
+
+    public void setListener(Listener l) { listener = l; }
+
+    public void setRate(float r) {
+        rate = r;
+        for (TtsEngine e : engines) {
+            if (e instanceof SystemTtsEngine) ((SystemTtsEngine) e).setRate(r);
+        }
+    }
+
+    public void init(Context c) {
+        initAt = SystemClock.elapsedRealtime();
+        for (TtsEngine e : engines) e.init(c);
+    }
+
+    public void release() {
+        for (TtsEngine e : engines) e.release();
+    }
+
+    /** 是否有可用引擎（诊断/降级提示用）。 */
+    public boolean anyReady() {
+        for (TtsEngine e : engines) if (e.ready()) return true;
+        return false;
+    }
+
+    public String engineSummary() {
+        StringBuilder sb = new StringBuilder();
+        for (TtsEngine e : engines) {
+            if (sb.length() > 0) sb.append('/');
+            sb.append(e.name()).append(e.ready() ? "✓" : "×");
+        }
+        return sb.toString();
+    }
+
+    /** 喂入"累计"的回答文本；只播新增的完整句子（幂等，可反复调用）。 */
+    public void feed(String accumulated) {
+        if (accumulated == null) return;
+        if (textOnly) { consumed = accumulated.length(); return; }
+        int len = accumulated.length();
+        while (consumed < len) {
+            int end = findSentenceEnd(accumulated, consumed);
+            if (end < 0) return;
+            String s = accumulated.substring(consumed, end + 1).trim();
+            consumed = end + 1;
+            enqueue(s);
+        }
+    }
+
+    /** 回答结束：把剩余文本作为最后一句。 */
+    public void finish(String accumulated) {
+        if (textOnly) { finishTextOnly(); return; }
+        if (accumulated != null) {
+            if (accumulated.length() > consumed) {
+                enqueue(accumulated.substring(consumed).trim());
+                consumed = accumulated.length();
+            }
+        }
+        if (!speaking && queue.isEmpty()) notifyDone();
+    }
+
+    public void stop() {
+        stopped = true;
+        queue.clear();
+        for (TtsEngine e : engines) e.stop();
+        speaking = false;
+        focus.releaseTtsFocus();
+        VoiceProbe.log("TTS", "已打断");
+    }
+
+    public void reset() {
+        stopped = false;
+        textOnly = false;
+        degraded = false;
+        consumed = 0;
+        queue.clear();
+    }
+
+    // ---------------- 内部 ----------------
+    private void enqueue(String s) {
+        if (s == null) return;
+        String clean = s.replace("\n", " ").trim();
+        if (clean.isEmpty()) return;
+        while (clean.length() > MAX_SENTENCE_CHARS) {
+            int cut = Math.max(clean.lastIndexOf('，', MAX_SENTENCE_CHARS),
+                    clean.lastIndexOf(',', MAX_SENTENCE_CHARS));
+            if (cut <= 4) cut = MAX_SENTENCE_CHARS - 1;
+            queue.addLast(clean.substring(0, cut + 1));
+            clean = clean.substring(cut + 1).trim();
+        }
+        if (!clean.isEmpty()) queue.addLast(clean);
+        pump();
+    }
+
+    /** 找句末位置（支持中英文标点）。 */
+    private static int findSentenceEnd(String text, int from) {
+        for (int i = from; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '；' || c == '!' || c == '?'
+                    || c == ';' || c == '\n') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void pump() {
+        if (stopped || speaking || queue.isEmpty()) return;
+        final String sentence = queue.pollFirst();
+        final List<TtsEngine> candidates = readyEngines();
+        if (candidates.isEmpty()) {
+            // 引擎可能还在初始化：等一小会儿，超时则整段降级为文字
+            if (SystemClock.elapsedRealtime() - initAt < READY_WAIT_MS) {
+                main.postDelayed(this::pump, 250L);
+                return;
+            }
+            textOnly = true;
+            queue.clear();
+            VoiceProbe.log("TTS", "无可用引擎 -> 纯文字");
+            notifyUnavailable("TTS 引擎不可用");
+            return;
+        }
+        speaking = true;
+        focus.requestTtsFocus();
+        Listener l = listener;
+        if (l != null) l.onSpeakStart(sentence);
+        VoiceProbe.log("TTS", "播报: " + sentence);
+
+        speakWith(candidates, 0, sentence);
+    }
+
+    private void speakWith(final List<TtsEngine> candidates, final int index, final String sentence) {
+        if (stopped) { speaking = false; return; }
+        if (index >= candidates.size()) {
+            // 所有引擎都失败：跳过这句继续后面的，并在整段结束时提示"已降级为文字"
+            VoiceProbe.log("TTS", "本句所有引擎失败，跳过（标记降级）");
+            degraded = true;
+            speaking = false;
+            if (queue.isEmpty()) notifyDone();
+            else pump();
+            return;
+        }
+        final TtsEngine engine = candidates.get(index);
+        engine.speak(sentence, new TtsEngine.Callback() {
+            @Override public void onDone() {
+                main.post(() -> {
+                    if (stopped) return;
+                    speaking = false;
+                    focus.releaseTtsFocus();
+                    if (queue.isEmpty()) notifyDone();
+                    else pump();
+                });
+            }
+
+            @Override public void onError(String message) {
+                main.post(() -> {
+                    VoiceProbe.log("TTS", engine.name() + " 失败: " + message);
+                    speakWith(candidates, index + 1, sentence);
+                });
+            }
+        });
+    }
+
+    private List<TtsEngine> readyEngines() {
+        List<TtsEngine> out = new ArrayList<>();
+        for (TtsEngine e : engines) if (e.ready()) out.add(e);
+        return out;
+    }
+
+    private void notifyDone() {
+        focus.releaseTtsFocus();
+        Listener l = listener;
+        if (l == null) return;
+        if (degraded) l.onUnavailable("TTS 合成失败，已改为文字显示");
+        else l.onAllDone();
+    }
+
+    private void notifyUnavailable(String reason) {
+        focus.releaseTtsFocus();
+        Listener l = listener;
+        if (l != null) l.onUnavailable(reason);
+    }
+
+    private void finishTextOnly() {
+        queue.clear();
+        Listener l = listener;
+        if (l != null) l.onAllDone();
+    }
+}

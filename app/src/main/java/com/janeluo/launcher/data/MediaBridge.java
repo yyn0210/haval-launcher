@@ -97,6 +97,17 @@ public class MediaBridge {
         }
     }
 
+    /**
+     * 是否存在可控制的媒体会话。
+     *
+     * 与 {@link #realAvailable()} 的区别：后者只表示"有权限读取会话"，即使当前没有任何
+     * Session（getActiveSessions 返回空列表）也为 true；语音播报"已切歌"必须用本方法，
+     * 否则会对用户假报成功（验收 A6 的失败根因）。
+     */
+    public boolean hasControllableSession() {
+        return session != null && session.hasSession() && DataHub.get().media.hasData;
+    }
+
     public boolean realAvailable() {
         return mmManager != null || session.hasSession() || session.canAccess();
     }

@@ -172,6 +172,11 @@ public final class ProbeServer {
                 body = ProbeLog.dumpEvents().getBytes(StandardCharsets.UTF_8);
                 disposition = attachment("probe_events_" + stamp() + ".txt");
                 break;
+            case "/voice.txt":
+                body = com.janeluo.launcher.voice.VoiceProbe.snapshot()
+                        .getBytes(StandardCharsets.UTF_8);
+                disposition = attachment("voice_" + stamp() + ".txt");
+                break;
             case "/ping":
                 body = "ok".getBytes(StandardCharsets.UTF_8);
                 break;

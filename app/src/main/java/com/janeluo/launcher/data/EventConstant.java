@@ -52,6 +52,11 @@ public final class EventConstant {
     public static final int EVENT_OFFROAD_STATE = 2050;     // 越野数据（姿态/海拔/模式/扭矩）
     public static final int EVENT_VEHICLE_SETTING = 2051;   // 车辆设置（方向盘力度/驾驶模式/座椅记忆）
 
+    // ---- 语音助手 ----
+    public static final int VOICE_STATE = 2060;            // data=VoiceState 快照
+    public static final int VOICE_LEVEL = 2061;            // data=Float 0..1（聆听振幅，高频）
+    public static final int VOICE_VISIBLE = 2062;          // data=Boolean 显示/隐藏浮层
+
     // ---- 系统杂项 ----
     public static final int EVENT_WALLPAPER = 420;
     public static final int EVENT_THEME_CHANGE = 410;      // 深浅色 token 切换

@@ -62,6 +62,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     private static final int DOCK_H = Dock.HEIGHT;   // 96（栏体 72 垂直居中，无英文键标注行）
 
     private FrameLayout dragLayer;
+    /** 语音浮层（常驻最上层，默认隐藏；由语音助手状态广播驱动显示）。 */
+    private com.janeluo.launcher.ui.voice.VoiceOverlay voiceOverlay;
     private WallpaperLayer wallpaperLayer;
     private Workspace workspace;
     private PageIndicator pageIndicator;
@@ -117,7 +119,12 @@ public class HomeActivity extends Activity implements EditModeController.Host {
                     EventConstant.SETTING_CHANGE_STATE, EventConstant.EVENT_TOAST};
         }
         @Override public void onReceive(EventCenter.Event e) {
-            if (e.id == EV_CLOSE_OVERLAYS) closeOverlay();
+            if (e.id == EV_CLOSE_OVERLAYS) {
+                closeOverlay();
+                if (voiceOverlay != null && voiceOverlay.isShowing()) {
+                    com.janeluo.launcher.voice.VoiceAssistant.get().dismiss();
+                }
+            }
             else if (e.id == EV_LAYOUT_EXTERNAL) rebuildPages();
             else if (e.id == EventConstant.EVENT_TOAST) {
                 if (e.data != null) toast(String.valueOf(e.data));
@@ -191,6 +198,13 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         toastView.setVisibility(View.GONE);
         dragLayer.addView(toastView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // 语音浮层：常驻最上层（在 Toast 之前加入，随后 bringToFront 保证在浮层之上）
+        voiceOverlay = new com.janeluo.launcher.ui.voice.VoiceOverlay(this);
+        dragLayer.addView(voiceOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        voiceOverlay.bringToFront();
+        com.janeluo.launcher.voice.VoiceAssistant.get().attachHome(this);
 
         EventCenter.register(systemEvents);
         // 编辑拖拽调试手势广播（演示模式门禁，见 EditDragDebug）
@@ -1186,6 +1200,40 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         OverlayAnim.in(currentOverlay);
     }
 
+    /**
+     * 语音助手设置（设置 → 语音助手）：复用设置菜单的「滚动 + 左下锚定」承载方式，
+     * 内容为 {@link com.janeluo.launcher.ui.voice.VoiceSettingsPanel}。
+     */
+    public void showVoiceSettings() {
+        closeOverlayNow();
+        com.janeluo.launcher.ui.voice.VoiceSettingsPanel panel =
+                new com.janeluo.launcher.ui.voice.VoiceSettingsPanel(this);
+        int sb = com.janeluo.launcher.util.SystemPanel.statusBarHeight(this);
+        int screenH = dragLayer != null && dragLayer.getHeight() > 0
+                ? dragLayer.getHeight() : Ui.px(720);
+        int maxH = Math.max(Ui.px(260), screenH - Ui.px(120) - (sb + Ui.px(8)));
+        android.graphics.drawable.Drawable bg = com.janeluo.launcher.util.Design.roundRect(
+                com.janeluo.launcher.util.Theme.LEVEL_PANEL, Ui.px(24));
+        panel.setBackground(bg);
+        panel.setElevation(Ui.px(20));
+        FrameLayout scrim = new FrameLayout(this);
+        scrim.setBackgroundColor(0x88000000);
+        scrim.setClickable(true);
+        scrim.setOnClickListener(v -> closeOverlay());
+        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
+                Ui.px(560), maxH, Gravity.START | Gravity.BOTTOM);
+        mlp.leftMargin = Ui.px(48);
+        mlp.bottomMargin = Ui.px(120);
+        scrim.addView(panel, mlp);
+        currentOverlay = scrim;
+        dragLayer.addView(scrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        scrim.setAlpha(0f);
+        scrim.animate().alpha(1f).setDuration(180).start();
+        OverlayAnim.in(panel);
+        if (dock != null) dock.refreshVoiceEntry();
+    }
+
     public void showSettingsMenu() {
         closeOverlayNow();
         com.janeluo.launcher.ui.SettingsMenu menu = new com.janeluo.launcher.ui.SettingsMenu(this);
@@ -1479,6 +1527,9 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     @Override protected void onResume() {
         super.onResume();
+        com.janeluo.launcher.voice.VoiceAssistant.get().init(this);
+        com.janeluo.launcher.voice.VoiceAssistant.get().attachHome(this);
+        if (dock != null) dock.refreshVoiceEntry();
         // 回桌面：地图通道 remove → add 重挂一轮（库存 linkLoad 语义）。
         // 高德在窗口不可见期间会停止往这条 Surface 出帧，不重挂会停在最后一帧。
         AmapMapClient.get().setForeground(true);
@@ -1528,6 +1579,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     @Override protected void onDestroy() {
+        com.janeluo.launcher.voice.VoiceAssistant.get().detachHome(this);
         if (editController != null) editController.destroy(); // 注销车速事件订阅（驾驶锁动态中断）
         try { unregisterReceiver(debugDragReceiver); } catch (Throwable ignored) {}
         EventCenter.unregister(systemEvents);
@@ -1535,6 +1587,11 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     @Override public void onBackPressed() {
+        // 语音浮层优先：BACK 先退出语音
+        if (voiceOverlay != null && voiceOverlay.isShowing()) {
+            com.janeluo.launcher.voice.VoiceAssistant.get().dismiss();
+            return;
+        }
         // 先关最上层浮层（编辑态内的画廊/抽屉 → 回到编辑），再退编辑，最后才是 HOME 不退出
         if (currentOverlay != null && currentOverlay != editOverlayView) { closeOverlay(); return; }
         if (isEditMode()) { exitEdit(); return; }
@@ -1543,6 +1600,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     /** BACK 在 Activity 层统一收口：避免 GridView/输入框等子 View 吞掉返回键。 */
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        // 方向盘语音键：先给语音助手，命中即消费（通道②）
+        if (com.janeluo.launcher.voice.VoiceAssistant.get().onKeyEvent(event)) return true;
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP) onBackPressed();
             return true;

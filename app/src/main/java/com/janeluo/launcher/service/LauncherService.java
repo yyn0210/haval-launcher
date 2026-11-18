@@ -25,6 +25,12 @@ public class LauncherService extends Service {
                 .setContentTitle(getString(com.janeluo.launcher.R.string.app_name))
                 .build());
         DataHub.get().init(this);
+        // 语音助手随常驻服务启动：唤醒通道（广播/方向盘键/原车唤醒）在这里注册，
+        // 因此桌面不在前台时也能被语音唤起。
+        com.janeluo.launcher.voice.VoiceAssistant voice =
+                com.janeluo.launcher.voice.VoiceAssistant.get();
+        voice.init(this);
+        voice.start();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
