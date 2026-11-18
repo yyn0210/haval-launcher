@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+    xmlns:tools="http://schemas.android.com/tools"
+    android:sharedUserId="android.uid.system">
+    <!--
+        sharedUserId=android.uid.system（2026-11-18）：
+        库存灵控球/原桌面 com.gwm.dynamiclauncher 就是靠 system uid（1000）直接
+        Settings.System.putInt 写 home_widget_hvac_create。SettingsProvider 对未知
+        System 键的 restricted 检查先放行 system/root/shell uid，之后才看 priv-app 和
+        targetSdk，所以主桌面不再需要 hvacguard 代写，同时保持 targetSdk=28。
+        注意：sharedUserId 变更与旧安装包不兼容，升级必须卸载重装（应用数据会清空）。
+    -->
 
     <!-- 签名级权限（platform 签名满足）：adapter 键值通道 / 媒体控制 / 全量应用查询 -->
     <uses-permission android:name="com.gwm.android.adapter.permission.GET_DATA" />
@@ -53,7 +62,10 @@
          WRITE_SECURE_SETTINGS 放行未知 System 键，platform 签名可拿到 signature 级权限。 -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
-    <!-- 空调面板屏蔽守护组件（hvacguard，targetSdk=22 代写 home_widget_hvac_create=2） -->
+    <!--
+        hvacguard 已是历史兜底：system uid 下 direct 写入直接生效，不再需要它。
+        保留声明仅为非 system-uid 的开发构建（模拟器/testkey）仍可走 guard。
+    -->
     <uses-permission android:name="com.janeluo.launcher.hvacguard.permission.GUARD" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />

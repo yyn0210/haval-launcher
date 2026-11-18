@@ -33,9 +33,22 @@ public class HvacState {
 
     public static final float TEMP_MIN = 17f, TEMP_MAX = 32f, TEMP_STEP = 0.5f;
 
-    /** 风向取值（AptivCarHvacFunction.AIR_DISTRIBUTION_MODE_*，功能 19 直接读写） */
+    /**
+     * 风向取值（AptivCarHvacFunction.AIR_DISTRIBUTION_MODE_*）。
+     *
+     * 只有 0..3 可写：功能 19 的 setter 在 SDK 里只把 0..3 映射到 vendor 1..4 下发，
+     * 4（除霜）/7（自动）走 default 分支打 "value not valid" 后丢弃，不会写车
+     * （反编译 AptivCarHvacFunction.setHvacFunctionValue 实证）。4/7 仅作为回读态：
+     * 前除霜开启 / AUTO 模式下标准属性会报 4/7，UI 只用于副标题显示。
+     * 除霜请走功能 10（K_FRONT_DEFROST），自动请走功能 3。
+     */
     public static final int AIR_FACE = 0, AIR_FACE_FOOT = 1, AIR_FOOT = 2,
             AIR_FOOT_DEFROST = 3, AIR_DEFROST = 4, AIR_AUTO = 7;
+
+    /** 功能 19 是否可写：只有 0..3（吹面/面+脚/吹脚/脚+霜）。 */
+    public static boolean isAirModeWritable(int mode) {
+        return mode >= AIR_FACE && mode <= AIR_FOOT_DEFROST;
+    }
 
     /** 风向中文短标签（面板分段控件 / 副标题共用）。 */
     public static String airModeLabel(int mode) {

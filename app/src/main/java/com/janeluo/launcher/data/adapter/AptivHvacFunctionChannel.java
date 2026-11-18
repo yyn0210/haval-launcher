@@ -41,7 +41,10 @@ final class AptivHvacFunctionChannel {
     static final int F_DRIVER_TEMP = 16;    // temp*10
     static final int F_PASS_TEMP = 17;      // temp*10
     static final int F_FAN_SPEED = 18;      // 0..7
-    /** 风向/吹风模式：值型功能，0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动 */
+    /**
+     * 风向/吹风模式：值型功能。可写域 0..3（吹面/面+脚/吹脚/脚+霜）；
+     * 4=除霜、7=自动 只在回读时出现，写入会被 SDK 丢弃（见 setAirMode）。
+     */
     static final int F_AIR_DISTRIBUTION = 19;
 
     // VR 功能区（64..92）：值语义与主功能区不同，循环/温度/风量的可靠写入都在这里
@@ -271,13 +274,19 @@ final class AptivHvacFunctionChannel {
     }
 
     /**
-     * 风向（与库存 VehicleV3ActorHVAC.setHVACAirDistributionMode 完全同源）：
-     * 功能 19 是值型功能，SDK 内部做完值映射后按 60/240ms 节流下发，
-     * 所以这里直接 setHvacFunctionValue(19, mode)，不需要 press/release。
-     * mode 取值：0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动。
+     * 风向（功能 19，与库存 VehicleV3ActorHVAC.setHVACAirDistributionMode 同源）。
+     *
+     * 反编译 AptivCarHvacFunction.setHvacFunctionValue 实证：功能 19 只把 0..3
+     * 映射成 vendor 1..4 下发；4（除霜）/7（自动）落 default 分支，只打
+     * "value not valid" 日志，不产生任何 CAN 写入。原车 UI（HvacBlowerModeStateModel）
+     * 也只有 Face/FaceFoot/Foot/FootWindow 四个选择态。因此这里只允许 0..3，
+     * 4/7 仅作为回读态（前除霜/AUTO 激活时标准属性会报）。
      */
     boolean setAirMode(int mode) {
-        if (mode < 0 || (mode > 4 && mode != 7)) return false;
+        if (mode < 0 || mode > 3) {
+            L.w("aptiv fn air mode " + mode + " rejected (function 19 accepts 0..3 only)");
+            return false;
+        }
         boolean ok = setValue(F_AIR_DISTRIBUTION, mode);
         L.i("aptiv fn air mode -> " + mode + " (set " + F_AIR_DISTRIBUTION + ", ok=" + ok + ")");
         return ok;

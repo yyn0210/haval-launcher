@@ -448,19 +448,39 @@ public final class AptivHvacClient {
             if (needsHvacOn(key)) ch.ensureHvacOn();
             // ensureHvacOn 可能 sleep 300ms，期间仍可能被库存/灵控球写回 1：紧贴下发再断言
             guard();
-            if (writeFunction(ch, key, value)) return true;
+            if (writeFunction(ch, key, value)) {
+                guardAfterWrite();
+                return true;
+            }
         }
 
         // 2) 座椅加热/通风：库存 VehicleV3ActorSetting 同源的 setting function 64..67
         int seatId = seatFunctionId(key);
         if (seatId > 0) {
             AptivSeatFunctionChannel sc = seatChannel();
-            if (sc != null && sc.ready() && sc.set(seatId, clampInt(value, 0, 3))) return true;
+            if (sc != null && sc.ready() && sc.set(seatId, clampInt(value, 0, 3))) {
+                guardAfterWrite();
+                return true;
+            }
         }
 
         // 3) 原始属性通道兜底
         guard();
-        return writeLegacyKey(key, value);
+        boolean ok = writeLegacyKey(key, value);
+        if (ok) guardAfterWrite();
+        return ok;
+    }
+
+    /**
+     * 写入成功后补几次屏蔽断言：ECU 置 HMI_DISPLAY=2 到 GwmVehicle 读 settings 有延迟，
+     * 库存/灵控球可能在这个窗口把键写回 1（3s 看门狗覆盖不到）。
+     */
+    private void guardAfterWrite() {
+        try {
+            com.janeluo.launcher.data.HvacWidgetBridge.assertBurst();
+        } catch (Throwable t) {
+            L.w("hvac guard post-write failed: " + t);
+        }
     }
 
     /** 紧贴车控下发前断言原车面板屏蔽；失败只记日志，不阻断空调写入 */
@@ -508,7 +528,8 @@ public final class AptivHvacClient {
             case HvacBridge.K_FAN:
                 return ch.setFan(clampInt(value, 1, 7));
             case HvacBridge.K_AIR_MODE:
-                return ch.setAirMode(clampInt(value, 0, 7));
+                // 功能 19 可写域只有 0..3；4/7 是回读态，写入会被 SDK 丢弃
+                return ch.setAirMode(clampInt(value, 0, 3));
             case HvacBridge.K_DRIVER_TEMP:
                 return ch.setTemp(true, clampTemp(value));
             case HvacBridge.K_PASS_TEMP:
@@ -566,7 +587,7 @@ public final class AptivHvacClient {
                 f.setFanSpeed_Stepless(clampInt(value, 1, 7));
                 return true;
             case HvacBridge.K_AIR_MODE:
-                f.setFanDirection(clampInt(value, 0, 7));
+                f.setFanDirection(clampInt(value, 0, 3));
                 return true;
             case HvacBridge.K_DRIVER_TEMP:
                 f.setDriverTemp_Stepless(tempRaw(value));
@@ -854,7 +875,8 @@ public final class AptivHvacClient {
             case HvacBridge.K_CYCLE:
                 return String.valueOf(clampInt(value, 0, 2));
             case HvacBridge.K_AIR_MODE:
-                return String.valueOf(clampInt(value, 0, 7));
+                // 功能 19 可写域 0..3（4/7 只在回读出现）
+                return String.valueOf(clampInt(value, 0, 3));
             case HvacBridge.K_POWER:
             case HvacBridge.K_HVAC_ON:
             case HvacBridge.K_FRONT_DEFROST:

@@ -349,6 +349,8 @@ public final class ProbeReport {
                     Settings.System.getString(app.getContentResolver(), "home_widget_hvac_create"));
             s.put("hvac_guard_installed",
                     com.janeluo.launcher.data.HvacWidgetBridge.guardInstalled(app));
+            s.put("hvac_guard_ok",
+                    com.janeluo.launcher.data.HvacWidgetBridge.lastOk());
             s.put("hvac_guard_path",
                     com.janeluo.launcher.data.HvacWidgetBridge.lastPath());
             s.put("hvac_guard_last_value",

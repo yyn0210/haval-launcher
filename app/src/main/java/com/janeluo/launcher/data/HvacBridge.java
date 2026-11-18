@@ -371,14 +371,23 @@ public class HvacBridge {
     }
     public void stepFan(int delta) { int n = DataHub.get().hvac.fanSpeed + delta; n = Math.max(1, Math.min(7, n)); request(K_FAN, String.valueOf(n), null); }
     public void toggleFrontDefrost() { boolean n = !DataHub.get().hvac.frontDefrost; request(K_FRONT_DEFROST, n ? "1" : "0", null); }
+    /** 前除霜置位（Dock 风向长按直达除霜用；功能 10，不是功能 19 的值） */
+    public void setFrontDefrost(boolean on) { request(K_FRONT_DEFROST, on ? "1" : "0", null); }
     public void toggleRearDefrost() { boolean n = !DataHub.get().hvac.rearDefrost; request(K_REAR_DEFROST, n ? "1" : "0", null); }
     public void setSeatHeat(int zone, int level) { request(zone == 0 ? K_SEAT_HEAT_D : K_SEAT_HEAT_P, String.valueOf(level), null); }
     public void setSeatVent(int zone, int level) { request(zone == 0 ? K_SEAT_VENT_D : K_SEAT_VENT_P, String.valueOf(level), null); }
     /** 内循环→外循环→自动 AQS 三态循环 */
     public void cycleToggle() { int n = (DataHub.get().hvac.cycle + 1) % 3; request(K_CYCLE, String.valueOf(n), null); }
-    /** 风向（0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动）；与当前值相同则不发车控 */
+    /**
+     * 风向（功能 19）：只接受 0=吹面 1=面+脚 2=吹脚 3=脚+霜。
+     * 4=除霜 / 7=自动 是回读态，SDK setter 会直接丢弃（value not valid），
+     * 因此这里拒发；除霜请走 {@link #setFrontDefrost(boolean)}（功能 10）。
+     */
     public void setAirMode(int mode) {
-        if (mode < 0 || (mode > 4 && mode != HvacState.AIR_AUTO)) return;
+        if (!HvacState.isAirModeWritable(mode)) {
+            L.w("hvac air mode " + mode + " not writable (function 19 accepts 0..3 only)");
+            return;
+        }
         if (DataHub.get().hvac.airMode == mode && DataHub.get().hvac.pendingKey == null) return;
         request(K_AIR_MODE, String.valueOf(mode), null);
     }

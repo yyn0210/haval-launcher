@@ -31,9 +31,11 @@ import com.janeluo.launcher.util.Ui;
  * 与 Dock 快捷簇共享 HvacState；「是否开启」以系统总开关（功能 7）为准，且只影响温度/风量，
  * A/C、循环、除霜、风向、座椅都不参与置灰（与原车组件一致）。
  *
- * 风向是值型功能 19（0=吹面 1=面+脚 2=吹脚 3=脚+霜 4=除霜 7=自动），与库存
- * VehicleV3ActorHVAC.setHVACAirDistributionMode 同源；语音/原车面板改动会由 2s
- * 轮询回读并点亮对应分段。座椅档位走 AptivCarSettingFunction 64-67，同样实时回显。
+ * 风向是值型功能 19，**只有 4 段可写**（0=吹面 1=面+脚 2=吹脚 3=脚+霜）。SDK 对
+ * 4=除霜 / 7=自动 直接丢弃（反编译 setHvacFunctionValue：只有 0..3 映射到 vendor
+ * 1..4，default 打 "value not valid"），原车 UI 也只有这 4 个选择态。除霜走功能 10
+ * 的「前除霜」chip；4/7 只作为回读态显示在副标题。座椅档位走 AptivCarSettingFunction
+ * 64-67，同样实时回显。
  */
 public class HvacPanelView extends FrameLayout implements EventCenter.EventInterface {
     private final HomeActivity home;
@@ -45,14 +47,14 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
     private SeatChip heatD, heatP, ventD, ventP;
     private TextView cycleInner, cycleOuter, cycleAuto;
     private LinearLayout tempBox, fanBox, windBox, chips1, chips2;
-    /** 风向分段：AUTO / 吹面 / 面+脚 / 吹脚 / 脚+霜 / 除霜 */
-    private final TextView[] airSegs = new TextView[6];
+    /** 风向分段：吹面 / 面+脚 / 吹脚 / 脚+霜（功能 19 可写域） */
+    private final TextView[] airSegs = new TextView[4];
     private static final int[] AIR_SEG_MODES = {
-            HvacState.AIR_AUTO, HvacState.AIR_FACE, HvacState.AIR_FACE_FOOT,
-            HvacState.AIR_FOOT, HvacState.AIR_FOOT_DEFROST, HvacState.AIR_DEFROST,
+            HvacState.AIR_FACE, HvacState.AIR_FACE_FOOT,
+            HvacState.AIR_FOOT, HvacState.AIR_FOOT_DEFROST,
     };
     private static final String[] AIR_SEG_LABELS = {
-            "自动", "吹面", "面+脚", "吹脚", "脚+霜", "除霜",
+            "吹面", "面+脚", "吹脚", "脚+霜",
     };
 
     public HvacPanelView(HomeActivity home) {

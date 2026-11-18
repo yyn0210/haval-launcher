@@ -47,6 +47,16 @@
 2. 再装主 APK（覆盖升级）。
 3. 打开桌面后，`AptivHvacClient.writeKey` / 看门狗会自动把键断言为 `2`。
 
+> 2026-11-18 修正：provider 已改为「包名 + 同签名」校验，不再依赖 signature 权限的
+> 安装时授予，**主 APK / guard 安装顺序不再重要**（旧版先装主 APK 后装 guard 会导致
+> 权限未授予、call 直接 SecurityException）。同时新增车控写入后的断言脉冲，详见
+> `docs/design/hvac-fixes-2026-11-18.md`。
+>
+> **2026-11-18 最终方案**：主桌面改为 `android:sharedUserId="android.uid.system"`
+> （与库存灵控球一致），direct 写入直接生效，**guard APK 不再随包交付**，仅作为
+> 非 system-uid 开发构建的兜底。升级必须卸载重装，详见
+> `docs/design/hvac-fixes-2026-11-18.md`。
+
 ## 验证
 
 ```bash

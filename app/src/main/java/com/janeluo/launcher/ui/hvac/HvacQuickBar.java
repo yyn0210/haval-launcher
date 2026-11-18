@@ -41,10 +41,13 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
     private final IconView acIcon;
     private FrameLayout airBtn;
 
-    /** 与空调面板同序：自动 → 吹面 → 面+脚 → 吹脚 → 脚+霜 → 除霜。 */
+    /**
+     * 功能 19 可写域只有 4 段：吹面 → 面+脚 → 吹脚 → 脚+霜。
+     * 除霜/自动不是功能 19 的写入值（SDK 会丢弃），除霜走长按功能 10。
+     */
     private static final int[] AIR_ORDER = {
-            HvacState.AIR_AUTO, HvacState.AIR_FACE, HvacState.AIR_FACE_FOOT,
-            HvacState.AIR_FOOT, HvacState.AIR_FOOT_DEFROST, HvacState.AIR_DEFROST,
+            HvacState.AIR_FACE, HvacState.AIR_FACE_FOOT,
+            HvacState.AIR_FOOT, HvacState.AIR_FOOT_DEFROST,
     };
 
     public HvacQuickBar(Context c) {
@@ -114,7 +117,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
 
         addView(divider(c));
 
-        // 风向：点击循环 6 模式；长按 500ms 直达除霜（不新增按钮的安全兜底）
+        // 风向：点击在 4 个可写模式间循环；长按 500ms 直接开前除霜（功能 10）
         airBox = section(c, "风向");
         airText = new TextView(c);
         Design.type(airText, Design.T_MICRO, Theme.ink(), Design.medium(), 0f);
@@ -145,7 +148,8 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         });
         airOuter.setOnLongClickListener(v -> {
             Design.tick(v);
-            setAirMode(HvacState.AIR_DEFROST);
+            LocalStats.bump(getContext(), "hvac_defrost");
+            DataHub.get().hvac().setFrontDefrost(true);
             return true;
         });
         airBox.addView(airOuter, new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
@@ -247,7 +251,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         if (getContext() instanceof HomeActivity) ((HomeActivity) getContext()).showHvacPanel();
     }
 
-    /** 点击风向：按面板同序循环；空调关闭/不支持时不写车控。 */
+    /** 点击风向：在 4 个可写模式间循环；空调关闭/不支持时不写车控。 */
     private void cycleAir() {
         HvacState s = DataHub.get().hvac;
         if (!s.supported) return;
@@ -255,7 +259,8 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
             toast("空调已关闭");
             return;
         }
-        int next = AIR_ORDER[1];
+        // 回读态 4/7（除霜/自动）不在循环表里，下一次从吹面开始
+        int next = AIR_ORDER[0];
         for (int i = 0; i < AIR_ORDER.length; i++) {
             if (AIR_ORDER[i] == s.airMode) {
                 next = AIR_ORDER[(i + 1) % AIR_ORDER.length];
@@ -263,16 +268,6 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
             }
         }
         DataHub.get().hvac().setAirMode(next);
-    }
-
-    private void setAirMode(int mode) {
-        HvacState s = DataHub.get().hvac;
-        if (!s.supported) return;
-        if (!s.hvacOn) {
-            toast("空调已关闭");
-            return;
-        }
-        DataHub.get().hvac().setAirMode(mode);
     }
 
     private void toast(String text) {
@@ -302,7 +297,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         }
 
         if (airBtn != null) {
-            airBtn.setContentDescription("风向 " + airText.getText() + "，点击循环，长按除霜");
+            airBtn.setContentDescription("风向 " + airText.getText() + "，点击循环，长按前除霜");
         }
         driverTemp.setTextColor(Theme.ink());
         passTemp.setTextColor(Theme.ink());

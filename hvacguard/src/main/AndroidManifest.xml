@@ -5,10 +5,15 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
+    <!--
+        旧版 GUARD 签名权限保留声明仅为兼容旧主桌面（它仍会 uses-permission 请求）。
+        provider 不再要求该权限：Android 只在请求方安装时授予签名权限，先装主桌面
+        后装 guard 会导致授权缺失、call 直接 SecurityException（屏蔽静默失效）。
+        调用方校验改在 HvacGuardProvider.callerAllowed()：包名 + 同签名。
+    -->
     <permission
         android:name="com.janeluo.launcher.hvacguard.permission.GUARD"
         android:protectionLevel="signature" />
-    <uses-permission android:name="com.janeluo.launcher.hvacguard.permission.GUARD" />
 
     <application
         android:allowBackup="false"
@@ -18,9 +23,7 @@
         <provider
             android:name=".HvacGuardProvider"
             android:authorities="com.janeluo.launcher.hvacguard"
-            android:exported="true"
-            android:readPermission="com.janeluo.launcher.hvacguard.permission.GUARD"
-            android:writePermission="com.janeluo.launcher.hvacguard.permission.GUARD" />
+            android:exported="true" />
 
         <!-- 仅用于 adb/探针诊断：assert 写 2、get 读值；不暴露 release(1) -->
         <receiver
