@@ -113,6 +113,7 @@ public class MediaBridge {
                 || !eq(ms.name, s.title)
                 || !eq(ms.singer, s.artist)
                 || !eq(ms.album, s.album)
+                || !eq(ms.lrcLine, s.lyric)
                 || !eq(ms.coverKey, s.coverKey)
                 || !eq(ms.sourcePkg, s.pkg)
                 || ms.seekable != s.seekable
@@ -155,7 +156,8 @@ public class MediaBridge {
         ms.sourceType = -1;
         ms.isRadio = false;
         ms.collected = false;
-        ms.lrcLine = "";
+        // 蓝牙车载歌词：TITLE 已被还原成当前歌词行，其它应用为空
+        ms.lrcLine = s.lyric == null ? "" : s.lyric;
         ms.accessDenied = false;
         ms.sessions = new ArrayList<>(session.sessions());
 

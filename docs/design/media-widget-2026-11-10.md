@@ -169,3 +169,14 @@
 - 副标题从「歌手」改为「歌手 · 专辑」（专辑非空、≠歌名且未被歌手包含时追加）。
 - 歌词区不再用专辑名兜底：无歌词统一「暂无歌词」（电台留空），宽卡占位在歌词面板内
   水平+垂直居中，真实歌词仍贴底滚动；当前句字号 +2、medium 字重。
+
+### 2026-11-18 蓝牙车载歌词元数据还原
+
+手机开启车载歌词后，蓝牙会话的 `TITLE` 是当前歌词、`ARTIST` 是「歌名 - 歌手」，
+原实现把歌词当歌名、歌词区恒空。`data/adapter/BluetoothLyric` 只对
+`com.android.bluetooth` 会话生效，把一条元数据还原成 song / artist / lyric：
+按最后一个 `" - "` 拆歌手，TITLE 非「歌名」也非「歌名 - 歌手 (专辑歌手)」合成标题时
+即视为歌词行；`Snapshot.lyric` 经 `MediaBridge` 写入 `MediaState.lrcLine` 并纳入
+`MEDIA_INFO` 的变更检测，`trackKey/coverKey` 用还原后的歌名保持一句歌词一个曲目。
+非蓝牙会话、以及 ARTIST 不含 `" - "` 的普通蓝牙播放完全不受影响。
+详见 `docs/design/widget-rim-lyric-2026-11-17.md` §4。

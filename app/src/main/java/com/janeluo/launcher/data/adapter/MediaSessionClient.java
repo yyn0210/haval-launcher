@@ -97,6 +97,8 @@ public final class MediaSessionClient {
         public final String title;
         public final String artist;
         public final String album;
+        /** 当前歌词行（蓝牙车载歌词从 TITLE 还原；其它应用为空）。 */
+        public final String lyric;
         public final int duration;
         public final int position;
         public final int buffered;
@@ -118,8 +120,8 @@ public final class MediaSessionClient {
         public final int state;
 
         Snapshot(String pkg, String appName, String title, String artist, String album,
-                 int duration, int position, int buffered, boolean playing, boolean buffering,
-                 boolean error, String errorMessage, boolean seekable,
+                 String lyric, int duration, int position, int buffered, boolean playing,
+                 boolean buffering, boolean error, String errorMessage, boolean seekable,
                  boolean canPlay, boolean canPause, boolean canPrev, boolean canNext,
                  String trackKey, String coverKey, Bitmap cover, boolean coverIsIcon,
                  Bitmap appIcon, int palette, int state) {
@@ -128,6 +130,7 @@ public final class MediaSessionClient {
             this.title = title;
             this.artist = artist;
             this.album = album;
+            this.lyric = lyric;
             this.duration = duration;
             this.position = position;
             this.buffered = buffered;
@@ -366,7 +369,8 @@ public final class MediaSessionClient {
             L.i(TAG + " publish " + s.pkg + " [" + s.title + " - " + s.artist + "] state="
                     + s.state + " pos=" + s.position + "/" + s.duration + " cover="
                     + (s.cover == null ? "none" : (s.coverIsIcon ? "icon" : "art"))
-                    + " palette=" + Integer.toHexString(s.palette));
+                    + " palette=" + Integer.toHexString(s.palette)
+                    + (s.lyric.isEmpty() ? "" : " lrc=" + s.lyric));
         }
         lastPublished = s;
         main.post(() -> { if (callback != null) callback.onSnapshot(s); });
@@ -473,8 +477,14 @@ public final class MediaSessionClient {
             si.appName = appName(si.pkg);
             MediaMetadata md = c.getMetadata();
             String t = title(md);
+            String ar = artist(md);
+            // 音源面板也要显示歌名/歌手，不能把蓝牙滚动歌词当成曲目标题
+            if (isBluetoothSession(si.pkg)) {
+                BluetoothLyric bt = BluetoothLyric.parse(t, ar);
+                if (bt != null) { t = bt.song; ar = bt.artist; }
+            }
             si.title = t == null ? "" : t;
-            si.artist = artist(md);
+            si.artist = ar;
             si.playing = isPlaying(c);
             si.current = current != null && si.pkg.equals(current.getPackageName());
             si.icon = smallAppIcon(si.pkg);
@@ -490,6 +500,17 @@ public final class MediaSessionClient {
         String pkg = c.getPackageName();
         String artist = artist(md);
         String album = text(md, MediaMetadata.METADATA_KEY_ALBUM);
+        // 蓝牙车载歌词：TITLE 是滚动歌词、ARTIST 是「歌名 - 歌手」，
+        // 还成 song/artist/lyric 三个字段，卡片才不会把歌词显示在歌名上
+        String lyric = "";
+        if (isBluetoothSession(pkg)) {
+            BluetoothLyric bt = BluetoothLyric.parse(title, artist);
+            if (bt != null) {
+                title = bt.song;
+                artist = bt.artist;
+                lyric = bt.lyric;
+            }
+        }
         int duration = clampDuration(md != null
                 ? md.getLong(MediaMetadata.METADATA_KEY_DURATION) : 0L);
         PlaybackState ps = c.getPlaybackState();
@@ -539,10 +560,16 @@ public final class MediaSessionClient {
             lastPalette = scaled != null ? MediaPalette.dominant(scaled) : 0;
         }
         Bitmap appIcon = smallAppIcon(pkg);
-        return new Snapshot(pkg, appName, title, artist, album, duration, position, buffered,
+        return new Snapshot(pkg, appName, title, artist, album, lyric, duration, position, buffered,
                 playing, buffering, error, errorMessage, seekable,
                 canPlay, canPause, canPrev, canNext, trackKey, lastCoverKey,
                 lastCover, lastCoverIsIcon, appIcon, lastPalette, state);
+    }
+
+    /** AVRCP 车载歌词只在蓝牙会话上出现（包名 com.android.bluetooth）。 */
+    private static boolean isBluetoothSession(String pkg) {
+        return "com.android.bluetooth".equals(pkg)
+                || (pkg != null && pkg.startsWith("com.android.bluetooth."));
     }
 
     /**
