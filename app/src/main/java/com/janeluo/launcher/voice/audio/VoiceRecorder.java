@@ -79,7 +79,8 @@ public final class VoiceRecorder {
             postError("需要麦克风权限");
             return;
         }
-        focus.requestRecordFocus();
+        // 焦点申请走后台：车机 AudioService 可能同步阻塞数秒，不能卡住主线程/录音起点
+        focus.requestRecordFocusAsync();
         running = true;
         thread = new Thread(this::loop, "voice-recorder");
         thread.setDaemon(true);

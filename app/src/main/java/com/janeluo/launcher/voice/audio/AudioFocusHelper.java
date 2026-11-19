@@ -26,6 +26,16 @@ public final class AudioFocusHelper {
     }
 
     /** 录音焦点：EXCLUSIVE + TRANSIENT，避免与原车语音同时抓麦。 */
+    /**
+     * 实车（GWM-V3）的 AudioService 在 VR 场景下会同步等待车机策略约 6s 才返回"未授予"：
+     * 放在主线程会冻结 UI、放在录音线程会让麦克风晚 6s 才开。这里改为后台并行申请，
+     * 录音立即开始——仍然"先申请"，只是不阻塞（失败照旧记录争抢风险）。
+     */
+    public void requestRecordFocusAsync() {
+        if (am == null) return;
+        java.util.concurrent.Executors.newSingleThreadExecutor().execute(this::requestRecordFocus);
+    }
+
     public boolean requestRecordFocus() {
         if (am == null) return false;
         try {

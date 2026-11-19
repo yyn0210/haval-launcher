@@ -43,6 +43,8 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- 语音助手：录音（运行时权限；system uid 不自动授予，未授权时语音入口给提示） -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 方向盘通道：bindServiceAsUser(CarCustomerKeyService) 需要跨用户权限；platform 签名即授予 -->
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
     <!-- 系统通知栏：GwmSystemUI 只响应状态栏手势，需注入下拉事件（platform 签名满足 signature 级） -->
     <uses-permission android:name="android.permission.INJECT_EVENTS"
         tools:ignore="ProtectedPermissions" />

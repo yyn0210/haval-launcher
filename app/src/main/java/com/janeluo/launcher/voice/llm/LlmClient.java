@@ -99,7 +99,10 @@ public final class LlmClient {
                                 if (choices == null || choices.length() == 0) return true;
                                 JSONObject delta = choices.getJSONObject(0).optJSONObject("delta");
                                 if (delta == null) return true;
-                                String piece = delta.optString("content", "");
+                                // Android 的 optString 会把 JSON null 变成字符串 "null"：
+                                // 流式尾包常见 "content": null，必须按类型判断，否则回答末尾会出现 nullnull
+                                Object rawContent = delta.opt("content");
+                                String piece = rawContent instanceof String ? (String) rawContent : "";
                                 if (!piece.isEmpty()) {
                                     if (firstTokenAt[0] == 0) firstTokenAt[0] = now;
                                     content.append(piece);
@@ -116,13 +119,16 @@ public final class LlmClient {
                                             call = new ToolCall();
                                             calls.put(idx, call);
                                         }
-                                        String id = c.optString("id", "");
+                                        Object idRaw = c.opt("id");
+                                        String id = idRaw instanceof String ? (String) idRaw : "";
                                         if (!id.isEmpty()) call.id = id;
                                         JSONObject fn = c.optJSONObject("function");
                                         if (fn != null) {
-                                            String nm = fn.optString("name", "");
+                                            Object nmRaw = fn.opt("name");
+                                            String nm = nmRaw instanceof String ? (String) nmRaw : "";
                                             if (!nm.isEmpty()) call.name = nm;
-                                            call.arguments += fn.optString("arguments", "");
+                                            Object argRaw = fn.opt("arguments");
+                                            if (argRaw instanceof String) call.arguments += (String) argRaw;
                                         }
                                     }
                                 }

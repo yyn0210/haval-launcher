@@ -18,7 +18,7 @@ import java.util.List;
  * 切句用 {@code 。！？；!?;\n}；同时把超长句在逗号处二次切分，保证首句尽快出声
  * （LLM 流式输出时，第一个分句一完成就开始播，不必等整段回答）。
  *
- * 引擎顺序：讯飞 → GWM → 系统默认；单个引擎报错只影响当前句，换下一个引擎重试；
+ * 引擎顺序：TtsAdapter（原车讯飞）→ 系统 TTS 框架 → GWM → 系统默认；单个引擎报错只影响当前句，换下一个引擎重试；
  * 三者都不可用时通知调用方降级为纯文字气泡。
  */
 public final class TtsPlayer {
@@ -50,6 +50,8 @@ public final class TtsPlayer {
     public TtsPlayer(Context c, AudioFocusHelper focusHelper, float rate) {
         focus = focusHelper;
         this.rate = rate;
+        // 实车原厂 TTS 走 SpeechHMI 的 TtsAdapterService（与 M键工具箱同一套 AIDL）
+        engines.add(new TtsAdapterEngine());
         engines.add(new IflytekTtsEngine(c));
         engines.add(new GwmTtsEngine(c));
         engines.add(new SystemTtsEngine());

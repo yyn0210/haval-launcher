@@ -120,10 +120,9 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         }
         @Override public void onReceive(EventCenter.Event e) {
             if (e.id == EV_CLOSE_OVERLAYS) {
+                // 只收桌面浮层：CLOSE_CUSTOM_VIEW 由原车语音/我们自己的抑制广播触发，
+                // 不应连带结束语音会话（否则开抑制时会把自己关掉，原车语音弹一下也会误关）。
                 closeOverlay();
-                if (voiceOverlay != null && voiceOverlay.isShowing()) {
-                    com.janeluo.launcher.voice.VoiceAssistant.get().dismiss();
-                }
             }
             else if (e.id == EV_LAYOUT_EXTERNAL) rebuildPages();
             else if (e.id == EventConstant.EVENT_TOAST) {
