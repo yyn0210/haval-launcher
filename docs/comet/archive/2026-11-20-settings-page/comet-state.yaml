@@ -1,0 +1,466 @@
+schema: comet.native.v4
+name: settings-page
+language: zh-CN
+phase: archive
+status: done
+state_version: 17
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: ac32b9ac1b307ed2312f12e315adabcc9a21b13472581f33a9d2b123256ccae4
+spec_changes:
+  - capability: h6-settings-page
+    operation: create
+    source: specs/h6-settings-page/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 2
+  iteration: 3
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 1
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1（全屏页打开）：从 Dock 设置键（或控制中心齿轮、状态栏账户、语音「打开设置」）进入后，出现覆盖桌面内容区（`STATUS_SAFE`
+      以下、含 Dock）的全屏设置页：标题「设置」在左上、关闭按钮在右上、左侧 6 项分类导航、右侧当前分类内容；不再出现 380px 左下角窄弹窗。
+    result: passed
+    reason:
+      text: HomeActivity#showSettingsMenu(int) 将 SettingsPage 以 MATCH_PARENT+topMargin
+        STATUS_SAFE 挂到 dragLayer；Dock 设置键、控制中心齿轮/设置行、状态栏账户、语音「打开设置」四个入口均调用
+        showSettingsMenu()；SettingsMenu.java 已删除；_work/shots/16、22
+        显示全屏页（左上标题、右上关闭、左侧六项导航、右侧分类内容），无 380px 左下窄弹窗。
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2（分类导航）：左侧导航固定为「桌面 / 外观 / 布局 / 语音 / 诊断 /
+      关于」六项，各带图标与名称；当前分类以强调色胶囊高亮，点击其它分类右侧内容区立即切换，页面本身不产生横向滚动或裁切。
+    result: passed
+    reason:
+      text: SettingsPage.NAV_LABELS/NAV_ICONS 固定桌面/外观/布局/语音/诊断/关于六项及图标；paintNav 以
+        accentSoft 胶囊+accent 文字/图标、medium 字重高亮；点击 showDest 仅替换右侧
+        host，页面无横向滚动/裁切；u7@1280 内容右缘 1248<1280；05/07/12/17 覆盖各分类。
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3（桌面分类）：包含「设为默认桌面」「切换回灵控球」「编辑桌面」三个动作行与「下拉通知栏」两段控件（「系统通知栏 | 控制中心」）；点击段落后写入
+      `DataHub#setPullSystemPanel` 并即时更新选中态。
+    result: passed
+    reason:
+      text: buildDesktop 含「设为默认桌面/切换回灵控球/编辑桌面」三个动作行与「下拉通知栏」两段（值 1/0 写
+        DataHub#setPullSystemPanel(true/false)），点击后 setSelected
+        即时回读；32-segment-fixed.png 显示「系统通知栏|控制中心」文字完整、右对齐、不挤压标签；21/22
+        显示选中态切换与重开持久化。
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4（外观分类与换肤）：包含桌面主题三段落（「自动 / 浅色 / 深色」，对应
+      `Theme.MODE_AUTO/LIGHT/DARK`）与更换壁纸动作行；在页内切换主题后整页立即换肤，导航、卡片、文字、开关与分段控件全部使用新主题色，不停留在旧配色。
+    result: passed
+    reason:
+      text: 外观含桌面主题三段落（Theme.MODE_AUTO/LIGHT/DARK）与更换壁纸行；setThemeMode 广播
+        EVENT_THEME_CHANGE，onThemeChanged 重绘页面背景/关闭钮/标题/导航并重建分类（语音
+        rebuildForTheme）；29/30/31 显示浅→深→自动整页即时换肤，导航/卡片/文字/开关/分段无旧配色残留。
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5（布局分类）：该分类只包含「重置布局」一项（动作行，副标题说明会清空自定义卡片），点击后出现原有二次确认，确认后恢复默认桌面；页内不再出现任何布局预设入口。
+    result: passed
+    reason:
+      text: buildLayout 仅装配「重置布局」一行，点击走 HomeActivity#resetLayout 的既有 GlassDialog
+        二次确认（24-reset-dialog.png）；页内无任何布局预设入口，applyLayoutPreset 保留未删。
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: A6（语音页内展示）：点击「语音」分类后，右侧内容区直接展示语音助手原有全部设置项（总开关、屏幕入口、唤醒词、抑制原车语音、六条唤醒通道、识别/对话端点与模型、密钥、播报、语速、连续对话、建议词、演示/自检、语义组装与覆盖、诊断日志、恢复默认），不再弹出
+      560px 独立面板，滚动发生在右侧内容区。
+    result: passed
+    reason:
+      text: DEST_VOICE 在右侧内容区直接承载 VoiceSettingsPanel(ScrollView)：总开关/屏幕入口/唤醒词/抑制原车语音/6
+        条唤醒通道(HardKeyChannel.COUNT=6)/识别与对话端点模型/密钥/播报/语速/连续对话/建议词/演示自检/语义组装与覆盖/诊断日志/恢复默认齐全；HomeActivity
+        不再创建 560px 独立面板；08/10/11 显示页内滚动。
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: A7（诊断分类与探针子页）：包含演示模式（开关）、本地统计（开关 + 查看统计 + 清空统计）、WiFi ADB 调试（行尾状态 +
+      一键开启）、数据探针（动作）；点开数据探针后右侧内容区显示探针并带「‹ 返回」回到诊断，关闭设置页后探针 HTTP 服务停止。
+    result: passed
+    reason:
+      text: buildDiagnostics 含演示模式开关、本地统计开关+查看统计+清空统计、WiFi ADB
+        行尾状态与一键开启、数据探针；openProbe 在 host 内显示「‹
+        返回」+ProbePanel(embedded=true)；ProbePanel onAttached 启服务、onDetached
+        停服务，离开分类/关闭页面先 removeAllViews 触发 detach；18-probe-fixed.png 及 curl
+        200→000 证据。
+      truncated: false
+  - id: A8
+    source: brief.md
+    text: A8（关于页内展示）：「关于」分类在页内展示应用名、版本号与说明文字，不再弹出 `GlassDialog` 信息框。
+    result: passed
+    reason:
+      text: buildAbout 只用只读值行在页内展示应用名称、应用 ID、版本（R.string.about_version）与 about_desc
+        说明块，不调用 GlassDialog；17-about-fixed.png 显示四项内容完整。
+      truncated: false
+  - id: A9
+    source: brief.md
+    text: A9（行驶锁）：`DataHub#drivingLocked()` 为真时，切换回灵控球、编辑桌面、重置布局三行置灰 0.38
+      且点击给出行驶锁提示；其余行（主题、壁纸、语音、诊断、关于）保持可点。
+    result: passed
+    reason:
+      text: lockRows 仅覆盖切换回灵控球/编辑桌面/重置布局三行，refreshLocks 置 alpha=0.38；页面注册
+        VEHICLE_CAR_SPEED 即时刷新；锁定点击切换/编辑提示 toast_driving_lock，重置走 resetLayout 内部
+        toast_reset_disabled；主题/壁纸/语音/诊断/关于保持可点；19/20 为锁定与恢复截图。
+      truncated: false
+  - id: A10
+    source: brief.md
+    text: A10（触控与横屏适配）：所有可点行与控件行高 ≥68 设计 px 且经 `Ui.touch(..., 48)` 保证等效 ≥48dp，按压有
+      ripple 与 0.985 缩放反馈；1920×720 与 1280×480 下 6
+      个分类内容都不出现横向裁切，长内容在右侧内容区纵向滚动，滚动条不覆盖文字。
+    result: passed
+    reason:
+      text: 可点行 84 且 Ui.touch(84,48)，导航项 72 touch，分段 48 touch；行/导航 ripple+Design.press
+        0.985，分段 0.96 反馈；内容区右侧预留 16 使滚动条不压文字；u2@1920 内容右缘 1872、u7@1280 右缘
+        1248，无横向裁切；本轮 140 设计 px 随 Ui.scale 等比缩放，32
+        截图两段/三段仍右对齐且未越出卡片，长内容仅内容区纵向滚动。
+      truncated: false
+  - id: A11
+    source: brief.md
+    text: A11（关闭与清理）：右上关闭按钮与系统返回键都能关闭设置页并回到桌面，打开/关闭动画成对完成，关闭后不残留遮罩、内容视图或探针服务。
+    result: passed
+    reason:
+      text: 右上关闭钮走 home.closeOverlay()，系统返回键由 onBackPressed→closeOverlay()
+        关闭；OverlayAnim.in/out 成对，结束后视图从 dragLayer 移除、currentOverlay
+        置空、SettingsPage 反注册 EventCenter，探针 detach 停服务；22-reopen.png
+        重开回到「桌面」分类，关闭后 curl 000 表明探针已停。
+      truncated: false
+builder_handoff:
+  candidate_id: a1a2ad4d-d858-44d1-a122-2641f0c9189e
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:aaa5a1b5-d332-4b2a-a3c2-b86c29986c42
+  iteration: 3
+  summary:
+    text: 本轮按用户选择修掉 Verifier 报告的可见瑕疵：桌面分类「下拉通知栏」首段在 1920 下被裁成「系统通知」。原因是分段最小宽 112 设计
+      px 减去左右各 16 内边距后容不下 18px 字号的 5 个汉字；现把段最小宽提到 140（内容区 108 ≥ 90），并保留
+      maxLines=1 与权重布局，其余控件与设置项语义不变。模拟器复验（h6_28 1920×720）：桌面分类「系统通知栏 |
+      控制中心」完整显示（_work/shots/32-segment-fixed.png）；分段仍右对齐、未挤压行内标签，主题/统计等其它分段不受影响。开发期检查：assembleDebug
+      + signDebugApk 通过、platform 签名校验通过；模拟器临时补丁（去 sharedUserId /
+      捕获语音启动异常）再次还原，最终 APK 为 system-uid + platform 签名。前两轮已通过的其余 10 项实现与证据未变。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+    - A8
+    - A9
+    - A10
+    - A11
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java
+        - app/src/main/java/com/janeluo/launcher/ui/HomeActivity.java:1208 起
+          showSettingsMenu(int) 以 MATCH_PARENT + topMargin STATUS_SAFE 挂
+          currentOverlay
+        - app/src/main/java/com/janeluo/launcher/ui/SettingsMenu.java 已删除
+        - 模拟器
+          _work/shots/16-desktop-fixed.png、_work/shots/22-reopen.png（覆盖状态栏以下内容区、含
+          Dock；左上标题 + 右上关闭 + 左侧导航 + 右侧内容）
+      note: Dock 设置键、控制中心齿轮/「设置」行、状态栏账户、语音「打开设置」仍调用 showSettingsMenu()，进入后是全屏页；旧 380px
+        左下角窄弹窗随 SettingsMenu.java 删除；入场复用 OverlayAnim.in。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java 的
+          NAV_LABELS/NAV_ICONS 六项、buildNav、paintNav
+        - _work/u2.xml 导航项 bounds：桌面 108,166 / 外观 108,248 / 布局 108,330 / 语音
+          108,412 / 诊断 108,494 / 关于 108,576（间距 82，项高 72）
+        - _work/shots/05-appearance.png、07-layout.png、12-diag.png、15-about.png、17-about-fixed.png（当前分类强调色胶囊）
+        - _work/u7.xml（wm size 1280x480）：内容右缘 1248 < 屏宽 1280，无横向裁切
+      note: 六项固定顺序，选中项 accentSoft 胶囊 + accent 图标/文字 + medium 字重；点击只替换右侧内容宿主，页面本身不滚动。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsCategories.java
+          的 buildDesktop
+        - _work/shots/16-desktop-fixed.png（四行 + 两段控件）
+        - _work/shots/21-segment.png（点「控制中心」后选中态切换）
+        - _work/shots/22-reopen.png 与 _work/u6.xml（关闭重开后仍显示「控制中心」选中）
+        - _work/shots/32-segment-fixed.png（段最小宽 140 后「系统通知栏」完整显示）
+      note: 设为默认桌面/切换回灵控球/编辑桌面沿用原调用（closeOverlayNow +
+        setAsDefaultHome、switchBackToLingkongqiu、tryEnterEdit）；下拉通知栏 2 段写
+        DataHub.setPullSystemPanel(boolean)（true=系统通知栏）并即时回显。 分段文字完整显示：段最小宽 140
+        设计 px，5 个汉字加内边距仍有余量。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java（paintClose
+          / paintTitleBlock，onThemeChanged 中调用）
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsSegments.java（选中态
+          120ms easeOut 底色/文字过渡）
+        - _work/shots/29-appear-light.png（浅色：右上关闭钮为可见的浅灰胶囊）
+        - _work/shots/30-appear-dark-fixed.png（点「深色」后关闭钮同步转深色；标题/导航/卡片/分段全部换肤）
+        - _work/shots/31-appear-light-fixed.png（再点「自动」回到浅色，关闭钮恢复浅色）
+      note: 三段对应 Theme.MODE_AUTO/LIGHT/DARK，调用 HomeActivity#setThemeMode 广播
+        EVENT_THEME_CHANGE；页面背景、关闭钮、分类标题、导航、卡片、文字、开关轨道与分段控件都在同一次事件里按新主题重绘，消除上一轮关闭钮残留旧配色的缺陷。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsCategories.java
+          的 buildLayout（只有一行重置布局）
+        - _work/shots/07-layout.png（布局分类仅「重置布局」）
+        - _work/shots/24-reset-dialog.png（点击后弹出原有「重置桌面布局」二次确认）
+      note: 布局分类只保留重置布局，点击走既有 home.resetLayout()（内部二次确认 +
+        行驶锁检查），确认后关闭浮层并恢复默认桌面；页内不出现任何布局预设入口，HomeActivity#applyLayoutPreset 保留未动。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java 的
+          showDest(DEST_VOICE) 承载 VoiceSettingsPanel
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceSettingsPanel.java（运行/唤醒/后端/播报/调试五组，共
+          23 行，含全部原有设置项）
+        - _work/shots/08-voice.png、_work/shots/10-voice-channels.png、_work/shots/11-voice-bottom.png（滚动到唤醒通道与调试组）
+        - app/src/main/java/com/janeluo/launcher/ui/HomeActivity.java:1202-1206（showVoiceSettings
+          改为 showSettingsMenu(DEST_VOICE)）
+      note: 语音设置全部项在右侧内容区直接展开并滚动（总开关/屏幕入口/唤醒词/抑制原车语音/6
+        条唤醒通道/识别与对话端点模型/密钥/播报/语速/连续对话/建议词/演示自检/语义组装与覆盖/诊断日志/清空诊断/恢复默认），不再弹 560px
+        独立面板；数据读写仍走 VoiceConfig/WakeWordSettings/HardKeyChannel/VoiceProbe。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsCategories.java
+          的 buildDiagnostics
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java 的
+          openProbe（返回条 + ProbePanel embedded，切换分类先 removeAllViews）
+        - app/src/main/java/com/janeluo/launcher/ui/probe/ProbePanel.java（embedded：隐藏自带标题与关闭钮，保留
+          onAttach 启动 / onDetach 停止）
+        - _work/shots/12-diag.png、13-diag-bottom.png（演示模式/本地统计/查看/清空/WiFi
+          ADB/数据探针）
+        - _work/shots/18-probe-fixed.png（页内探针 + 「‹ 返回」）
+        - adb forward tcp:18765 + curl：探针打开时 HTTP 200，BACK 关闭设置页后 HTTP 000（连接被拒）
+      note: 诊断分类四项齐全；点数据探针在内容区显示探针（返回条回诊断），离开或关闭页面触发 detach → ProbeServer 停止，端口不再接受连接。
+    - id: A8
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsCategories.java
+          的 buildAbout
+        - _work/shots/15-about.png、_work/shots/17-about-fixed.png（应用名称/应用
+          ID/版本/说明页内展示）
+      note: 关于分类用只读值卡 + 说明块在页内展示，不再调用 GlassDialog.info；「应用名称」显示
+        R.string.app_name，并补「应用 ID」行显示包名（对 Spec §5.6 表格里「应用名称=包名」的标签语义修正，A8
+        要求的应用名/版本/说明均覆盖）。
+    - id: A9
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsCategories.java
+          的 refreshLocks + lockRows（切换回灵控球/编辑桌面/重置布局）
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java 的
+          getAcceptIds/onReceive（VEHICLE_CAR_SPEED → refreshLocks）
+        - _work/shots/19-locked.png（广播 speed=30 后两行 0.38 置灰，设为默认桌面/下拉通知栏正常）
+        - _work/shots/20-unlocked.png（speed=0 后即时恢复）
+      note: 仅三行置灰 0.38；点击锁定行时切换回灵控球/编辑桌面提示 R.string.toast_driving_lock，重置布局沿用
+        resetLayout 内部 toast_reset_disabled；主题/壁纸/语音/诊断/关于保持可点。
+    - id: A10
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsRows.java（ROW_H=84、Ui.touch(84,48)、行按压
+          ripple + Design.press 0.985）
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsSegments.java（段高
+          Ui.touch(48,48)、最小宽 112）
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java（导航项
+          Ui.touch(72,48)）
+        - _work/u2.xml（1920：内容右缘 1872、滚动条在预留 16 内）
+        - _work/shots/25-1280.png + _work/u7.xml（wm size 1280x480：设置标题 x=32、内容右缘
+          1248、分段 1135..1216，无横向裁切）
+      note: 行高 84 设计 px 且过 Ui.touch 48dp 下限，导航 72、分段 48 同样处理；长内容在内容区纵向滚动，右侧预留 16
+        让滚动条不压文字。
+    - id: A11
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/settings/SettingsPage.java 的
+          buildHeader 关闭钮 → home.closeOverlay()
+        - app/src/main/java/com/janeluo/launcher/ui/HomeActivity.java 的
+          onBackPressed（currentOverlay → closeOverlay）
+        - _work/shots/22-reopen.png（关闭后重开回到「桌面」分类）
+        - 探针端口检查：关闭后 curl HTTP 000，说明内容视图已 detach、ProbeServer 已停止
+      note: ✕ 与 BACK 都走 closeOverlay：视图从 dragLayer 移除、currentOverlay
+        置空，编辑态回挂逻辑保持有效；关闭后无遮罩/内容视图残留，探针服务停止，再次打开从「桌面」开始。
+  checks:
+    - name:
+        text: gradle-assembleDebug
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew assembleDebug --offline：零编译错误
+        truncated: false
+    - name:
+        text: gradle-signDebugApk
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew signDebugApk --offline：输出 com.janeluo.launcher-debug.apk
+        truncated: false
+    - name:
+        text: apksigner-verify
+        truncated: false
+      result: passed
+      note:
+        text: apksigner verify 通过；APK 清单 sharedUserId=android.uid.system
+        truncated: false
+    - name:
+        text: emulator-segment-width
+        truncated: false
+      result: passed
+      note:
+        text: h6_28 1920×720：桌面分类「系统通知栏 | 控制中心」两段文字完整，无裁字（32-segment-fixed.png）
+        truncated: false
+    - name:
+        text: temp-emulator-patches-reverted
+        truncated: false
+      result: passed
+      note:
+        text: AndroidManifest 与 LauncherService 相对 HEAD 无改动；最终 APK 重新构建并验签
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: 分段文字按 5 个汉字留足宽度（140 设计 px）；若未来出现更长的段文案，仍需同步放宽或缩短文案。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-20T17:46:48.927Z
+blockers: []
+verification:
+  candidate_id: a1a2ad4d-d858-44d1-a122-2641f0c9189e
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:ed0d3d64-73a5-4b74-bfe0-04c9d64005a5
+  iteration: 3
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks:
+    - id: gradle-build-sign
+      name:
+        text: gradle assembleDebug + signDebugApk
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:assembleDebug
+          truncated: false
+        - text: :app:signDebugApk
+          truncated: false
+        - text: --offline
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 2282
+  summary:
+    text: 第 3 轮独立只读复核：本轮唯一源码改动为 SettingsSegments 段最小宽 112→140 设计 px（mtime
+      01:45，晚于其余文件），32-segment-fixed.png 与 u6/32
+      几何对比确认「系统通知栏」由裁字变为完整显示；两段/三段控件仍右对齐、标签区按 weight 1 保留足够宽度、1920 下段轨右缘 1828 设计
+      px 未越过卡片右缘 1856，1280 按 Ui.scale 等比无新增越界。A1–A11 全量复查全部通过；gradle-build-sign
+      Runtime 检查复用 passed（exitCode=0，BUILD SUCCESSFUL），AndroidManifest 与
+      LauncherService 相对 HEAD 无改动。
+    truncated: false
+  risks:
+    - text: 文档漂移（低）：spec §4.1 与 docs/design/page-design.md P6 仍记录分段最小宽 112，代码本轮已改为
+        140；功能满足「最小宽」下限且无回归，但归档前建议同步文档数值。
+      truncated: false
+    - text: 证据覆盖（低）：1280×480 仅桌面分类有直接截图（25-1280.png/u7.xml），其余五类按 Ui.scale
+        等比缩放的静态推导确认无横向裁切，未逐一提供 1280 截图。
+      truncated: false
+    - text: 规格数值漂移（低）：spec §2/§9 的头部高 76、上下内边距 32、入场 160+220ms 等与代码/设计文档
+        P6（68/28、OverlayAnim 160/180ms）不完全一致，属既有文档差异，非本轮功能回归。
+      truncated: false
+    - text: 可读性（低）：页内探针沿用既有 11–13px 密集工具排版与深色配色，与 spec §10「不出现
+        12–15px」字面表述不同；探针为既有独立工具页，非本轮引入。
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-20T17:59:46.545Z
+history:
+  - goal_cycle: 1
+    iteration: 0
+    attempt: 0
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Native confirmed acceptance criteria changed
+      truncated: false
+    completed_at: 2026-11-20T16:26:55.234Z
+  - goal_cycle: 2
+    iteration: 1
+    attempt: 1
+    outcome: fail
+    unresolved_ids:
+      - A4
+    summary:
+      text: 10/11 通过；A4 因页内切换主题后右上关闭钮仍使用旧主题配色、深/浅色下均近乎不可见而判
+        failed（其余分类内容、语音/探针子页、行驶锁、1280 适配与关闭清理均通过代码与 Builder 证据核实）。
+      truncated: false
+    completed_at: 2026-11-20T17:21:38.541Z
+  - goal_cycle: 2
+    iteration: 2
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 独立第 2 轮复核：A4 关闭钮/分类标题块换肤修复成立（EVENT_THEME_CHANGE 内
+        paintClose/paintTitleBlock + 整页重建），29/30/31 截图与代码交叉一致；其余 10
+        项全量复查未发现回归。Runtime gradle-build-sign passed(exit 0)。11/11
+        通过，verdict=pass。附 4 条非阻塞风险（分段首段文案截断、语音页自动换肤路径未实测、探针返回条主题边缘情况、未实车验证）。
+      truncated: false
+    completed_at: 2026-11-20T17:43:37.794Z
+  - goal_cycle: 2
+    iteration: 2
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Verifier 在通过项之外发现可见瑕疵：桌面分类「下拉通知栏」首段「系统通知栏」在 1920 下被裁成「系统通知」，原因是分段最小宽 112
+        设计 px 扣除左右 16 内边距后容不下 5 个汉字。用户选择先修裁字再归档，因此回到 Build
+        只做该视觉修复（加宽分段/收内边距，不改任何设置项语义、验收标准与其它页面）。
+      truncated: false
+    completed_at: 2026-11-20T17:45:23.077Z
+  - goal_cycle: 2
+    iteration: 3
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 第 3 轮独立只读复核：本轮唯一源码改动为 SettingsSegments 段最小宽 112→140 设计 px（mtime
+        01:45，晚于其余文件），32-segment-fixed.png 与 u6/32
+        几何对比确认「系统通知栏」由裁字变为完整显示；两段/三段控件仍右对齐、标签区按 weight 1 保留足够宽度、1920 下段轨右缘 1828
+        设计 px 未越过卡片右缘 1856，1280 按 Ui.scale 等比无新增越界。A1–A11
+        全量复查全部通过；gradle-build-sign Runtime 检查复用 passed（exitCode=0，BUILD
+        SUCCESSFUL），AndroidManifest 与 LauncherService 相对 HEAD 无改动。
+      truncated: false
+    completed_at: 2026-11-20T17:59:46.545Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-20T16:17:19.261Z
