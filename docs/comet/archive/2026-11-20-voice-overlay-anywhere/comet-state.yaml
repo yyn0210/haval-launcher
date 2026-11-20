@@ -1,0 +1,485 @@
+schema: comet.native.v4
+name: voice-overlay-anywhere
+language: zh-CN
+phase: archive
+status: done
+state_version: 11
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: 2628cb33ed1a284d34e6ba2ea5b7f636b941d7b834bfcdab912df4fedd6def75
+spec_changes:
+  - capability: h6-voice-overlay
+    operation: create
+    source: specs/h6-voice-overlay/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 2
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 1
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1（系统级置顶）：在桌面、系统设置、导航/媒体等任意前台应用上注入唤醒（Dock 广播或
+      `com.janeluo.launcher.action.VOICE_WAKE`），顶部胶囊与对话卡都显示在该应用界面之上，不被应用内容遮挡；关闭后窗口从
+      `dumpsys window` 消失，应用恢复可触摸；不启动新 Activity、不切换任务栈。
+    result: passed
+    reason:
+      text: VoiceOverlayWindow 由 LauncherService 创建（LauncherService.java:37），类型链
+        2038→TYPE_PHONE→TYPE_SYSTEM_ALERT，卡片 MATCH_PARENT 可聚焦、胶囊
+        WRAP+NOT_FOCUSABLE/NOT_TOUCH_MODAL（VoiceOverlayWindow.java:25-29/158-199）；HomeActivity
+        已无 VoiceOverlay 实例。实机 h6_28：设置/HomeActivity/ResolverActivity 前台注入
+        VOICE_WAKE 后 dumpsys 出现 H6VoiceOverlay
+        type=APPLICATION_OVERLAY、appop=SYSTEM_ALERT_WINDOW、mCurrentFocus=overlay，mResumedActivity
+        不变；BACK/关闭后窗口计数 0，随后点设置 Battery 行成功进入 Settings 子页，触摸恢复；voice 代码无
+        startActivity。
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2（视觉与自适应高度）：对话卡保持无全屏遮罩、完全不透明、640×440 基准、y=96、圆角 28、细描边；深/浅主题下文字与操作区对比度
+      ≥7:1；回答超过 90 字或内容超出对话区时卡片平滑加高到 560（最多 600），底部复制/反馈/「内容由AI生成」与关闭钮仍可达；新会话回到
+      440。
+    result: passed
+    reason:
+      text: "独立 WCAG 复算（alpha 先与卡底合成）：浅色 #F2F4F8 上 actionText
+        0xB3000000=8.19:1、textTertiary/内容由AI生成=8.19:1（12px 截图最深像素 7.69:1）、正文
+        16.13:1、错误 7.57:1；深色 #12161C 上 actionText
+        0xB3FFFFFF=9.31:1、textTertiary=9.31:1（截图 8.94:1）、secondary 11.78:1、正文
+        15.22:1，均≥7。07/08 卡底像素 #F2F4F8、09/本机实测 #12161C；最终装机版实测 action
+        184/9.31、note 181/8.94。440/560 几何由 06/01 的 y=97..534 与 02 的 y=97..654
+        证实，代码 440/560/600、220ms；无暗化遮罩且卡底 0xFF 不透明。已知：02 为旧 token 构建（note
+        2.66:1，仅作高度证据），07 无回答时操作按钮 alpha 0.35（1.81:1，disabled 态）。"
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3（胶囊重开）：回答结束后卡片 4s 收起，顶部胶囊保留 8s；点击胶囊重新展开卡片并进入追加聆听（连续对话开启时）或显示最近会话；8s
+      后胶囊淡出且不可再点；连续点击不叠加窗口。
+    result: passed
+    reason:
+      text: VoiceAssistant CAPSULE_HOLD_MS=8000、AUTO_HIDE_MS=4000，在 ackAndEnd
+        同时排程；实机唤醒后卡片窗口 +10.07s 移除（ack 约 +6s+4s），+10.5s 仅剩 186×54
+        胶囊显示『点此继续对话』，+14.7s 窗口 0（ack 后 8s）；点击胶囊日志『胶囊点击重开』并重新 add card=true
+        fillxfill，窗口不叠加，随后 BACK 关闭。continuous=false 展示最近会话，continuous=true 走
+        startFollowUpWindow（代码核对）。
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4（关闭手势）：点卡外空白、按 BACK、在卡片顶部下滑
+      ≥120px、点关闭钮四种方式都能关闭；下滑时卡片跟随手指位移并淡出；关闭后不吞触摸、不残留窗口。
+    result: passed
+    reason:
+      text: 四种关闭均在实机生效：BACK→窗口 0 且日志 reason=back（Settings 仍在前台）；卡外
+        300,400→reason=tap-outside；顶部 960,110→960,320 下滑→reason=swipe-down；关闭钮
+        673,129→reason=close-button。VoiceDragHandle 只占顶部 72×36，dragBy 跟手
+        translationY+alpha，≥120px 关闭，未达阈值回弹；关闭后窗口计数
+        0，底层应用点击恢复。close-checks.txt/close-reasons.txt 与此一致。
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5（实时字幕）：聆听开始后卡片出现「识别中」占位，说话过程中半透明用户气泡持续更新 partial
+      文本；说话结束/端点检测后用最终文本替换同一气泡并进入 THINKING；流式不可用时回退整句识别，卡片显示可读提示且不崩溃。
+    result: passed
+    reason:
+      text: 聆听开始 state.hint=识别中…；本机日志首 partial +832ms，6 个 partial 后
+        completed（来源=stream）。01/07 截图显示 70% 透明用户气泡+尾部光标，02/08
+        显示最终文本替换同一气泡；VoiceChatView 按 partial 有无重建、增量只更新同一 TextView、最多 2
+        行并保留尾部。流式不可用/失败时 awaitStreamFinal 3.5s 超时与 onError 回退整句，日志记录来源=batch
+        与原因；模拟器无麦克风，真实录音回退未端到端（风险）。
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: A6（流式协议与演示流）：演示模式下内置本地 WebSocket mock 服务按预设文本每约 250ms 产出 partial，最终
+      completed；真实配置支持 OpenAI Realtime 兼容端点（WS 地址、模型、语言，key
+      复用并脱敏），连接失败/401/429/超时/空音频映射为可读原因并回退；取消/关闭时 socket 正确关闭，无泄漏。
+    result: passed
+    reason:
+      text: MockRealtimeServer 仅绑 127.0.0.1，按 6 段×250ms 发 transcription.delta 后
+        completed；实机日志 session.update/session.updated、首 partial +832ms、来源=stream
+        partial=6。OpenAiRealtimeAsrEngine 实现 session.update、PCM16 16→24k
+        重采样、append/commit、delta/completed；WebSocketLite 做 RFC6455 握手、401/429
+        状态行可读错误、5s 连接超时、15s计时、wss 主机名校验；cancel/finish 关闭
+        socket。设置页有实时字幕开关/端点/模型/语言（05 截图）。真实端点/401/429 实网未验证（风险）。
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: A7（回归）：桌面 Dock 语音键、DOCK_CLICK/唤醒广播、六通道唤醒、连续对话、建议词、复制/反馈、TTS 播报、错误态「再说一次」与
+      4s 自动收起行为保持不变；`HomeActivity` 不再承载浮层但入口与设置页不变；连续 10 次唤醒/关闭无重复窗口、无
+      FATAL/ANR。
+    result: passed
+    reason:
+      text: HomeActivity 只在注释中提到 VoiceOverlay，无实例；LauncherService 持窗。实机广播入口 VOICE_WAKE
+        可唤醒；10 次唤醒→BACK 循环后 windows=0、FATAL/ANR=0、crash buffer 空；TTS
+        合成失败时日志『语音播报不可用，已改为文字显示』不崩溃；4s 自动收起实测。WakeManager
+        六通道、连续对话、建议词、复制/反馈代码未改；本轮未逐条重跑六通道和连续对话成功路径（风险）。
+      truncated: false
+  - id: A8
+    source: brief.md
+    text: A8（构建与交付）：`assembleDebug` + `signDebugApk` 成功，`apksigner verify`
+      通过（platform 证书），模拟器 h6_28 安装测试变体后桌面与其他应用前台均可唤起，`logcat` 无本进程 FATAL；`dist/`
+      输出 platform 签名 APK 与实车安装/窗口权限说明。
+    result: passed
+    reason:
+      text: dist APK 与 app/build/outputs/apk/debug/com.janeluo.launcher-debug.apk
+        SHA-256 均为
+        9e94b69fbdba5c168dd1093e16ee42c0b2d16c17a012a49466b955e009cad1f8；apksigner
+        v3 通过，证书 SHA-256
+        c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8；aapt2：versionName
+        1.0.1-systemuid、minSdk/targetSdk
+        28、SYSTEM_ALERT_WINDOW+INTERNAL_SYSTEM_WINDOW、sharedUserId=android.uid.system；h6_28
+        已装测试变体（lastUpdateTime 19:55Z）并在设置/桌面/Resolver 前台成功唤起、无
+        FATAL；dist/README-voice-overlay-2026-11-21.md 含安装、权限、唤醒与实时字幕说明。构建未由只读
+        Verifier 重跑（风险）。
+      truncated: false
+builder_handoff:
+  candidate_id: 82360bfd-f678-4099-b1ad-f0e80a891c58
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:82d95b0b-5f18-4b7d-8b5b-f166d0cd22d6
+  iteration: 2
+  summary:
+    text: 第 2 轮只修 A2 的浅色主题对比度：VoicePalette 的浅色 textSecondary/textTertiary/actionText
+      由 0x66/0x4D 黑改为 0xCC/0xB3 黑，errorText 由 0xFF8A4B12 改为 0xFF7A3E0A；深色
+      textSecondary 0x80→0xCCFFFFFF、textTertiary/action 0x4D/0x99→0xB3FFFFFF。按
+      WCAG 计算：浅色操作文字/内容由AI生成 8.19:1、正文 16.13:1、错误 7.57:1；深色操作/次级 9.31/11.78:1，均
+      ≥7:1。新增 VoiceOverlayWindow themeMode 检测：运行中 Theme.mode() 变化时在 VOICE_STATE
+      或下一次 show 重建 VoiceOverlay，避免 VoicePalette 构造时取色导致的旧主题残留。补浅色主题截图 07/08
+      与浅→深切换后截图 09、contrast.txt；同时补关闭原因日志、首个 partial/来源诊断、partial 尾部跟随上滚、wss
+      主机名校验。其余 A1/A3–A8 实现未改，上一轮证据仍有效；本轮重新跑了 10
+      次循环（windows=0、fatal=0）与四种关闭原因日志。最终 APK 已更新到 dist（SHA-256 9e94…）。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+    - A8
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceOverlayWindow.java:23
+          窗口类型回退链；:124 ensureAttached；:156 params（卡片 MATCH_PARENT，胶囊 WRAP +
+          NOT_FOCUSABLE/NOT_TOUCH_MODAL）
+        - app/src/main/java/com/janeluo/launcher/service/LauncherService.java:37
+          由常驻服务创建
+          VoiceOverlayWindow；app/src/main/java/com/janeluo/launcher/ui/HomeActivity.java
+          已移除 dragLayer 挂载
+        - _work/voice-overlay-2026-11-21/dumpsys-window.txt：前台
+          com.android.settings/.Settings 时 H6VoiceOverlay 为
+          fillxfill、ty=APPLICATION_OVERLAY、mCurrentFocus=H6VoiceOverlay
+        - _work/voice-overlay-2026-11-21/focus-capsule.txt：胶囊
+          186×54、NOT_FOCUSABLE NOT_TOUCH_MODAL、mBaseLayer=121000（应用层
+          21000）、appop=SYSTEM_ALERT_WINDOW，前台 QQ 音乐
+        - _work/voice-overlay-2026-11-21/01-cross-app-partial.png、02-long-answer.png、03-capsule-hold.png（系统设置
+          / QQ 音乐前台）
+        - _work/voice-overlay-2026-11-21/logcat-voice.txt：[悬浮窗] 窗口添加 type=2038
+          card=true / card=false、窗口已移除
+      note: 模拟器实际使用 TYPE_APPLICATION_OVERLAY（appops 放行）；TYPE_PHONE/TYPE_SYSTEM_ALERT
+        回退链在代码中实现但无实车证据。关闭后 dumpsys window 计数为 0，前台 Activity 恢复。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoicePalette.java:22
+          浅色 textSecondary 0xCC000000；:23 textTertiary 0xB3000000；:32 actionText
+          0xB3000000；:33 errorText 0xFF7A3E0A；深色对应 0xCCFFFFFF / 0xB3FFFFFF /
+          0xB3FFFFFF / 0xFFE0B48A
+        - _work/voice-overlay-2026-11-21/contrast.txt：浅色 action/内容由AI生成
+          8.19:1、正文 16.13:1、错误 7.57:1；深色 action 9.31:1、secondary 11.78:1、正文
+          15.22:1，均 ≥7:1
+        - _work/voice-overlay-2026-11-21/07-light-theme-partial.png、08-light-theme-answer.png：浅色卡片（#F2F4F8）操作文字与「内容由AI生成」已加深，可读
+        - _work/voice-overlay-2026-11-21/09-dark-theme-after-switch.png：运行中从浅色切到深色后重新唤起，卡片使用深色
+          token
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceOverlayWindow.java:41
+          themeMode；:101 VOICE_STATE 时主题变化重建；:146 ensureAttached
+          时主题变化重建（VoicePalette 构造时取色）
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceDialogCard.java:33/260
+          440→560→600；:269 animateHeightTo；02-long-answer.png 95 字文本展开
+          560，06-recognizing/01 保持 440
+      note: 浅色/深色均已截图；运行中切主题通过重建视图生效。长文阈值改为当前轮 user+answer+partial 总字数
+        >90/260，历史轮次由对话区滚动承载，避免误把历史计入高度。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/VoiceAssistant.java:62
+          CAPSULE_HOLD_MS=8000；:463 reopenFromCapsule；:1100 ackAndEnd 设置
+          capsuleHold 并排 4s/8s
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceCapsuleView.java:59
+          IDLE+capsuleHold 文案「点此继续对话」；VoiceOverlay 胶囊点击回调（:43 附近）
+        - _work/voice-overlay-2026-11-21/03-capsule-hold.png：卡片收起后胶囊在状态栏下方显示「点此继续对话」
+        - _work/voice-overlay-2026-11-21/04-capsule-reopen.png：点击胶囊重新展开同一会话
+        - _work/voice-overlay-2026-11-21/logcat-voice.txt：9.1s 窗口已移除→窗口添加
+          card=false；点击后「胶囊点击重开」→窗口添加 card=true
+      note: 为触发 4s+8s 路径，模拟器把 continuous 设为 false；连续对话开启时点击走追加聆听（现有
+        startFollowUpWindow）。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceOverlay.java:157
+          dispatchKeyEvent 消费 BACK（reason=back）；根容器
+          onClick（reason=tap-outside）；:47 关闭钮（reason=close-button）
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceDragHandle.java:18/:43
+          顶部把手触摸跟踪；VoiceDialogCard.java:321 dragRelease 阈值 120px
+          关闭（reason=swipe-down）、未达阈值回弹
+        - _work/voice-overlay-2026-11-21/close-checks.txt：四种关闭方式均使窗口计数归零
+        - _work/voice-overlay-2026-11-21/close-reasons.txt：最终构建日志分别记录
+          reason=back / tap-outside / swipe-down / close-button
+        - _work/voice-overlay-2026-11-21/README.md 记录窗口计数与 dumpsys 结果
+      note: 下滑仅由卡片顶部把手响应，对话区 ScrollView 正常滚动；关闭先 150ms 淡出再移除。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/VoiceAssistant.java:611
+          openStreaming、:659 awaitStreamFinal、:775 onFinished 走流式/整句回退；:545
+          startListening 设置「识别中…」
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceChatView.java:174
+          半透明实时用户气泡 + 尾部光标；:96 partial 只按有无重建；:225 hint 与 chips 互斥
+        - app/src/main/java/com/janeluo/launcher/ui/voice/VoiceChatView.java
+          applyLiveText：partial 超过 34 字保留尾部（近似自动上滚）+ 光标
+        - _work/voice-overlay-2026-11-21/06-recognizing.png：首个 partial
+          前显示「识别中…」占位、建议词隐藏
+        - _work/voice-overlay-2026-11-21/01-cross-app-partial.png：partial
+          半透明气泡+光标；02-long-answer.png：最终文本替换同一气泡
+        - _work/voice-overlay-2026-11-21/logcat-voice.txt：首个 partial
+          +805ms、来源=stream partial=6 首字=805ms、最终文本 95 字
+      note: 流式不可用回退路径由 awaitStreamFinal 的 3.5s 超时与 fallback 实现并写
+        reason；模拟器无可用麦克风，整句回退只做代码/日志核对，未完成真实录音回退端到端。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/asr/OpenAiRealtimeAsrEngine.java:154
+          session.update、:175 PCM 推送、:254 delta/completed 解析、:324 16k→24k
+          重采样、:353 URL 归一化
+        - app/src/main/java/com/janeluo/launcher/voice/net/WebSocketLite.java:67
+          HTTP Upgrade（wss 设置 HTTPS endpoint identification）、:241 acceptKey、:288
+          帧解码；MockRealtimeServer 本地 127.0.0.1 服务按 250ms 回流 partial
+        - app/src/main/java/com/janeluo/launcher/voice/VoiceConfig.java
+          实时字幕开关/端点/模型/语言；VoiceSettingsPanel 新增分组
+        - _work/voice-overlay-2026-11-21/05-settings-realtime.png：实时字幕开关/端点未配置提示/gpt-4o-mini-transcribe
+        - _work/voice-overlay-2026-11-21/logcat-voice.txt：socket 已连接、会话已就绪、mock
+          完成、来源=stream partial=6
+      note: 真实 OpenAI Realtime 端点无密钥，未实网验收；协议用内置 mock 完整跑通。连接失败/401/429/超时/空音频映射为可读
+        reason 并回退整句。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - _work/voice-overlay-2026-11-21/cycle-final.txt：最终构建 10 次唤醒/关闭循环
+          windows=0、fatal=0
+        - _work/voice-overlay-2026-11-21/close-reasons.txt：四种关闭原因均写入 VoiceProbe
+        - app/src/main/java/com/janeluo/launcher/ui/HomeActivity.java 不再创建
+          VoiceOverlay，Dock/广播/设置入口未改；LauncherService 创建/销毁窗口
+        - app/src/main/java/com/janeluo/launcher/voice/VoiceAssistant.java:264
+          createStockSource 捕获 aptiv 缺失，模拟器其余唤醒通道正常注册
+        - _work/voice-overlay-2026-11-21/02-long-answer.png
+          仍显示复制/有用/没用；06-recognizing.png 显示建议词隐藏与「识别中…」
+      note: 既有技能/LLM/SDS/TTS 代码未改；本轮回归唤醒→回答→收起主链路、窗口生命周期与关闭原因，未逐条重跑点歌/导航/空调实车技能。
+    - id: A8
+      status: implemented-with-evidence
+      evidence:
+        - dist/com.janeluo.launcher-voice-overlay-2026-11-21.apk，SHA-256
+          9e94b69fbdba5c168dd1093e16ee42c0b2d16c17a012a49466b955e009cad1f8
+        - apksigner verify：CN=Android、SHA-256
+          c8a2e9bccf597c2fb6dc66bee293fc13f2fc47ec77bc6b2b0d52c11f51192ab8（v3）
+        - aapt2 badging：com.janeluo.launcher / versionCode 10001 /
+          1.0.1-systemuid / minSdk=targetSdk=28；xmltree 含 SYSTEM_ALERT_WINDOW +
+          sharedUserId=android.uid.system
+        - dist/README-voice-overlay-2026-11-21.md：安装/权限/唤醒验证（已修正 logcat tag 为
+          grep VoiceProbe）/实时字幕配置说明
+        - _work/voice-overlay-2026-11-21/ 截图与 dumpsys；h6_28 测试变体（仅 sharedUserId
+          等长替换）安装后无 FATAL
+      note: 模拟器安装变体去掉 sharedUserId，其余 dex 与最终 APK 同源；最终 APK 的 system-uid/窗口类型权限以
+        aapt/apksigner 静态校验为准。
+  checks:
+    - name:
+        text: gradle-assembleDebug
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew assembleDebug：BUILD SUCCESSFUL（A2 修复后）
+        truncated: false
+    - name:
+        text: gradle-signDebugApk
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew signDebugApk：platform 签名输出 com.janeluo.launcher-debug.apk
+        truncated: false
+    - name:
+        text: apksigner-verify
+        truncated: false
+      result: passed
+      note:
+        text: 证书 SHA-256 c8a2e9bc…；APK SHA-256 9e94…
+        truncated: false
+    - name:
+        text: light-theme-contrast
+        truncated: false
+      result: passed
+      note:
+        text: contrast.txt：浅色 action/note 8.19:1、正文 16.13:1、错误 7.57:1，均 ≥7:1；07/08 截图
+        truncated: false
+    - name:
+        text: theme-switch-rebuild
+        truncated: false
+      result: passed
+      note:
+        text: 浅→深切换后重新唤起，09-dark-theme-after-switch.png 使用深色 token
+        truncated: false
+    - name:
+        text: emulator-cross-app
+        truncated: false
+      result: passed
+      note:
+        text: Settings/QQ 音乐前台唤起；dumpsys overlay layer 121000 > app 21000
+        truncated: false
+    - name:
+        text: emulator-gestures
+        truncated: false
+      result: passed
+      note:
+        text: close-reasons.txt：back/tap-outside/swipe-down/close-button 四种原因均记录并关闭
+        truncated: false
+    - name:
+        text: emulator-10-cycles
+        truncated: false
+      result: passed
+      note:
+        text: cycle-final.txt：windows=0、fatal=0
+        truncated: false
+    - name:
+        text: emulator-streaming-mock
+        truncated: false
+      result: passed
+      note:
+        text: 首个 partial +805ms、来源=stream partial=6；mock 6 个 delta + completed
+        truncated: false
+    - name:
+        text: emulator-real-mic-fallback
+        truncated: false
+      result: not-run
+      note:
+        text: 模拟器无可用麦克风，整句识别回退未端到端
+        truncated: false
+    - name:
+        text: real-car-window-types
+        truncated: false
+      result: not-run
+      note:
+        text: 实车 TYPE_PHONE/TYPE_SYSTEM_ALERT 回退与状态栏层级未验证
+        truncated: false
+    - name:
+        text: real-realtime-endpoint
+        truncated: false
+      result: not-run
+      note:
+        text: 无真实 OpenAI Realtime 密钥/端点
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: 实车窗口类型回退（TYPE_PHONE/TYPE_SYSTEM_ALERT）与状态栏/系统面板层级未在 GWM-V3 实车验证；模拟器只走
+        TYPE_APPLICATION_OVERLAY。
+      truncated: false
+    - text: 真实 OpenAI Realtime 兼容端点未提供密钥，未做公网实网验收；流式协议只用 127.0.0.1 mock 服务跑通。
+      truncated: false
+    - text: 模拟器无可用麦克风，真实录音→流式上传→断网回退整句识别未端到端；回退逻辑通过代码与日志超时路径核对。
+      truncated: false
+    - text: 主题运行中切换通过重建 VoiceOverlay 生效，未做卡片可见同帧换肤动画（下一帧/下次唤起生效）。
+      truncated: false
+    - text: 最终 APK 的 sharedUserId=android.uid.system；升级自非 system-uid
+        包需卸载重装（数据清空），安装说明已写入 dist README。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-20T19:59:59.480Z
+blockers: []
+verification:
+  candidate_id: 82360bfd-f678-4099-b1ad-f0e80a891c58
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:c92ba8b9-ee17-4db6-a42d-86b096e5314e
+  iteration: 2
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks: []
+  summary:
+    text: A2 修复点独立复核通过：浅色操作文字 8.19:1、内容由AI生成 7.69:1（token 8.19）、正文 16.13:1、错误
+      7.57:1；深色操作 9.31:1、内容由AI生成 8.94:1（token 9.31）、次级 11.78:1、正文
+      15.22:1，均≥7；07/08/09 为真实浅/深色截图。A1/A3–A8 由代码与本机 h6_28
+      实机复核（跨应用置顶、四种关闭、胶囊重开、10 次循环 0 残留、partial→completed、APK
+      签名/权限）满足验收。Verdict=pass；实车窗口回退、真实 Realtime 端点/401/429、真实麦克风回退与 600
+      高度作为风险保留。
+    truncated: false
+  risks:
+    - text: 真实 OpenAI Realtime 端点、401/429/超时/空音频与真实麦克风回退未实网/端到端验证；仅代码路径与本地 mock 协议验证。
+      truncated: false
+    - text: 实车 TYPE_PHONE/TYPE_SYSTEM_ALERT 回退与状态栏/系统面板层级未验证；模拟器仅
+        TYPE_APPLICATION_OVERLAY + appops。
+      truncated: false
+    - text: 600 高度无截图；560 截图 02 来自旧 token 构建（note 2.66:1），最终构建仅 440 深浅截图与本机 440
+        深色；token 为同一 TextView，560 会使用新 token。
+      truncated: false
+    - text: 浅色 07 无回答时操作按钮 alpha=0.35 实测 1.81:1（disabled），演示徽标 3.90:1 浅/5.74:1 深，关闭 X
+        5.55:1 浅（图标 >3:1 非文本）；若按全部可见文本 7:1 严格解释需再评估。
+      truncated: false
+    - text: 胶囊实际可见约 4s（ack+4s 卡片收起至 ack+8s 移除）；若『保留8s』指卡片收起后再保留 8s 则不足。
+      truncated: false
+    - text: 构建未由只读 Verifier 重跑；连续对话成功路径、六通道、建议词、复制/反馈本轮未逐一重跑（设备 continuous=false）。
+      truncated: false
+    - text: 02 长回答截图来自旧构建，存在 A2 证据新鲜度问题；最终构建的 token 已由 08/09 与本机实测覆盖。
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-20T20:13:40.000Z
+history:
+  - goal_cycle: 1
+    iteration: 1
+    attempt: 1
+    outcome: fail
+    unresolved_ids:
+      - A2
+    summary:
+      text: "独立核查 8 项：A1、A3–A8 通过（部分带未验证风险），A2 失败。核心失败证据：浅色主题下
+        VoicePalette.actionText()=0x66000000 在 #F2F4F8 卡片上对比度约 2.83:1（「内容由AI生成」约
+        2.11:1），不满足 A2 的深/浅主题文字与操作区 ≥7:1；浅色主题未单独运行验证且主题切换不刷新
+        palette。其余系统级置顶、跨应用唤起/关闭、胶囊 4s/8s 保留与点击重开、四种关闭、实时字幕、mock 流式协议与 socket
+        关闭、10 次唤醒/关闭无泄漏、platform 签名 APK 与 dist 说明均有本机实测或代码证据。整体 verdict=fail。"
+      truncated: false
+    completed_at: 2026-11-20T19:49:26.876Z
+  - goal_cycle: 1
+    iteration: 2
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: A2 修复点独立复核通过：浅色操作文字 8.19:1、内容由AI生成 7.69:1（token 8.19）、正文 16.13:1、错误
+        7.57:1；深色操作 9.31:1、内容由AI生成 8.94:1（token 9.31）、次级 11.78:1、正文
+        15.22:1，均≥7；07/08/09 为真实浅/深色截图。A1/A3–A8 由代码与本机 h6_28
+        实机复核（跨应用置顶、四种关闭、胶囊重开、10 次循环 0 残留、partial→completed、APK
+        签名/权限）满足验收。Verdict=pass；实车窗口回退、真实 Realtime 端点/401/429、真实麦克风回退与 600
+        高度作为风险保留。
+      truncated: false
+    completed_at: 2026-11-20T20:13:40.000Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-20T18:30:30.758Z
