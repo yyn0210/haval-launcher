@@ -28,6 +28,7 @@ import com.janeluo.launcher.voice.tts.TtsPlayer;
 import com.janeluo.launcher.voice.wake.HardKeyChannel;
 import com.janeluo.launcher.voice.wake.HardKeyProbe;
 import com.janeluo.launcher.voice.wake.StockWakeBridge;
+import com.janeluo.launcher.voice.wake.StockSourceChannel;
 import com.janeluo.launcher.voice.wake.WakeManager;
 import com.janeluo.launcher.voice.wake.WakeWordSettings;
 
@@ -74,6 +75,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private volatile IntentFastPath fastPath;
     private HardKeyProbe hardKeyProbe;
     private StockWakeBridge stockWake;
+    private StockSourceChannel stockSource;
     private WakeWordSettings wakeWordSettings;
     private android.content.BroadcastReceiver dockReceiver;
 
@@ -158,6 +160,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         WakeManager.get().setListener(this);
         hardKeyProbe = new HardKeyProbe(app, cfg);
         stockWake = new StockWakeBridge(app, cfg);
+        stockSource = new StockSourceChannel(app, cfg);
         stockWake.setWakeWord(wakeWordSettings.currentWord());
         // 首启就把 ⑤/⑥ 的真实状态接到诊断汇总，避免面板上显示 "?"
         stockWake.setStateListener(() -> hardKeyProbe.setStockFlags(stockWake.channelFlags()));
@@ -165,6 +168,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         worker.execute(() -> {
             hardKeyProbe.start();
             stockWake.start();
+            stockSource.start();
             hardKeyProbe.setStockFlags(stockWake.channelFlags());
             tts.init(app);
         });
@@ -226,6 +230,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         started = false;
         if (hardKeyProbe != null) hardKeyProbe.stop();
         if (stockWake != null) stockWake.stop();
+        if (stockSource != null) stockSource.stop();
         if (dockReceiver != null) {
             try { app.unregisterReceiver(dockReceiver); } catch (Throwable ignored) {}
             dockReceiver = null;
@@ -285,12 +290,15 @@ public final class VoiceAssistant implements WakeManager.Listener {
         worker.execute(() -> {
             if (hardKeyProbe != null) hardKeyProbe.stop();
             if (stockWake != null) stockWake.stop();
+            if (stockSource != null) stockSource.stop();
             hardKeyProbe = new HardKeyProbe(app, cfg);
             stockWake = new StockWakeBridge(app, cfg);
+            stockSource = new StockSourceChannel(app, cfg);
             stockWake.setWakeWord(wakeWordSettings.currentWord());
             stockWake.setStateListener(() -> hardKeyProbe.setStockFlags(stockWake.channelFlags()));
             hardKeyProbe.start();
             stockWake.start();
+            stockSource.start();
             hardKeyProbe.setStockFlags(stockWake.channelFlags());
         });
     }

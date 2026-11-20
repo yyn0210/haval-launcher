@@ -97,6 +97,22 @@ public final class NavigationSkills {
         }
 
         private String openAmap(String target) {
+            // 实车探针验证（2026-11-19）：高德 JSON 协议 destPoiList(poiName/poiAddress/poiType=endLoc)
+            // + directNavi=1 会真正发起导航（只给 poiName 不触发）。优先走这条，失败再退回打开应用。
+            if (target != null && !target.isEmpty()) {
+                final String json = "{\"needResponse\":true,\"protocolId\":0,\"requestAuthor\":\"ball\","
+                        + "\"messageType\":\"request\",\"data\":{\"destPoiList\":[{"
+                        + "\"poiName\":\"" + jsonEscape(target) + "\",\"poiAddress\":\"\","
+                        + "\"poiType\":\"endLoc\"}],\"directNavi\":1}}";
+                final boolean[] sent = {false};
+                final boolean[] done = {false};
+                AmapJsonClient.get().request(json, ok -> { sent[0] = ok; done[0] = true; });
+                for (int i = 0; i < 30 && !done[0]; i++) {
+                    try { Thread.sleep(100); } catch (InterruptedException ignored) {}
+                }
+                VoiceProbe.log("导航", "高德 POI JSON sent=" + sent[0] + " dest=" + target);
+                if (sent[0]) return "已为你导航到" + target;
+            }
             try {
                 if (ctx.getPackageManager().getLaunchIntentForPackage(AMAP_PKG) == null) {
                     VoiceProbe.log("导航", "高德未安装");
@@ -111,6 +127,10 @@ public final class NavigationSkills {
                 VoiceProbe.log("导航", "打开高德失败: " + t);
                 return null;
             }
+        }
+
+        private static String jsonEscape(String s) {
+            return s.replace("\\", "\\\\").replace("\"", "\\\"");
         }
     }
 

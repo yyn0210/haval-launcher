@@ -33,7 +33,7 @@ public final class HardKeyChannel {
             "KEYCODE_VOICE_ASSIST / HEADSETHOOK / MEDIA_PLAY_PAUSE",
             "adapter sys.other.keyevent_notify",
             "CarCustomerKeyService(aptiv.core) / IHardKeyService 探测",
-            "com.iflytek.autofly.WAKEUP_PROPERTY",
+            "com.iflytek.autofly.WAKEUP_PROPERTY / SSM VR 源状态",
             "MvwAdapterService.registerMvwSession"
     };
 

@@ -27,7 +27,7 @@ public final class IntentFastPath {
     private static final Pattern P_SEAT = Pattern.compile("(?:座椅|座)(加热|通风)?\\s*([0-3一二三])?\\s*档?");
     private static final Pattern P_PAGE = Pattern.compile("第\\s*([0-9一二三四五六七八九十]+)\\s*(?:页|屏)");
     private static final Pattern P_APP = Pattern.compile("(?:打开|启动|运行)\\s*(.{2,12})");
-    private static final Pattern P_SONG = Pattern.compile("(?:来一首|来首|想听|放一首|播一首|听一首|听)\\s*(.{2,20})");
+    private static final Pattern P_SONG = Pattern.compile("(?:播放|放|来一首|来首|想听|放一首|播一首|听一首|听)\\s*(.{2,20})");
     private static final Pattern P_NAV = Pattern.compile("(?:导航去|导航到|带我过去?|我要去|我想去)\\s*(.{2,20})");
 
     private final Context ctx;

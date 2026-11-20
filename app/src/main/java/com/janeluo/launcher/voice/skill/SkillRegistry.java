@@ -24,7 +24,7 @@ public final class SkillRegistry {
         register(new CarControlSkills.Hvac(c));
         register(new CarControlSkills.Feature(c, semantic));
         register(new NavigationSkills.Navigate(c, semantic));
-        register(new MediaSkills.PlayMusic(c, semantic));
+        register(new MediaSkills.PlayMusic(c));
         register(new MediaSkills.Control(c));
         register(new AppSkills.OpenApp(c));
         register(new AppSkills.OpenPage(c));

@@ -90,6 +90,11 @@ public final class SemanticBuilder {
             }
         }
         o.put("focus", focus);
+        // 实车原车语义样本（SpeechHMI assets/cfg/localSematic.cfg）顶层键是 service，
+        // 例如 {"service":"mapU","operation":"QUERY","slots":{...}}、
+        // {"service":"musicX","operation":"PLAY","slots":{"artist":"刘若英"}}。
+        // 只发 focus 时 SDS 返回空串；两个键都发以兼容两代解析实现。
+        o.put("service", focus);
         if (rawText != null) o.put("rawText", rawText);
         o.put("operation", operation);
         if (!VoiceConfig.SEMANTIC_FLAT.equals(mode)) {

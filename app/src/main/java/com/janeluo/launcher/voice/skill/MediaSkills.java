@@ -10,8 +10,7 @@ import com.janeluo.launcher.data.MediaBridge;
 import com.janeluo.launcher.data.MediaState;
 import com.janeluo.launcher.data.adapter.CarVolumeClient;
 import com.janeluo.launcher.voice.VoiceProbe;
-import com.janeluo.launcher.voice.sds.PlatformClient;
-import com.janeluo.launcher.voice.sds.SemanticBuilder;
+import com.janeluo.launcher.voice.sds.AiQutingClient;
 
 import org.json.JSONObject;
 
@@ -20,9 +19,10 @@ import java.util.List;
 /**
  * 媒体技能：点歌与播放控制。
  *
- * 点歌链路（A6）：
- *  1. SDS {@code musicX.play}（原车同一执行层，能搜到本地/在线曲库）；
- *  2. 失败时对当前活动媒体会话发 {@code playFromSearch}（等价"播放某关键词"，各播放器通用）；
+ * 点歌链路（A6，2026-11-20 实车验证）：
+ *  1. 爱趣听控制 SDK：bind {@code UpdateWidgetService} → Messenger semanticSearch(0x3f4)
+ *     携带 iFlytek 语义信封 → 爱趣听搜索并播放（实车已验刘若英/周杰伦出声）；
+ *  2. 只有 SDK 通道不可用时才对当前活动会话发 {@code playFromSearch} 兜底；
  *  3. 仍失败则打开媒体应用并说明，绝不假装已播放。
  *
  * 播放控制走 MediaSession（DataHub 已维护的会话），音量走 CarAudioManager 音量组。
@@ -32,11 +32,9 @@ public final class MediaSkills {
     /** play_music：点歌。 */
     public static final class PlayMusic extends Skill {
         private final Context ctx;
-        private final SemanticBuilder semantic;
 
-        public PlayMusic(Context c, SemanticBuilder builder) {
+        public PlayMusic(Context c) {
             ctx = c.getApplicationContext();
-            semantic = builder;
         }
 
         @Override public String name() { return "play_music"; }
@@ -64,39 +62,19 @@ public final class MediaSkills {
             String desc = !song.isEmpty() ? (artist.isEmpty() ? song : artist + "的" + song)
                     : (artist.isEmpty() ? album : artist + "的歌");
 
-            if (PlatformClient.get().available()) {
-                // Spec §6：先走 onSearchPlayList 列表查询（原车同一套媒体库），
-                // 再交给 musicX 语义真正播放；列表命中数写诊断，便于实车校正。
-                final int[] hits = {0};
-                final boolean[] listDone = {false};
-                PlatformClient.get().setPlayListListener((type, listResult) -> {
-                    hits[0] = countItems(listResult);
-                    listDone[0] = true;
-                });
-                boolean searched = PlatformClient.get().searchPlayList(
-                        searchParams(song, artist, album));
-                long deadline = System.currentTimeMillis() + 1200L;
-                while (!listDone[0] && System.currentTimeMillis() < deadline) Thread.sleep(50);
-                VoiceProbe.log("媒体", "searchPlayList sent=" + searched + " hits=" + hits[0]);
-
-                final String[] result = {null};
-                final boolean[] done = {false};
-                PlatformClient.get().execute(
-                        semantic.music("播放" + desc, song, artist, album, null, opt(a, "source", "")),
-                        (ok, msg) -> {
-                            result[0] = ok ? ("正在播放" + desc) : msg;
-                            done[0] = true;
-                        });
-                for (int i = 0; i < 30 && !done[0]; i++) Thread.sleep(100);
-                String r = result[0];
-                if (r != null && r.startsWith("正在播放")) {
-                    Thread.sleep(500L);
-                    return mediaConfirm(desc);
-                }
-                VoiceProbe.log("媒体", "SDS 点歌未受理: " + r);
-            } else {
-                PlatformClient.get().ensureBound();
+            // 爱趣听控制 SDK（2026-11-20 实车验证）：Messenger semanticSearch 0x3f4。
+            AiQutingClient aiq = AiQutingClient.get();
+            aiq.attach(ctx);
+            String query = "播放" + desc;
+            boolean sent = aiq.play(query, artist, song, album);
+            VoiceProbe.log("媒体", "爱趣听发送=" + sent + " query=" + query);
+            if (sent) {
+                String confirmed = awaitPlayback(5000L);
+                if (confirmed != null) return confirmed;
+                return "已请爱趣听播放" + desc
+                        + "；如果没声音，请先在爱趣听完成QQ音乐绑定/登录后再试";
             }
+            VoiceProbe.log("媒体", "爱趣听通道不可用，转 playFromSearch");
 
             // 兜底 1：对当前活动会话发 playFromSearch
             String viaSearch = MediaSearchFallback.searchAndPlay(ctx, !song.isEmpty() ? song : artist);
@@ -111,42 +89,40 @@ public final class MediaSkills {
             }
         }
 
-        private static String searchParams(String song, String artist, String album) {
-            try {
-                org.json.JSONObject o = new org.json.JSONObject().put("focus", "music");
-                if (song != null && !song.isEmpty()) o.put("song", song);
-                if (artist != null && !artist.isEmpty()) o.put("artist", artist);
-                if (album != null && !album.isEmpty()) o.put("album", album);
-                return o.toString();
-            } catch (Throwable t) {
-                return "{\"focus\":\"music\"}";
-            }
-        }
-
-        /** 列表 JSON 里的条目数：兼容数组与 {data/list/items:[...]} 两种形态。 */
-        private static int countItems(String json) {
-            if (json == null || json.isEmpty()) return 0;
-            try {
-                String t = json.trim();
-                if (t.startsWith("[")) return new org.json.JSONArray(t).length();
-                org.json.JSONObject o = new org.json.JSONObject(t);
-                for (String key : new String[]{"data", "list", "items", "songs", "results"}) {
-                    org.json.JSONArray a = o.optJSONArray(key);
-                    if (a != null) return a.length();
+        /**
+         * 等待爱趣听真正开始播放。只认 {@code com.tencent.wecarflow} 的会话，
+         * 避免把蓝牙/酷我「正在播的上一首」当成本次点歌成功。
+         */
+        private static String awaitPlayback(long ms) {
+            long end = System.currentTimeMillis() + ms;
+            while (System.currentTimeMillis() < end) {
+                MediaState m = DataHub.get().media;
+                if (isAiQutingPlaying(m)) {
+                    if (!m.name.isEmpty()) {
+                        return "正在播放" + m.name + (m.singer.isEmpty() ? "" : "，" + m.singer);
+                    }
+                    return "爱趣听已开始播放";
                 }
-                return o.length() > 0 ? 1 : 0;
-            } catch (Throwable e) {
-                return 0;
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException e) {
+                    break;
+                }
             }
+            return null;
         }
 
-        private static String mediaConfirm(String desc) {
-            MediaState m = DataHub.get().media;
-            if (!m.name.isEmpty()) {
-                return "正在播放" + m.name + (m.singer.isEmpty() ? "" : "，" + m.singer);
+        private static boolean isAiQutingPlaying(MediaState m) {
+            if (!m.playing) return false;
+            if (m.sourcePkg != null && m.sourcePkg.contains("wecarflow")) return true;
+            for (MediaState.SessionInfo s : m.sessions) {
+                if (s != null && s.playing && s.pkg != null && s.pkg.contains("wecarflow")) {
+                    return true;
+                }
             }
-            return "正在播放" + desc;
+            return false;
         }
+
     }
 
     /** media_control：播放控制。 */
