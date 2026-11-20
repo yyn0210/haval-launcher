@@ -31,6 +31,10 @@ public final class VoiceState {
     public volatile long followUpMs = 0L;
     /** LLM 是否仍在流式输出（决定"AI 生成中"与尾部光标，不等同于 THINKING）。 */
     public volatile boolean streaming = false;
+    /** 实时字幕：聆听中当前累计的识别文本（非最终结果）。 */
+    public volatile String partialText = "";
+    /** 回答结束后胶囊是否继续保留（可点击重开），默认 8s。 */
+    public volatile boolean capsuleHold = false;
 
     public static String stageName(int s) {
         switch (s) {
@@ -56,6 +60,8 @@ public final class VoiceState {
         v.followUp = followUp;
         v.followUpMs = followUpMs;
         v.streaming = streaming;
+        v.partialText = partialText;
+        v.capsuleHold = capsuleHold;
         return v;
     }
 }

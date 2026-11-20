@@ -29,6 +29,9 @@ import com.janeluo.launcher.voice.VoiceProbe;
  */
 public final class VoiceDialogCard extends FrameLayout {
     private static final int W = 640, H = 440;
+    /** 长回答自适应高度：基准 440，常规长文 560，超长 600。 */
+    private static final int BASE_H = 440, MID_H = 560, MAX_H = 600;
+    private static final float CLOSE_DY = 120f;
 
     private final VoiceChatView chat;
     private final VoiceIconButton close;
@@ -40,11 +43,17 @@ public final class VoiceDialogCard extends FrameLayout {
     private final TextView copyBtn, likeBtn, dislikeBtn;
     private TextView note;
     private final TextView retry;
+    private final VoiceDragHandle dragHandle;
 
     private final VoiceConfig cfg;
     private final Handler main = new Handler(Looper.getMainLooper());
     private String lastAnswer = "";
     private boolean liked, disliked;
+
+    private int cardH = BASE_H;
+    private long lastSessionId = -1;
+    private Runnable onClose;
+    private android.animation.ValueAnimator heightAnim;
 
     public VoiceDialogCard(Context c) {
         super(c);
@@ -65,7 +74,16 @@ public final class VoiceDialogCard extends FrameLayout {
         clp.leftMargin = Ui.px(14);
         clp.topMargin = Ui.px(14);
         addView(close, clp);
-        close.setOnClickListener(v -> VoiceAssistant.get().dismiss());
+        close.setOnClickListener(v -> VoiceAssistant.get().dismiss("close-button"));
+
+        dragHandle = new VoiceDragHandle(c, new VoiceDragHandle.Listener() {
+            @Override public void onDrag(float dy) { dragBy(dy); }
+            @Override public void onRelease(float dy) { dragRelease(dy); }
+        });
+        LayoutParams hlp = new LayoutParams(Ui.px(72), Ui.px(36),
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hlp.topMargin = Ui.px(2);
+        addView(dragHandle, hlp);
 
         demoBadge = new TextView(c);
         demoBadge.setText("演示");
@@ -191,13 +209,21 @@ public final class VoiceDialogCard extends FrameLayout {
     }
 
     public void render(VoiceState s) {
+        boolean newSession = s.sessionId != lastSessionId;
+        if (newSession) {
+            lastSessionId = s.sessionId;
+            if (heightAnim != null) heightAnim.cancel();
+            cardH = BASE_H;
+            setTranslationY(0f);
+        }
         chat.render(s);
         demoBadge.setVisibility(s.demo ? VISIBLE : GONE);
 
         boolean empty = (s.turns == null || s.turns.length == 0)
-                && isEmpty(s.userText) && isEmpty(s.answerText);
+                && isEmpty(s.userText) && isEmpty(s.answerText) && isEmpty(s.partialText);
         boolean listening = s.stage == VoiceState.WAKING || s.stage == VoiceState.LISTENING;
-        chips.setVisibility(empty && listening && cfg.suggestions() ? VISIBLE : GONE);
+        chips.setVisibility(empty && listening && cfg.suggestions() && isEmpty(s.hint)
+                ? VISIBLE : GONE);
         retry.setVisibility(s.stage == VoiceState.ERROR ? VISIBLE : GONE);
         // "AI 生成中"跟随真实流式状态，而不是只看 THINKING：首个分片到达时仍在生成
         generating.setVisibility(s.stage == VoiceState.THINKING || s.streaming ? VISIBLE : GONE);
@@ -220,7 +246,94 @@ public final class VoiceDialogCard extends FrameLayout {
             renderFeedback();
         }
         if (empty && !listening) chips.setVisibility(GONE);
+        // 长回答/实时字幕文字变多时平滑加高；新会话直接落到目标高度，避免先缩后展的闪动
+        int want = desiredHeight(s);
+        if (newSession) {
+            cardH = want;
+            applyHeight(want);
+        } else if (want != cardH) {
+            animateHeightTo(want);
+        }
     }
+
+    /** 依据当前轮文本量选择 440/560/600；partial 也算，历史轮次由对话区滚动承载。 */
+    private int desiredHeight(VoiceState s) {
+        int len = (s.userText == null ? 0 : s.userText.length())
+                + (s.answerText == null ? 0 : s.answerText.length())
+                + (s.partialText == null ? 0 : s.partialText.length());
+        if (len > 260) return MAX_H;
+        if (len > 90) return MID_H;
+        return BASE_H;
+    }
+
+    private void animateHeightTo(int target) {
+        target = Math.max(BASE_H, Math.min(MAX_H, target));
+        if (heightAnim != null) heightAnim.cancel();
+        final int from = cardH;
+        final int to = target;
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(from, to);
+        a.setDuration(Design.DUR_SLOW);
+        a.setInterpolator(Design.easeOut());
+        a.addUpdateListener(anim -> applyHeight(Math.round((Float) anim.getAnimatedValue())));
+        a.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) {
+                cardH = to;
+                applyHeight(to);
+            }
+        });
+        heightAnim = a;
+        a.start();
+    }
+
+    private void applyHeight(int h) {
+        cardH = h;
+        int delta = h - BASE_H;
+        android.view.ViewGroup.LayoutParams lp = getLayoutParams();
+        if (lp != null) {
+            lp.height = Ui.px(h);
+            setLayoutParams(lp);
+        }
+        android.view.ViewGroup.LayoutParams clp = chat.getLayoutParams();
+        if (clp != null) {
+            clp.height = Ui.px(236 + delta);
+            chat.setLayoutParams(clp);
+        }
+        setTop(chips, 320 + delta);
+        setTop(retry, 320 + delta);
+        setTop(generating, 324 + delta);
+        setTop(notice, 318 + delta);
+    }
+
+    private void setTop(View v, int designPx) {
+        android.view.ViewGroup.LayoutParams p = v.getLayoutParams();
+        if (p instanceof LayoutParams) {
+            ((LayoutParams) p).topMargin = Ui.px(designPx);
+            v.setLayoutParams(p);
+        }
+    }
+
+    private void dragBy(float dy) {
+        setTranslationY(dy);
+        setAlpha(Math.max(0.55f, 1f - dy / 520f));
+    }
+
+    private void dragRelease(float dy) {
+        if (dy >= CLOSE_DY) {
+            if (onClose != null) onClose.run();
+            else VoiceAssistant.get().dismiss("swipe-down");
+            return;
+        }
+        animate().translationY(0f).alpha(1f)
+                .setDuration(Design.DUR_BASE).setInterpolator(Design.easeOut()).start();
+    }
+
+    /** 外部（窗口控制器）在重新展开时复位下滑位移。 */
+    public void resetDrag() {
+        setTranslationY(0f);
+        setAlpha(1f);
+    }
+
+    public void setOnCloseRequested(Runnable r) { onClose = r; }
 
     private void renderFeedback() {
         likeBtn.setTextColor(liked ? Theme.accent() : VoicePalette.actionText());

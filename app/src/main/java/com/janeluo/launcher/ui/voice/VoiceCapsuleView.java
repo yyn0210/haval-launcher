@@ -44,6 +44,9 @@ public final class VoiceCapsuleView extends LinearLayout {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         lp.leftMargin = Ui.px(10);
         addView(label, lp);
+
+        setClickable(true);
+        Design.press(this, 0.97f);
     }
 
     public void setState(int stage, String text) {
@@ -55,7 +58,7 @@ public final class VoiceCapsuleView extends LinearLayout {
         wave.setLevel(level);
     }
 
-    /** 胶囊文案（与状态机一一对应，A14）。 */
+    /** 胶囊文案（与状态机一一对应，A14；IDLE 保留期为可点重开）。 */
     public static String textFor(VoiceState s) {
         switch (s.stage) {
             case VoiceState.WAKING:
@@ -73,7 +76,7 @@ public final class VoiceCapsuleView extends LinearLayout {
             case VoiceState.ERROR:
                 return "没听清";
             default:
-                return "你可以继续说话…";
+                return s.capsuleHold ? "点此继续对话" : "你可以继续说话…";
         }
     }
 }

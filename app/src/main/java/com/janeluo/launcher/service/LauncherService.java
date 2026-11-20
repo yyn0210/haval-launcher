@@ -9,6 +9,8 @@ import com.janeluo.launcher.util.L;
 
 /** 常驻数据服务（SYS-04 语义）：持有数据订阅与最近应用记录，前台服务保活。 */
 public class LauncherService extends Service {
+    private com.janeluo.launcher.ui.voice.VoiceOverlayWindow voiceOverlay;
+
     @Override public void onCreate() {
         super.onCreate();
         L.i("LauncherService onCreate");
@@ -31,6 +33,14 @@ public class LauncherService extends Service {
                 com.janeluo.launcher.voice.VoiceAssistant.get();
         voice.init(this);
         voice.start();
+        // 系统级语音浮层：跟随常驻服务创建，桌面/第三方应用前台都能显示
+        voiceOverlay = new com.janeluo.launcher.ui.voice.VoiceOverlayWindow(this);
+        voiceOverlay.attach();
+    }
+
+    @Override public void onDestroy() {
+        if (voiceOverlay != null) voiceOverlay.detach();
+        super.onDestroy();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

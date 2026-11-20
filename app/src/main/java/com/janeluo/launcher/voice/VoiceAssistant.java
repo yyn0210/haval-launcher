@@ -14,12 +14,16 @@ import com.janeluo.launcher.ui.HomeActivity;
 import com.janeluo.launcher.voice.asr.AsrEngine;
 import com.janeluo.launcher.voice.asr.CloudAsrEngine;
 import com.janeluo.launcher.voice.asr.MockAsrEngine;
+import com.janeluo.launcher.voice.asr.MockRealtimeAsrEngine;
+import com.janeluo.launcher.voice.asr.OpenAiRealtimeAsrEngine;
+import com.janeluo.launcher.voice.asr.StreamingAsrEngine;
 import com.janeluo.launcher.voice.audio.AudioFocusHelper;
 import com.janeluo.launcher.voice.audio.VoiceRecorder;
 import com.janeluo.launcher.voice.intent.IntentFastPath;
 import com.janeluo.launcher.voice.llm.ContextBuilder;
 import com.janeluo.launcher.voice.llm.LlmClient;
 import com.janeluo.launcher.voice.llm.LlmConfig;
+import com.janeluo.launcher.voice.net.MockRealtimeServer;
 import com.janeluo.launcher.voice.sds.PlatformClient;
 import com.janeluo.launcher.voice.sds.SemanticBuilder;
 import com.janeluo.launcher.voice.skill.ChatSkills;
@@ -54,6 +58,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     /** 浮层淡出时间（回答结束后）。 */
     private static final long AUTO_HIDE_MS = 4000L;
+    /** 回答结束后胶囊额外保留时间（可点击重开）。 */
+    private static final long CAPSULE_HOLD_MS = 8000L;
+    /** 录音结束等待流式最终文本的上限；超时回退整句识别。 */
+    private static final long STREAM_FINAL_TIMEOUT_MS = 3500L;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
@@ -88,6 +96,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private long sessionId;
     private LlmClient activeLlm;
     private com.janeluo.launcher.voice.net.MockLlmServer mockLlm;
+    /** 实时字幕：mock 实时服务（演示模式）与当前轮的流式引擎。 */
+    private MockRealtimeServer mockRealtime;
+    private volatile StreamTurn streamTurn;
+    private long streamSeq;
     /** 本轮是否已经把流式文本喂给 TTS（决定 finishTurn 是否要重置重播）。 */
     private volatile boolean ttsStreamed;
 
@@ -146,7 +158,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
         wakeWordSettings = new WakeWordSettings(app);
         com.janeluo.launcher.voice.sds.SemanticCatalog.setOverride(cfg.semanticOverride());
         mockLlm = new com.janeluo.launcher.voice.net.MockLlmServer();
-        if (cfg.demo()) mockLlm.start();
+        mockRealtime = new MockRealtimeServer();
+        if (cfg.demo()) {
+            mockLlm.start();
+            mockRealtime.start();
+        }
         PlatformClient.get().attach(app);
         VoiceProbe.log("启动", "配置：mode=" + cfg.semanticMode()
                 + " demo=" + cfg.demo() + " tts=" + cfg.ttsEnabled()
@@ -160,15 +176,19 @@ public final class VoiceAssistant implements WakeManager.Listener {
         WakeManager.get().setListener(this);
         hardKeyProbe = new HardKeyProbe(app, cfg);
         stockWake = new StockWakeBridge(app, cfg);
-        stockSource = new StockSourceChannel(app, cfg);
+        stockSource = createStockSource();
         stockWake.setWakeWord(wakeWordSettings.currentWord());
         // 首启就把 ⑤/⑥ 的真实状态接到诊断汇总，避免面板上显示 "?"
         stockWake.setStateListener(() -> hardKeyProbe.setStockFlags(stockWake.channelFlags()));
         if (cfg.demo() && !mockLlm.running()) mockLlm.start();
+        if (cfg.demo() && (mockRealtime == null || !mockRealtime.running())) {
+            if (mockRealtime == null) mockRealtime = new MockRealtimeServer();
+            mockRealtime.start();
+        }
         worker.execute(() -> {
             hardKeyProbe.start();
             stockWake.start();
-            stockSource.start();
+            if (stockSource != null) stockSource.start();
             hardKeyProbe.setStockFlags(stockWake.channelFlags());
             tts.init(app);
         });
@@ -228,14 +248,26 @@ public final class VoiceAssistant implements WakeManager.Listener {
     public synchronized void stop() {
         if (!started) return;
         started = false;
+        cancelStreaming();
         if (hardKeyProbe != null) hardKeyProbe.stop();
         if (stockWake != null) stockWake.stop();
         if (stockSource != null) stockSource.stop();
+        if (mockRealtime != null) mockRealtime.stop();
         if (dockReceiver != null) {
             try { app.unregisterReceiver(dockReceiver); } catch (Throwable ignored) {}
             dockReceiver = null;
         }
         tts.release();
+    }
+
+    /** 模拟器没有 aptiv 平台库：类加载失败时降级为“该通道不可用”，不影响其余通道。 */
+    private StockSourceChannel createStockSource() {
+        try {
+            return new StockSourceChannel(app, cfg);
+        } catch (Throwable t) {
+            VoiceProbe.log("启动", "SSM 原车源通道不可用（无 aptiv 平台库）: " + t);
+            return null;
+        }
     }
 
     public void attachHome(HomeActivity a) {
@@ -271,8 +303,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
         cfg.setDemo(on);
         if (on) {
             if (!mockLlm.running()) mockLlm.start();
+            if (mockRealtime == null) mockRealtime = new MockRealtimeServer();
+            if (!mockRealtime.running()) mockRealtime.start();
         } else {
             mockLlm.stop();
+            if (mockRealtime != null) mockRealtime.stop();
         }
         VoiceProbe.log("设置", "演示模式=" + on);
     }
@@ -293,12 +328,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
             if (stockSource != null) stockSource.stop();
             hardKeyProbe = new HardKeyProbe(app, cfg);
             stockWake = new StockWakeBridge(app, cfg);
-            stockSource = new StockSourceChannel(app, cfg);
+            stockSource = createStockSource();
             stockWake.setWakeWord(wakeWordSettings.currentWord());
             stockWake.setStateListener(() -> hardKeyProbe.setStockFlags(stockWake.channelFlags()));
             hardKeyProbe.start();
             stockWake.start();
-            stockSource.start();
+            if (stockSource != null) stockSource.start();
             hardKeyProbe.setStockFlags(stockWake.channelFlags());
         });
     }
@@ -394,14 +429,27 @@ public final class VoiceAssistant implements WakeManager.Listener {
     }
 
     /** 浮层点击空白/BACK：立即退出。 */
-    public void dismiss() {
-        VoiceProbe.log("会话", "用户退出");
+    public void dismiss() { dismiss("user"); }
+
+    /** @param reason 关闭来源：tap-outside / back / swipe-down / close-button / user */
+    public void dismiss(String reason) {
+        if (stage == VoiceState.IDLE && !state.capsuleHold
+                && streamTurn == null && (recorder == null || !recorder.isRunning())) {
+            main.removeCallbacks(hideRunnable);
+            setVisible(false);
+            return;
+        }
+        VoiceProbe.log("会话", "用户退出 reason=" + reason);
         cancelOnFinish = true;
         followUpWindow = false;
         followUpEligible = false;
         state.followUp = false;
         state.followUpMs = 0L;
+        state.capsuleHold = false;
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
+        main.removeCallbacks(hideRunnable);
+        cancelStreaming();
         if (activeLlm != null) activeLlm.cancel();
         cloudAsr.cancel();
         if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
@@ -409,6 +457,35 @@ public final class VoiceAssistant implements WakeManager.Listener {
         PlatformClient.get().abandonFocus();
         setStage(VoiceState.IDLE);
         setVisible(false);
+    }
+
+    /**
+     * 胶囊保留期点击：重新展开同一会话。连续对话开启时直接进入追加聆听；
+     * 否则展示最近一轮内容并保留 8s。
+     */
+    public void reopenFromCapsule() {
+        if (cfg == null || stage != VoiceState.IDLE) return;
+        VoiceProbe.log("会话", "胶囊点击重开");
+        state.capsuleHold = false;
+        main.removeCallbacks(capsuleHoldEnd);
+        main.removeCallbacks(hideRunnable);
+        main.removeCallbacks(followUpTick);
+        state.hint = "";
+        sessionId++;
+        state.sessionId = sessionId;
+        followUpCount = 0;
+        sessionStartMs = SystemClock.elapsedRealtime();
+        setVisible(true);
+        if (cfg.continuous() && (cfg.demo() || VoiceRecorder.hasPermission(app))) {
+            startFollowUpWindow();
+            return;
+        }
+        state.partialText = "";
+        pushState();
+        state.capsuleHold = true;
+        pushState();
+        main.postDelayed(hideRunnable, AUTO_HIDE_MS);
+        main.postDelayed(capsuleHoldEnd, CAPSULE_HOLD_MS);
     }
 
     // ---------------- 会话流程 ----------------
@@ -419,6 +496,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.userText = "";
         state.answerText = "";
         state.hint = "";
+        state.partialText = "";
+        state.capsuleHold = false;
         state.level = 0f;
         state.followUp = false;
         state.followUpMs = 0L;
@@ -432,6 +511,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpEligible = false;
         sessionStartMs = SystemClock.elapsedRealtime();
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
+        main.removeCallbacks(hideRunnable);
+        cancelStreaming();
         tts.reset();
         VoiceProbe.markSessionStart();
         setVisible(true);
@@ -460,28 +542,194 @@ public final class VoiceAssistant implements WakeManager.Listener {
         ui(() -> {
             state.userText = "";
             state.answerText = "";
+            state.partialText = "";
             state.followUp = followUp;
             state.followUpMs = followUp ? FOLLOW_UP_MS : 0L;
+            StreamTurn t = openStreaming();
+            // 流式首字到达前也先给「识别中」占位；首个 partial 到达时清除
+            state.hint = "识别中…";
             setStage(VoiceState.LISTENING);
             VoiceProbe.log("会话", (followUp ? "追加聆听 #" + followUpCount : "开始聆听") + " / 会话 " + sessionId);
             if (cfg.demo()) {
                 if (followUp) {
-                    // 演示模式没有麦克风：窗口保留，由建议词/调试文本继续同一会话
+                    // 演示模式没有麦克风：窗口保留，由建议词/调试文本继续同一会话，
+                    // 不自动产出预设文本（否则会无限自我对话）
+                    if (t != null) cancelStreaming();
+                    state.hint = "";
+                    pushState();
                     return;
                 }
                 // 演示/自检：不碰麦克风，直接按预设文本产出识别结果
                 main.postDelayed(() -> {
                     if (stage != VoiceState.LISTENING) return;
-                    setStage(VoiceState.THINKING);
-                    mockAsr.recognize(null, new AsrEngine.Callback() {
-                        @Override public void onResult(String text) { handleText(text.trim()); }
-                        @Override public void onError(String message) { asrFallback(message); }
-                    });
+                    if (t != null) {
+                        if (mockRealtime != null) {
+                            mockRealtime.setText(MockAsrEngine.preset().isEmpty()
+                                    ? "打开空调" : MockAsrEngine.preset());
+                        }
+                        awaitStreamFinal(t, VoiceAssistant.this::runMockAsrTurn);
+                    } else {
+                        runMockAsrTurn();
+                    }
                 }, 800L);
                 return;
             }
             recorder.start(recorderListener, followUp ? (int) FOLLOW_UP_MS : 6000);
         });
+    }
+
+    /** 演示模式的本地整句兜底（不碰麦克风）。 */
+    private void runMockAsrTurn() {
+        if (stage != VoiceState.LISTENING) return;
+        setStage(VoiceState.THINKING);
+        mockAsr.recognize(null, new AsrEngine.Callback() {
+            @Override public void onResult(String text) { handleText(text.trim()); }
+            @Override public void onError(String message) { asrFallback(message); }
+        });
+    }
+
+    // ---------------- 实时字幕（流式 ASR） ----------------
+
+    /** 一轮流式识别的上下文：引擎、累计 partial、最终文本与回退动作。 */
+    private static final class StreamTurn {
+        final long id;
+        final StreamingAsrEngine engine;
+        final long startedAt = SystemClock.elapsedRealtime();
+        final StringBuilder partial = new StringBuilder();
+        volatile boolean completed;
+        volatile boolean failed;
+        volatile boolean finishRequested;
+        volatile boolean firstPartialLogged;
+        volatile long firstPartialMs;
+        volatile int partialCount;
+        volatile String finalText = "";
+        volatile String fallbackReason = "";
+        volatile Runnable fallback;
+
+        StreamTurn(long id, StreamingAsrEngine engine) {
+            this.id = id;
+            this.engine = engine;
+        }
+    }
+
+    /**
+     * 本轮聆听是否启用流式字幕：演示模式走内置 mock 服务，真实模式要求开关开启且
+     * 配置了 WebSocket 地址；否则返回 null，UI 走整句识别并显示「识别中…」。
+     */
+    private StreamTurn openStreaming() {
+        cancelStreaming();
+        StreamingAsrEngine engine = null;
+        if (cfg.demo() && mockRealtime != null && mockRealtime.running()) {
+            engine = new MockRealtimeAsrEngine(mockRealtime);
+        } else if (cfg.realtimeEnabled() && !cfg.realtimeWs().isEmpty()) {
+            OpenAiRealtimeAsrEngine e = new OpenAiRealtimeAsrEngine(
+                    cfg.realtimeWs(), cfg.realtimeModel(), cfg.realtimeLanguage(), cfg.key());
+            if (e.isAvailable()) engine = e;
+        }
+        if (engine == null) return null;
+
+        final StreamTurn t = new StreamTurn(++streamSeq, engine);
+        streamTurn = t;
+        state.partialText = "";
+        recorder.setPcmStreaming(true);
+        VoiceProbe.log("实时识别", "本轮启用 " + engine.name() + " / 会话 " + sessionId);
+        engine.start(new StreamingAsrEngine.Callback() {
+            @Override public void onPartial(String text) {
+                if (streamTurn != t || text == null) return;
+                synchronized (t.partial) {
+                    t.partial.setLength(0);
+                    t.partial.append(text);
+                }
+                state.partialText = text;
+                state.hint = "";
+                t.partialCount++;
+                if (!t.firstPartialLogged) {
+                    t.firstPartialLogged = true;
+                    t.firstPartialMs = SystemClock.elapsedRealtime() - t.startedAt;
+                    VoiceProbe.log("实时识别", "首个 partial +" + t.firstPartialMs + "ms");
+                }
+                pushState();
+            }
+
+            @Override public void onCompleted(String text) {
+                if (streamTurn != t) return;
+                t.completed = true;
+                t.finalText = text == null ? "" : text.trim();
+                VoiceProbe.log("实时识别", "最终文本 " + t.finalText.length() + " 字");
+                if (t.finishRequested) finishWithStream(t);
+            }
+
+            @Override public void onError(String message) {
+                if (streamTurn != t) return;
+                t.failed = true;
+                t.fallbackReason = "error: " + message;
+                VoiceProbe.log("实时识别", "本轮失败: " + message);
+                if (t.finishRequested) fallbackFromStream(t);
+            }
+        });
+        return t;
+    }
+
+    /** 录音结束：先等流式最终文本，超时/失败回退 {@code fallback}（整句识别）。 */
+    private void awaitStreamFinal(final StreamTurn t, final Runnable fallback) {
+        if (t == null || streamTurn != t) {
+            fallback.run();
+            return;
+        }
+        t.fallback = fallback;
+        t.finishRequested = true;
+        t.engine.finish();
+        if (t.completed) {
+            finishWithStream(t);
+            return;
+        }
+        main.postDelayed(() -> {
+            if (streamTurn == t && !t.completed) {
+                t.fallbackReason = "timeout";
+                VoiceProbe.log("实时识别", "等待最终文本超时，回退整句识别");
+                fallbackFromStream(t);
+            }
+        }, STREAM_FINAL_TIMEOUT_MS);
+    }
+
+    private void finishWithStream(StreamTurn t) {
+        if (streamTurn != t) return;
+        String text = t.finalText == null ? "" : t.finalText.trim();
+        if (text.isEmpty()) {
+            t.fallbackReason = "empty-final";
+            fallbackFromStream(t);
+            return;
+        }
+        streamTurn = null;
+        try { t.engine.cancel(); } catch (Throwable ignored) {}
+        recorder.setPcmStreaming(false);
+        state.partialText = "";
+        VoiceProbe.log("实时识别", "来源=stream partial=" + t.partialCount
+                + " 首字=" + t.firstPartialMs + "ms");
+        handleText(text);
+    }
+
+    private void fallbackFromStream(StreamTurn t) {
+        if (streamTurn != t) return;
+        streamTurn = null;
+        try { t.engine.cancel(); } catch (Throwable ignored) {}
+        recorder.setPcmStreaming(false);
+        state.partialText = "";
+        VoiceProbe.log("实时识别", "来源=batch reason=" + (t.fallbackReason == null || t.fallbackReason.isEmpty()
+                ? "unavailable" : t.fallbackReason));
+        Runnable f = t.fallback;
+        if (f != null) f.run();
+        else endSession();
+    }
+
+    private void cancelStreaming() {
+        StreamTurn t = streamTurn;
+        streamTurn = null;
+        if (t != null) {
+            try { t.engine.cancel(); } catch (Throwable ignored) {}
+        }
+        if (recorder != null) recorder.setPcmStreaming(false);
+        state.partialText = "";
     }
 
     private final VoiceRecorder.Listener recorderListener = new VoiceRecorder.Listener() {
@@ -502,20 +750,30 @@ public final class VoiceAssistant implements WakeManager.Listener {
             }
         }
 
+        @Override public void onPcm(byte[] pcm16le, int length) {
+            StreamTurn t = streamTurn;
+            if (t != null) {
+                try { t.engine.push(pcm16le, length); } catch (Throwable ignored) {}
+            }
+        }
+
         @Override public void onFinished(byte[] wav, int durationMs, boolean hadSpeech) {
             state.level = 0f;
             EventCenter.sendEvent(EventConstant.VOICE_LEVEL, 0f);
             if (textOverride) {
                 // 文本/建议词已接管本次会话，忽略录音结果
                 textOverride = false;
+                cancelStreaming();
                 return;
             }
             if (cancelOnFinish) {
                 cancelOnFinish = false;
+                cancelStreaming();
                 endSession();
                 return;
             }
             if (!hadSpeech) {
+                cancelStreaming();
                 if (followUpWindow) {
                     endFollowUpWindow();
                     return;
@@ -532,7 +790,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
             followUpWindow = false;
             state.followUp = false;
             main.removeCallbacks(followUpTick);
-            recognize(wav, durationMs);
+            final StreamTurn t = streamTurn;
+            if (t != null) {
+                awaitStreamFinal(t, () -> recognize(wav, durationMs));
+            } else {
+                recognize(wav, durationMs);
+            }
         }
 
         @Override public void onError(String message) {
@@ -588,6 +851,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         lastUserText = text;
         state.userText = text;
         state.hint = "";
+        state.partialText = "";
+        state.capsuleHold = false;
+        main.removeCallbacks(capsuleHoldEnd);
         pushState();
         VoiceProbe.log("理解", "用户: " + text);
 
@@ -846,8 +1112,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
             return;
         }
         setStage(VoiceState.IDLE);
+        state.capsuleHold = true;
+        pushState();
         main.removeCallbacks(hideRunnable);
+        main.removeCallbacks(capsuleHoldEnd);
         main.postDelayed(hideRunnable, AUTO_HIDE_MS);
+        main.postDelayed(capsuleHoldEnd, CAPSULE_HOLD_MS);
     }
 
     private boolean canFollowUp() {
@@ -876,6 +1146,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpWindow = false;
         state.followUp = false;
         state.followUpMs = 0L;
+        state.capsuleHold = false;
+        main.removeCallbacks(capsuleHoldEnd);
         main.removeCallbacks(followUpTick);
         VoiceProbe.log("会话", "追加聆听静默结束，收起");
         setStage(VoiceState.IDLE);
@@ -895,7 +1167,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpEligible = false;
         state.followUp = false;
         state.followUpMs = 0L;
+        state.capsuleHold = false;
+        state.partialText = "";
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
+        main.removeCallbacks(hideRunnable);
+        cancelStreaming();
         if (stage == VoiceState.SPEAKING) tts.stop();
         if (activeLlm != null) activeLlm.cancel();
         if (recorder.isRunning()) {
@@ -919,11 +1196,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
     public void stopGenerating() {        VoiceProbe.log("会话", "停止生成");
         if (activeLlm != null) activeLlm.cancel();
         tts.stop();
+        cancelStreaming();
         followUpWindow = false;
         followUpEligible = false;
         state.followUp = false;
         state.followUpMs = 0L;
+        state.capsuleHold = false;
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
         setStage(VoiceState.IDLE);
         main.removeCallbacks(hideRunnable);
         main.postDelayed(hideRunnable, 800L);
@@ -933,6 +1213,15 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (stage == VoiceState.IDLE) setVisible(false);
     };
 
+    /** 胶囊 8s 保留期结束：隐藏顶部胶囊（卡片早已在 4s 时收起）。 */
+    private final Runnable capsuleHoldEnd = () -> {
+        if (state.capsuleHold) {
+            state.capsuleHold = false;
+            pushState();
+            if (stage == VoiceState.IDLE) setVisible(false);
+        }
+    };
+
     /** 直接说一句（不出会话流程）：错误提示、重试引导等。 */
     private void say(String text, boolean endAfter) {
         say(text, endAfter, null);
@@ -940,7 +1229,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     private void say(String text, boolean endAfter, Runnable afterSpeak) {
         followUpEligible = false;
+        cancelStreaming();
         state.streaming = false;
+        state.partialText = "";
         state.answerText = text;
         pushState();
         VoiceProbe.log("会话", "提示: " + text);
@@ -981,7 +1272,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.followUp = false;
         state.followUpMs = 0L;
         state.streaming = false;
+        state.capsuleHold = false;
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
+        cancelStreaming();
         state.hint = msg;
         setStage(VoiceState.ERROR);
         pushState();
@@ -1007,6 +1301,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
     /** 错误态 15s 无人处理则收起，避免一直占着屏幕。 */
     private final Runnable errorHide = () -> {
         if (stage == VoiceState.ERROR) {
+            state.capsuleHold = false;
             setStage(VoiceState.IDLE);
             setVisible(false);
         }
@@ -1022,6 +1317,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (cfg == null) return;
         VoiceProbe.log("会话", "错误态重试聆听");
         main.removeCallbacks(errorHide);
+        main.removeCallbacks(hideRunnable);
+        main.removeCallbacks(capsuleHoldEnd);
+        cancelStreaming();
+        state.capsuleHold = false;
         state.hint = "";
         setVisible(true);
         setStage(VoiceState.LISTENING);
@@ -1033,7 +1332,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpEligible = false;
         state.followUp = false;
         state.followUpMs = 0L;
+        state.capsuleHold = false;
         main.removeCallbacks(followUpTick);
+        main.removeCallbacks(capsuleHoldEnd);
+        cancelStreaming();
         setStage(VoiceState.IDLE);
         setVisible(false);
         PlatformClient.get().abandonFocus();

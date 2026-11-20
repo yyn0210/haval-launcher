@@ -95,6 +95,27 @@ public final class VoiceConfig {
     public boolean suggestions() { return sp.getBoolean("suggestions", true); }
     public void setSuggestions(boolean v) { sp.edit().putBoolean("suggestions", v).apply(); }
 
+    // ---------------- 实时字幕（流式 ASR） ----------------
+    /** 实时字幕总开关；关闭时聆听仍走整句识别。 */
+    public boolean realtimeEnabled() { return sp.getBoolean("realtime_enabled", true); }
+    public void setRealtimeEnabled(boolean v) { sp.edit().putBoolean("realtime_enabled", v).apply(); }
+
+    /** OpenAI Realtime 兼容 WebSocket 地址；空串表示未配置（只用整句识别）。 */
+    public String realtimeWs() { return clean(sp.getString("realtime_ws", "")); }
+    public void setRealtimeWs(String v) { sp.edit().putString("realtime_ws", clean(v)).apply(); }
+
+    public String realtimeModel() { return clean(sp.getString("realtime_model", "gpt-4o-mini-transcribe")); }
+    public void setRealtimeModel(String v) {
+        sp.edit().putString("realtime_model",
+                v == null || v.trim().isEmpty() ? "gpt-4o-mini-transcribe" : v.trim()).apply();
+    }
+
+    public String realtimeLanguage() { return clean(sp.getString("realtime_language", "zh")); }
+    public void setRealtimeLanguage(String v) {
+        sp.edit().putString("realtime_language",
+                v == null || v.trim().isEmpty() ? "zh" : v.trim()).apply();
+    }
+
     // ---------------- SDS 语义组装 ----------------
     public String semanticMode() {
         String m = sp.getString("semantic_mode", SEMANTIC_BOTH);

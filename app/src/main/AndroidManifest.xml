@@ -67,6 +67,13 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
     <!--
+        语音悬浮窗（2026-11-21）：系统级窗口优先 TYPE_APPLICATION_OVERLAY，需要
+        SYSTEM_ALERT_WINDOW（platform 签名自动授予；模拟器测试变体用 appops 授予）；
+        被拒时回退 TYPE_PHONE / TYPE_SYSTEM_ALERT，依赖已声明的 INTERNAL_SYSTEM_WINDOW。
+    -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        tools:ignore="ProtectedPermissions" />
+    <!--
         hvacguard 已是历史兜底：system uid 下 direct 写入直接生效，不再需要它。
         保留声明仅为非 system-uid 的开发构建（模拟器/testkey）仍可走 guard。
     -->

@@ -62,8 +62,6 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     private static final int DOCK_H = Dock.HEIGHT;   // 96（栏体 72 垂直居中，无英文键标注行）
 
     private FrameLayout dragLayer;
-    /** 语音浮层（常驻最上层，默认隐藏；由语音助手状态广播驱动显示）。 */
-    private com.janeluo.launcher.ui.voice.VoiceOverlay voiceOverlay;
     private WallpaperLayer wallpaperLayer;
     private Workspace workspace;
     private PageIndicator pageIndicator;
@@ -198,11 +196,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         dragLayer.addView(toastView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 语音浮层：常驻最上层（在 Toast 之前加入，随后 bringToFront 保证在浮层之上）
-        voiceOverlay = new com.janeluo.launcher.ui.voice.VoiceOverlay(this);
-        dragLayer.addView(voiceOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        voiceOverlay.bringToFront();
+        // 语音浮层已改为 LauncherService 持有的系统级悬浮窗（VoiceOverlayWindow），
+        // 这里不再挂 dragLayer，只保留语音助手与桌面的绑定。
         com.janeluo.launcher.voice.VoiceAssistant.get().attachHome(this);
 
         EventCenter.register(systemEvents);
@@ -1528,12 +1523,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     @Override public void onBackPressed() {
-        // 语音浮层优先：BACK 先退出语音
-        if (voiceOverlay != null && voiceOverlay.isShowing()) {
-            com.janeluo.launcher.voice.VoiceAssistant.get().dismiss();
-            return;
-        }
-        // 先关最上层浮层（编辑态内的画廊/抽屉 → 回到编辑），再退编辑，最后才是 HOME 不退出
+        // 语音浮层的 BACK 由系统悬浮窗自行消费；桌面只处理自己的浮层/编辑态
         if (currentOverlay != null && currentOverlay != editOverlayView) { closeOverlay(); return; }
         if (isEditMode()) { exitEdit(); return; }
         // HOME 不退出

@@ -31,15 +31,18 @@ public final class VoiceChatView extends ScrollView {
 
     private String structureKey = "";
     private TextView liveAnswer;
+    private TextView liveUser;
     private String liveText = "";
+    private String livePartial = "";
     private boolean streaming;
+    private boolean partialLive;
     private boolean caretOn = true;
 
     private final Runnable caretTick = new Runnable() {
         @Override public void run() {
             caretOn = !caretOn;
             applyLiveText();
-            if (streaming) blink.postDelayed(this, 500L);
+            if (streaming || partialLive) blink.postDelayed(this, 500L);
         }
     };
 
@@ -62,13 +65,17 @@ public final class VoiceChatView extends ScrollView {
             structureKey = key;
         }
         boolean stream = s.streaming && liveAnswer != null;
-        if (stream != streaming) {
-            streaming = stream;
-            blink.removeCallbacks(caretTick);
+        boolean partial = !TextUtils.isEmpty(s.partialText) && liveUser != null;
+        boolean blinkOn = stream || partial;
+        if (blinkOn != (streaming || partialLive)) {
             caretOn = true;
-            if (streaming) blink.postDelayed(caretTick, 500L);
+            blink.removeCallbacks(caretTick);
+            if (blinkOn) blink.postDelayed(caretTick, 500L);
         }
+        streaming = stream;
+        partialLive = partial;
         if (liveAnswer != null && s.answerText != null) liveText = s.answerText;
+        if (liveUser != null && s.partialText != null) livePartial = s.partialText;
         applyLiveText();
         scrollToBottom();
     }
@@ -85,20 +92,25 @@ public final class VoiceChatView extends ScrollView {
         // 生成中/播报中与"回答从无到有"都会改变结构：必须重建，否则流式首字没有承载的 TextView
         sb.append('\u0004').append(s.stage == VoiceState.THINKING || s.stage == VoiceState.SPEAKING ? "1" : "0");
         sb.append('\u0005').append(s.answerText == null || s.answerText.isEmpty() ? "0" : "1");
+        // 实时字幕：只按"有无 partial"重建，增量只更新同一气泡文字
+        sb.append('\u0006').append(s.partialText == null || s.partialText.isEmpty() ? "0" : "1");
         return sb.toString();
     }
 
     private void rebuild(VoiceState s) {
         column.removeAllViews();
         liveAnswer = null;
+        liveUser = null;
         liveText = "";
+        livePartial = "";
 
         String[] turns = s.turns == null ? new String[0] : s.turns;
         String lastUser = turns.length >= 2 ? turns[turns.length - 2] : "";
         String lastAnswer = turns.length >= 2 ? turns[turns.length - 1] : "";
 
+        boolean hasPartial = !TextUtils.isEmpty(s.partialText);
         boolean empty = turns.length == 0 && TextUtils.isEmpty(s.userText)
-                && TextUtils.isEmpty(s.answerText);
+                && TextUtils.isEmpty(s.answerText) && !hasPartial;
         boolean greeting = empty && s.stage != VoiceState.THINKING && s.stage != VoiceState.SPEAKING;
         if (greeting) {
             View pad = new View(getContext());
@@ -128,6 +140,12 @@ public final class VoiceChatView extends ScrollView {
             liveText = answer;
         }
 
+        if (hasPartial) {
+            TextView bubble = addUserBubbleInternal(s.partialText, true);
+            liveUser = bubble;
+            livePartial = s.partialText;
+        }
+
         if (s.stage == VoiceState.ERROR && !TextUtils.isEmpty(s.hint)) {
             TextView err = new TextView(getContext());
             err.setText(s.hint);
@@ -138,12 +156,25 @@ public final class VoiceChatView extends ScrollView {
     }
 
     private void applyLiveText() {
-        if (liveAnswer == null) return;
-        String shown = liveText + (streaming ? (caretOn ? "|" : " ") : "");
-        if (!shown.equals(liveAnswer.getText().toString())) liveAnswer.setText(shown);
+        if (liveAnswer != null) {
+            String shown = liveText + (streaming ? (caretOn ? "|" : " ") : "");
+            if (!shown.equals(liveAnswer.getText().toString())) liveAnswer.setText(shown);
+        }
+        if (liveUser != null) {
+            // 两行放不下时保留最新文字（近似自动上滚），而不是把新识别内容截掉
+            String tail = livePartial;
+            if (tail.length() > 34) tail = "…" + tail.substring(tail.length() - 34);
+            String shown = tail + (partialLive ? (caretOn ? "▍" : " ") : "");
+            if (!shown.equals(liveUser.getText().toString())) liveUser.setText(shown);
+        }
     }
 
     private void addUserBubble(String text) {
+        addUserBubbleInternal(text, false);
+    }
+
+    /** 用户气泡；live=true 时为实时字幕（半透明 + 尾部光标由 applyLiveText 维护）。 */
+    private TextView addUserBubbleInternal(String text, boolean live) {
         LinearLayout row = new LinearLayout(getContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.END);
@@ -151,16 +182,22 @@ public final class VoiceChatView extends ScrollView {
         TextView bubble = new TextView(getContext());
         bubble.setText(text);
         Design.body(bubble, 22f, VoicePalette.userBubbleText());
-        bubble.setLineSpacing(0, 1.3f);
+        bubble.setLineSpacing(0, 1.45f);
         bubble.setPadding(Ui.px(16), Ui.px(10), Ui.px(16), Ui.px(10));
         bubble.setMaxWidth((int) (contentWidth * 0.72f));
+        if (live) {
+            bubble.setMaxLines(2);
+            bubble.setEllipsize(TextUtils.TruncateAt.END);
+        }
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(VoicePalette.userBubbleBg());
         bg.setCornerRadius(Ui.px(16));
         bubble.setBackground(bg);
+        if (live) bubble.setAlpha(0.7f);
         row.addView(bubble, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         column.addView(row, lp(14, 0, 0, 0));
+        return bubble;
     }
 
     private void addAnswer(String text) {

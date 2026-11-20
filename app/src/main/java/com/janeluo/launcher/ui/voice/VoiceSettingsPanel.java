@@ -118,8 +118,30 @@ public final class VoiceSettingsPanel extends ScrollView {
             render();
         }));
 
-        LinearLayout speech = SettingsRows.section(ctx, column, "播报");
-        SettingsRows.toggle(ctx, speech, "语音播报", "回答同步播报", cfg.ttsEnabled(), cfg::setTtsEnabled);
+        LinearLayout realtime = SettingsRows.section(ctx, column, "实时字幕");
+        SettingsRows.toggle(ctx, realtime, "实时字幕", "聆听时边说边显示识别文字（流式 ASR）",
+                cfg.realtimeEnabled(), on -> {
+                    cfg.setRealtimeEnabled(on);
+                    VoiceProbe.log("设置", "实时字幕=" + on);
+                });
+        valueRow(realtime, "实时端点", cfg.realtimeWs().isEmpty() ? "未配置（使用整句识别）" : cfg.realtimeWs(),
+                v -> input("实时识别 WebSocket 地址（wss://…/realtime，留空=整句识别）",
+                        cfg.realtimeWs(), text -> {
+                            cfg.setRealtimeWs(text);
+                            render();
+                        }));
+        valueRow(realtime, "实时模型", cfg.realtimeModel(), v -> input("实时识别模型（OpenAI Realtime 兼容）",
+                cfg.realtimeModel(), text -> {
+                    cfg.setRealtimeModel(text);
+                    render();
+                }));
+        valueRow(realtime, "实时语言", cfg.realtimeLanguage(), v -> input("实时识别语言（如 zh）",
+                cfg.realtimeLanguage(), text -> {
+                    cfg.setRealtimeLanguage(text);
+                    render();
+                }));
+
+        LinearLayout speech = SettingsRows.section(ctx, column, "播报");        SettingsRows.toggle(ctx, speech, "语音播报", "回答同步播报", cfg.ttsEnabled(), cfg::setTtsEnabled);
         valueRow(speech, "语速", String.valueOf(cfg.ttsRate()), v -> pickRate());
         SettingsRows.toggle(ctx, speech, "连续对话", "回答后 10s 内可继续说话", cfg.continuous(), on -> {
             cfg.setContinuous(on);
@@ -190,6 +212,9 @@ public final class VoiceSettingsPanel extends ScrollView {
         setValue("对话端点", cfg.llmBase());
         setValue("对话模型", cfg.llmModel());
         setValue("密钥", cfg.maskedKey());
+        setValue("实时端点", cfg.realtimeWs().isEmpty() ? "未配置（使用整句识别）" : cfg.realtimeWs());
+        setValue("实时模型", cfg.realtimeModel());
+        setValue("实时语言", cfg.realtimeLanguage());
         setValue("语速", String.valueOf(cfg.ttsRate()));
         setValue("语义组装", semanticLabel());
         setValue("语义映射覆盖", cfg.semanticOverride().isEmpty() ? "使用内置默认" : "已自定义");

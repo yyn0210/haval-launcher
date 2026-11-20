@@ -33,6 +33,12 @@ public final class VoiceRecorder {
         void onSpeechDetected();
         void onFinished(byte[] wav, int durationMs, boolean hadSpeech);
         void onError(String message);
+
+        /**
+         * 录音中的 PCM16 小端分片（16k/单声道），仅 setPcmStreaming(true) 时回调。
+         * 在录音线程调用，接收方自行切主线程/做线程同步。
+         */
+        default void onPcm(byte[] pcm16le, int length) { }
     }
 
     private final Context ctx;
@@ -49,6 +55,10 @@ public final class VoiceRecorder {
     private static final int MAX_RECORD_MS = 15000;
     /** 本次录音的"无人声"超时（连续对话的追加聆听用 10s）。 */
     private int noSpeechTimeoutMs = NO_SPEECH_TIMEOUT_MS;
+    /** 是否把 PCM 分片转发给流式识别（实时字幕）。 */
+    private volatile boolean pcmStreaming;
+
+    public void setPcmStreaming(boolean on) { pcmStreaming = on; }
 
     public VoiceRecorder(Context c, AudioFocusHelper focusHelper) {
         ctx = c.getApplicationContext();
@@ -170,6 +180,12 @@ public final class VoiceRecorder {
                 chunk[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xFF);
             }
             pcm.write(chunk, 0, chunk.length);
+            if (pcmStreaming) {
+                final Listener l = listener;
+                if (l != null) {
+                    try { l.onPcm(chunk, chunk.length); } catch (Throwable ignored) {}
+                }
+            }
 
             final float level = (float) Math.min(1.0, rms / 6000.0);
             main.post(() -> {
