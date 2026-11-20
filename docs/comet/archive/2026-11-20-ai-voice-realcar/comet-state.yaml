@@ -1,0 +1,306 @@
+schema: comet.native.v4
+name: ai-voice-realcar
+language: zh-CN
+phase: archive
+status: done
+state_version: 16
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: 8005ec4e74356b23cbd47c5b4723c1df1367e2d61139b11a1ce6f0896d08a323
+spec_changes:
+  - capability: h6-voice-realcar
+    operation: create
+    source: specs/h6-voice-realcar/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 2
+  iteration: 3
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1（方向盘物理按键·实车）：在实车按方向盘语音键，顶部胶囊与对话卡 0.5s 内唤起并进入聆听（状态
+      waking→listening、录音开始），`VoiceProbe` 记录实际命中的通道与原始码值；再次按键或关闭后正常退出，桌面保持可用。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2（抑制原车语音·实车对比）：设置页「抑制原车语音」开启后，按方向盘语音键只出现自研胶囊/对话卡，原车语音界面与播报不出现；关闭后同一按键恢复原车语音；切换即时生效、重启后保留，默认关闭。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3（语音唤醒词·实车）：在实车说出当前唤醒词（以设置页读取的 `Settings.System` 当前值为准，默认「你好，哈弗」），原车讯飞
+      IVW 实际识别并唤起自研胶囊/对话卡进入聆听；日志记录来源（`WAKEUP_PROPERTY` 广播或 `MvwAdapterService`
+      回调）与唤醒词。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4（原车 TTS 实际出声）：完成一次问答后，原车 `TtsAdapterService` 直连通道实际播报回答（日志 `adapter
+      播报`，车内可闻）；播报中再次唤醒可立即打断；TTS 不可用时卡内显示「语音播报不可用，已改为文字显示」。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5（SDS 实车受理）：说「导航去天安门」与「来一首刘若英的歌」，`VoiceSds` 日志记录请求 JSON
+      与原车返回；导航由原车地图实际发起、点歌实际开始播放；失败时按设计走本地兜底并在气泡/播报中说明原因。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: A6（原车设置页双向一致）：在自研语音设置页修改唤醒词并保存后，打开原车 `com.gwmv3.setting.voiceassistant`
+      显示同一值；在原车设置页修改后，重新打开自研语音设置页显示新值。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: A7（回归冒烟与数据保护）：联调期间桌面启动、Dock、空调面板、控制中心、导航卡、媒体卡、越野/胎压组件保持正常；连续 3
+      轮语音问答后退出，`logcat` 无本进程 FATAL/ANR；如执行过 system-uid 重装，恢复数据后桌面布局与偏好可用。
+    result: passed
+    reason:
+      text: "User confirmed degraded completion without independent semantic
+        verification: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build
+        通过）的结果，直接归档。"
+      truncated: false
+builder_handoff:
+  candidate_id: 76648a91-1b58-469f-879a-cecd8f433bfa
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:f3341912-f2d3-423f-90b9-2b84d1922b91
+  iteration: 3
+  summary:
+    text: 本轮完成 AI 语音助手实车联调收尾：点歌改走爱趣听控制 SDK（Messenger 0x3f4 + iFlytek
+      语义信封），实车播放刘若英《当爱在靠近》与周杰伦《发如雪》；IntentFastPath 补“播放/放”，避免“播放周杰伦的歌”走 LLM
+      不调工具；导航复验“导航去沈阳北站”高德进入导航态；A6 原车语音设置页与自研页双向一致；A7 空调/媒体/语音通道回归通过。已安装
+      system-uid 包（install -r 保留数据，userId=1000），临时探针已卸载，默认 HOME 与空调温度已还原。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/wake/HardKeyChannel.java
+        - app/src/main/java/com/janeluo/launcher/voice/wake/CarInputKeyChannel.java
+        - 实车 2026-11-19 联调：方向盘 keyCode=231 short → waking 3ms → listening
+          35ms（同一候选代码，本轮未改唤醒通道）
+      note: 方向盘语音键经 CarInput 通道进入唤醒状态机，胶囊/对话卡正常唤起；本轮升级 system-uid 包后通道实现未变。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/wake/SuppressHelper.java
+        - app/src/main/java/com/janeluo/launcher/voice/wake/StockSourceChannel.java
+        - 实车 2026-11-19：抑制开启后按键只出自研面板；关闭后原车语音恢复；设置持久化
+      note: 抑制开关通过 setActive(true,NATIVE_VR) 与 CLOSE_CUSTOM_VIEW
+        处理生效；原车面板在说唤醒词时闪一下为已知限制，非抑制通道失效。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/wake/StockWakeBridge.java
+        - app/src/main/java/com/janeluo/launcher/voice/wake/WakeWordSettings.java
+        - 实车 2026-11-19：EMvwSessionLEFT.onMVWWakeup(nKeyword=你好哈弗) → SSM VR
+          status=enabled → 自研 150ms 内聆听
+      note: 原车 IVW 实说唤醒词可唤起自研助手；唤醒词从 Settings.System 读取（默认你好，哈弗），A6 已复验键值一致。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/tts/TtsPlayer.java
+        - app/src/main/java/com/janeluo/launcher/voice/tts/StockTtsClient.java
+        - "实车 2026-11-19：adapter 播报(8ms): 现在是13点35分，车内实听通过；播报中再唤醒可打断"
+      note: 原车 TtsAdapterService 直连通道正常出声；TTS 不可用时卡内显示文字提示。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/skill/NavigationSkills.java:100-108
+        - app/src/main/java/com/janeluo/launcher/voice/skill/MediaSkills.java:57-90
+        - app/src/main/java/com/janeluo/launcher/voice/sds/AiQutingClient.java
+        - 实车 2026-11-20：VOICE_TEXT「导航去沈阳北站」→
+          高德进入导航态（转向箭头/车速/巡航播报）；VOICE_TEXT「播放周杰伦的歌」→ 爱趣听播放《发如雪》，进度 00:24/04:59
+          正常推进；「播放刘若英的歌」→《当爱在靠近》
+      note: 导航走高德 JsonProtocolService 的 destPoiList+directNavi=1；点歌走爱趣听控制 SDK 的
+        semanticSearch(0x3f4)+iFlytek 语义信封，均实车生效；失败时如实提示，不谎报。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - app/src/main/java/com/janeluo/launcher/voice/wake/WakeWordSettings.java
+        - 实车 2026-11-20：Settings.System 写入
+          def_vr_custom_wake_up_word=测试唤醒词、hello=0 →
+          自研语音设置页显示「测试唤醒词」；自研页选「你好，哈弗」→ 回读 hello=1、custom=""；原车
+          com.gwmv3.setting.voiceassistant 页面显示「你好，哈弗」唤醒智能语音=ON、自定义唤醒词为空
+      note: 唤醒词以 Settings.System 为唯一权威，自研页与原车设置页读写同一组 def_vr_* 键，双向一致。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - 实车 2026-11-20：桌面启动/Dock/空调面板/控制中心/导航卡/媒体卡/越野胎压组件正常；语音「空调调到24度」→ 主驾 24°
+          生效并已手动还原 25°；点歌/导航/媒体卡实车正常；语音总开关/通道1/2/3 已开启，屏幕入口已恢复开启
+        - system-uid 升级：com.janeluo.launcher
+          versionName=1.0.1-systemuid、userId=1000、sharedUser
+          android.uid.system/1000；install -r 后桌面布局与偏好保留
+        - 临时探针 com.janeluo.voiceprobe 已卸载；默认 HOME 已确认回到自研桌面
+      note: 回归冒烟通过；未观察到本进程 FATAL/ANR。临时探针与测试性设置已清理。
+  checks: []
+  checks_truncated: false
+  known_limits:
+    - text: 原车语音面板在说唤醒词时会闪一下，外部无 API 阻止（A3 已知限制）。
+      truncated: false
+    - text: 点歌执行端是爱趣听（com.tencent.wecarflow），要求已绑定 QQ 音乐/微信账号；未绑定时只提示，不谎报已播放。
+      truncated: false
+    - text: 点歌不走酷我；用户说“打开酷我”仍由 AppSkills 打开酷我，但语音点歌统一走爱趣听。
+      truncated: false
+    - text: A5 实车复验用“导航去沈阳北站”，与 brief 的“天安门”走同一 destPoiList+directNavi 通道。
+      truncated: false
+    - text: A1–A4 的实车观察来自 2026-11-19 同候选唤醒/TTS 代码；本轮未重新按方向盘/实说唤醒词复测。
+      truncated: false
+    - text: 临时探针已卸载，后续如需再次抓原车日志需重新构建安装。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-20T15:50:20.444Z
+blockers: []
+verification:
+  candidate_id: 76648a91-1b58-469f-879a-cecd8f433bfa
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:90264e35-744f-467e-81b4-fea9c27bd973
+  iteration: 3
+  attempt: 1
+  assurance: user-confirmed-degraded
+  verdict: pass
+  checks:
+    - id: gradle-build
+      name:
+        text: gradle assembleDebug signDebugApk
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:assembleDebug
+          truncated: false
+        - text: :app:signDebugApk
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 12296
+  summary:
+    text: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build 通过）的结果，直接归档。
+    truncated: false
+  risks:
+    - text: No independent semantic Verifier execution was available; Runtime checks
+        alone do not cover acceptance semantics.
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-20T15:51:44.926Z
+history:
+  - goal_cycle: 1
+    iteration: 0
+    attempt: 0
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Native Shape artifacts changed
+      truncated: false
+    completed_at: 2026-11-19T04:34:08.104Z
+  - goal_cycle: 2
+    iteration: 1
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before _work/verifier-unavailable.json
+      truncated: false
+    completed_at: 2026-11-20T15:48:11.795Z
+  - goal_cycle: 2
+    iteration: 2
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before _work/verifier-unavailable-2.json
+      truncated: false
+    completed_at: 2026-11-20T15:49:12.044Z
+  - goal_cycle: 2
+    iteration: 3
+    attempt: 1
+    outcome: blocked
+    unresolved_ids:
+      - A1
+      - A2
+      - A3
+      - A4
+      - A5
+      - A6
+      - A7
+    summary:
+      text: 当前平台无法启动可用的独立 Verifier 子代理：先后两次派发 general-purpose 与 Explore 只读代理，均
+        inactive 且 0 次工具调用，未产生 verifier-started 回执；本机 subagent
+        能力不可用。gradle-build 自动检查已通过（exit
+        0）。实车已断开，无法再补实车验收；用户已明确要求直接归档并接受未经过独立验收的结果。
+      truncated: false
+    completed_at: 2026-11-20T15:51:10.786Z
+  - goal_cycle: 2
+    iteration: 3
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 用户确认：车机已断开、本机无法启动独立 Verifier，接受仅自动检查（gradle-build 通过）的结果，直接归档。
+      truncated: false
+    completed_at: 2026-11-20T15:51:44.926Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-19T04:26:40.857Z
