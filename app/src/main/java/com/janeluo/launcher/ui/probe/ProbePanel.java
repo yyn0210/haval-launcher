@@ -53,6 +53,7 @@ public class ProbePanel extends FrameLayout {
     private static final int GRAY = 0xFF93A4BC;
 
     private final HomeActivity home;
+    private final boolean embedded;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ProbeServer server = ProbeServer.get();
 
@@ -71,15 +72,25 @@ public class ProbePanel extends FrameLayout {
     private String lastExport = "";
 
     public ProbePanel(HomeActivity home) {
+        this(home, false);
+    }
+
+    /**
+     * @param embedded true = 作为设置页内容区子页承载：不自带关闭按钮、内边距交给宿主，
+     *                 否则保持原有的全屏探针浮层形态。
+     */
+    public ProbePanel(HomeActivity home, boolean embedded) {
         super(home);
         this.home = home;
+        this.embedded = embedded;
         setClickable(true);
         setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xFF0A0E16, 0xFF05070C}));
 
         LinearLayout root = new LinearLayout(home);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(Ui.px(40), Ui.px(20), Ui.px(40), Ui.px(16));
+        if (embedded) root.setPadding(0, 0, 0, 0);
+        else root.setPadding(Ui.px(40), Ui.px(20), Ui.px(40), Ui.px(16));
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         root.addView(buildHeader(), new LinearLayout.LayoutParams(
@@ -138,6 +149,12 @@ public class ProbePanel extends FrameLayout {
         sub.setText("实车联调快照 · 通道/权限/原始键值 · 事件与日志 · 扫码下载");
         Design.body(sub, 13f, Theme.onDarkSecondary());
         titleBox.addView(sub);
+        if (embedded) titleBox.setVisibility(GONE);   // 设置页返回条已显示「数据探针」
+
+        if (embedded) {
+            android.view.View spacer = new android.view.View(getContext());
+            row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        }
 
         row.addView(action(Icons.REFRESH, "刷新", false, v -> {
             refreshSnapshot();
@@ -154,6 +171,8 @@ public class ProbePanel extends FrameLayout {
                 LayoutParams.WRAP_CONTENT, Ui.px(44));
         gap2.leftMargin = Ui.px(10);
         row.addView(action(Icons.SEARCH, "扫码下载", true, v -> showQr()), gap2);
+
+        if (embedded) return row;   // 页内子页由设置页的返回条负责关闭
 
         LinearLayout close = new LinearLayout(getContext());
         close.setGravity(Gravity.CENTER);

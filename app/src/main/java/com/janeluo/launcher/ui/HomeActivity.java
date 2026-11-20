@@ -1191,87 +1191,34 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         OverlayAnim.in(currentOverlay);
     }
 
-    /** 数据探针（设置 → 数据探针）：打开即启动手机下载服务。 */
+    /** 数据探针（设置 → 诊断 → 数据探针）：页内子页，打开即启动手机下载服务。 */
     public void showProbe() {
-        closeOverlayNow();
-        currentOverlay = new com.janeluo.launcher.ui.probe.ProbePanel(this);
-        addOverlayAbove(currentOverlay);
-        OverlayAnim.in(currentOverlay);
+        showSettingsMenu(com.janeluo.launcher.ui.settings.SettingsPage.DEST_DIAG);
+        if (currentOverlay instanceof com.janeluo.launcher.ui.settings.SettingsPage) {
+            ((com.janeluo.launcher.ui.settings.SettingsPage) currentOverlay).openProbe();
+        }
     }
 
-    /**
-     * 语音助手设置（设置 → 语音助手）：复用设置菜单的「滚动 + 左下锚定」承载方式，
-     * 内容为 {@link com.janeluo.launcher.ui.voice.VoiceSettingsPanel}。
-     */
+    /** 语音助手设置（设置 → 语音）：页内内容区承载，不再弹 560px 独立面板。 */
     public void showVoiceSettings() {
-        closeOverlayNow();
-        com.janeluo.launcher.ui.voice.VoiceSettingsPanel panel =
-                new com.janeluo.launcher.ui.voice.VoiceSettingsPanel(this);
-        int sb = com.janeluo.launcher.util.SystemPanel.statusBarHeight(this);
-        int screenH = dragLayer != null && dragLayer.getHeight() > 0
-                ? dragLayer.getHeight() : Ui.px(720);
-        int maxH = Math.max(Ui.px(260), screenH - Ui.px(120) - (sb + Ui.px(8)));
-        android.graphics.drawable.Drawable bg = com.janeluo.launcher.util.Design.roundRect(
-                com.janeluo.launcher.util.Theme.LEVEL_PANEL, Ui.px(24));
-        panel.setBackground(bg);
-        panel.setElevation(Ui.px(20));
-        FrameLayout scrim = new FrameLayout(this);
-        scrim.setBackgroundColor(0x88000000);
-        scrim.setClickable(true);
-        scrim.setOnClickListener(v -> closeOverlay());
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
-                Ui.px(560), maxH, Gravity.START | Gravity.BOTTOM);
-        mlp.leftMargin = Ui.px(48);
-        mlp.bottomMargin = Ui.px(120);
-        scrim.addView(panel, mlp);
-        currentOverlay = scrim;
-        dragLayer.addView(scrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scrim.setAlpha(0f);
-        scrim.animate().alpha(1f).setDuration(180).start();
-        OverlayAnim.in(panel);
+        showSettingsMenu(com.janeluo.launcher.ui.settings.SettingsPage.DEST_VOICE);
         if (dock != null) dock.refreshVoiceEntry();
     }
 
     public void showSettingsMenu() {
+        showSettingsMenu(com.janeluo.launcher.ui.settings.SettingsPage.DEST_DESKTOP);
+    }
+
+    public void showSettingsMenu(int dest) {
         closeOverlayNow();
-        com.janeluo.launcher.ui.SettingsMenu menu = new com.janeluo.launcher.ui.SettingsMenu(this);
-        // 设置项可能超过「状态栏底 ~ Dock 上方」：套一层 ScrollView，
-        // 避免原车 80px 状态栏把标题和首行盖住（emulator 24px 时仍完整显示）。
-        int sb = com.janeluo.launcher.util.SystemPanel.statusBarHeight(this);
-        // 用窗口实际高度；DisplayMetrics 在车机会少掉 80px 状态栏
-        int screenH = dragLayer != null && dragLayer.getHeight() > 0
-                ? dragLayer.getHeight() : Ui.px(720);
-        int maxH = Math.max(Ui.px(260), screenH - Ui.px(120) - (sb + Ui.px(8)));
-        menu.measure(View.MeasureSpec.makeMeasureSpec(Ui.px(380), View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int contentH = menu.getMeasuredHeight();
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.setVerticalScrollBarEnabled(true);
-        scroll.setScrollbarFadingEnabled(false);
-        android.graphics.drawable.Drawable bg = menu.getBackground();
-        menu.setBackground(null);
-        scroll.setBackground(bg);
-        scroll.setElevation(Ui.px(20));
-        menu.setElevation(0);
-        scroll.addView(menu, new android.widget.ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        FrameLayout scrim = new FrameLayout(this);
-        scrim.setBackgroundColor(0x88000000);
-        scrim.setClickable(true);
-        scrim.setOnClickListener(v -> closeOverlay());
-        FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(
-                Ui.px(380), Math.min(contentH, maxH), Gravity.START | Gravity.BOTTOM);
-        mlp.leftMargin = Ui.px(48);
-        mlp.bottomMargin = Ui.px(120);   // 页设计：卡片锚定左下、距屏底 120（底栏上方）
-        scrim.addView(scroll, mlp);
-        currentOverlay = scrim;
-        dragLayer.addView(scrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        scrim.setAlpha(0f);
-        scrim.animate().alpha(1f).setDuration(180).start();
-        OverlayAnim.in(scroll);
+        com.janeluo.launcher.ui.settings.SettingsPage page =
+                new com.janeluo.launcher.ui.settings.SettingsPage(this, dest);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP);
+        lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
+        currentOverlay = page;
+        dragLayer.addView(page, lp);
+        OverlayAnim.in(page);
     }
 
     /**
@@ -1383,12 +1330,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     private FrameLayout.LayoutParams overlayParams(View v) {
         FrameLayout.LayoutParams lp;
-        if (v instanceof SettingsMenu) {
-            lp = new FrameLayout.LayoutParams(Ui.px(360), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
-            lp.topMargin = Ui.px(GridGeometry.STATUS_SAFE);
-            lp.leftMargin = Ui.px(48);
-            lp.bottomMargin = Ui.px(120);
-        } else if (v instanceof AllAppsView || v instanceof GalleryView
+        if (v instanceof AllAppsView || v instanceof GalleryView
                 || v instanceof com.janeluo.launcher.ui.probe.ProbePanel
                 || v instanceof com.janeluo.launcher.ui.edit.EditOverlay) {
             // 全屏浮层（P3/P5/编辑态）：y10..720，覆盖底栏（系统状态栏已透明，桌面贴顶）
