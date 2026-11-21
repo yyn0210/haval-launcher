@@ -24,9 +24,9 @@ public final class MediaScrimView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         top = new LinearGradient(0, 0, 0, h * 0.24f,
                 new int[]{0x66000000, 0x00000000}, null, Shader.TileMode.CLAMP);
-        bottom = new LinearGradient(0, h * 0.36f, 0, h,
-                new int[]{0x00000000, 0x80000000, 0xD9000000},
-                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP);
+        bottom = new LinearGradient(0, h * 0.22f, 0, h,
+                new int[]{0x00000000, 0xCC000000, 0xE6000000},
+                new float[]{0f, 0.36f, 1f}, Shader.TileMode.CLAMP);
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -36,7 +36,7 @@ public final class MediaScrimView extends View {
         paint.setShader(top);
         canvas.drawRect(0, 0, w, h * 0.24f, paint);
         paint.setShader(bottom);
-        canvas.drawRect(0, h * 0.36f, w, h, paint);
+        canvas.drawRect(0, h * 0.22f, w, h, paint);
         paint.setShader(null);
     }
 }

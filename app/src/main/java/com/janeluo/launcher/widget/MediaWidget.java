@@ -268,6 +268,8 @@ public class MediaWidget extends WidgetCard {
         chip.setPadding(Ui.px(m.chipPadH), Ui.px(m.chipPadV),
                 Ui.px(m.chipPadH), Ui.px(m.chipPadV));
         chip.setContentDescription("音源");
+        // 音源 chip 是次要按钮：视觉高度 40，至少高于 40dp 触控基线（2026-11-22 E2E）
+        chip.setMinimumHeight(Ui.px(m.chipH));
         chip.setOnClickListener(v -> showSourcePicker());
         Design.press(chip, 0.97f);
 
@@ -595,23 +597,24 @@ public class MediaWidget extends WidgetCard {
             Metrics m = new Metrics();
             if (layout == L_TILE) {
                 m.padX = 16; m.padY = 14; m.cover = 0; m.gap = 0;
-                m.chipH = 26; m.chipPadH = 9; m.chipPadV = 3;
-                m.eqW = 14; m.eqH = 12; m.icon = 16; m.sourceTextSize = 13;
+                m.chipH = 40; m.chipPadH = 9; m.chipPadV = 8;
+                m.eqW = 14; m.eqH = 12; m.icon = 16; m.sourceTextSize = 16;
                 m.sourceMaxW = 130; m.chevron = 11; m.dot = 5;
-                m.titleSize = 22; m.artistSize = 14; m.lyricSize = 13; m.timeSize = 12;
-                m.seekH = 56; m.timeH = 22; m.controlsH = 56;
-                m.play = 56; m.button = 56; m.buttonGap = 8;
+                // 2×2 也要满足 16px 字号下限：满铺 tile 有 356px 高，放得下
+                m.titleSize = 22; m.artistSize = 16; m.lyricSize = 16; m.timeSize = 16;
+                m.seekH = 56; m.timeH = 24; m.controlsH = 72;
+                m.play = 72; m.button = 72; m.buttonGap = 8;
             } else if (layout == L_COMPACT) {
                 m.padX = 16; m.padY = 18; m.cover = 164; m.gap = 14;
-                m.chipH = 26; m.chipPadH = 8; m.chipPadV = 3;
-                m.eqW = 14; m.eqH = 12; m.icon = 16; m.sourceTextSize = 13;
+                m.chipH = 40; m.chipPadH = 8; m.chipPadV = 8;
+                m.eqW = 14; m.eqH = 12; m.icon = 16; m.sourceTextSize = 16;
                 m.sourceMaxW = 96; m.chevron = 11; m.dot = 5;
-                m.titleSize = 24; m.artistSize = 15; m.lyricSize = 13; m.timeSize = 13;
-                m.seekH = 56; m.timeH = 22; m.controlsH = 64;
-                m.play = 64; m.button = 64; m.buttonGap = 10;
+                m.titleSize = 24; m.artistSize = 16; m.lyricSize = 16; m.timeSize = 16;
+                m.seekH = 56; m.timeH = 24; m.controlsH = 72;
+                m.play = 72; m.button = 72; m.buttonGap = 6;
             } else if (layout == L_LARGE) {
                 m.padX = 24; m.padY = 20; m.cover = 216; m.gap = 24;
-                m.chipH = 28; m.chipPadH = 10; m.chipPadV = 4;
+                m.chipH = 40; m.chipPadH = 10; m.chipPadV = 8;
                 m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 150; m.chevron = 13; m.dot = 6;
                 m.titleSize = 31; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;
@@ -619,7 +622,7 @@ public class MediaWidget extends WidgetCard {
                 m.play = 76; m.button = 72; m.buttonGap = 14;
             } else {
                 m.padX = 18; m.padY = 18; m.cover = 180; m.gap = 18;
-                m.chipH = 28; m.chipPadH = 10; m.chipPadV = 4;
+                m.chipH = 40; m.chipPadH = 10; m.chipPadV = 8;
                 m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 130; m.chevron = 13; m.dot = 6;
                 m.titleSize = 26; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;

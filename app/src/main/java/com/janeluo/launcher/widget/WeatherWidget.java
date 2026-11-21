@@ -78,7 +78,7 @@ public class WeatherWidget extends WidgetCard {
                 Ui.px(small ? 13 : 15), Ui.px(small ? 13 : 15)));
 
         city = new TextView(c);
-        Design.type(city, small ? 13f : 15f, Theme.inkSecondary(), Design.medium(), 0.01f);
+        Design.type(city, 16f, Theme.inkSecondary(), Design.medium(), 0.01f);
         city.setMaxLines(1);
         city.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -94,12 +94,12 @@ public class WeatherWidget extends WidgetCard {
         warnDot.setVisibility(GONE);
         place.addView(warnDot, wdlp);
 
-        warnChip = chip(c, small ? 10f : 11.5f, Theme.warn(), 0x1FFFC46B);
+        warnChip = chip(c, 16f, Theme.warn(), 0x1FFFC46B);
         warnText = (TextView) warnChip.getChildAt(1);
         warnChip.setVisibility(GONE);
         header.addView(warnChip);
 
-        aqiChip = chip(c, small ? 10f : 11.5f, Theme.inkTertiary(), 0x140C1626);
+        aqiChip = chip(c, 16f, Theme.inkTertiary(), 0x140C1626);
         aqiDot = aqiChip.getChildAt(0);
         aqiText = (TextView) aqiChip.getChildAt(1);
         LinearLayout.LayoutParams aqlp = new LinearLayout.LayoutParams(
@@ -108,7 +108,7 @@ public class WeatherWidget extends WidgetCard {
         header.addView(aqiChip, aqlp);
 
         windText = new TextView(c);
-        Design.body(windText, 12f, Theme.inkTertiary());
+        Design.body(windText, 16f, Theme.inkTertiary());
         windText.setVisibility(GONE);
 
         // ---------- 主视觉：温度 / 现象 / 高低温 / 天气图形 ----------
@@ -148,7 +148,7 @@ public class WeatherWidget extends WidgetCard {
             readout.addView(tempRow);
 
             cond = new TextView(c);
-            Design.body(cond, 13f, Theme.inkSecondary());
+            Design.body(cond, 16f, Theme.inkSecondary());
             cond.setMaxLines(1);
             cond.setEllipsize(TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams condLp = new LinearLayout.LayoutParams(
@@ -157,7 +157,7 @@ public class WeatherWidget extends WidgetCard {
             readout.addView(cond, condLp);
 
             range = new TextView(c);
-            Design.body(range, 11f, Theme.inkTertiary());
+            Design.body(range, 16f, Theme.inkTertiary());
             range.setMaxLines(1);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -186,7 +186,7 @@ public class WeatherWidget extends WidgetCard {
             info.addView(cond);
 
             range = new TextView(c);
-            Design.body(range, 14f, Theme.inkTertiary());
+            Design.body(range, 16f, Theme.inkTertiary());
             range.setMaxLines(1);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -453,7 +453,7 @@ public class WeatherWidget extends WidgetCard {
             root.setGravity(Gravity.CENTER_VERTICAL);
 
             day = new TextView(c);
-            Design.body(day, 12f, Theme.inkTertiary());
+            Design.body(day, 16f, Theme.inkTertiary());
             day.setMaxLines(1);
             day.setMaxWidth(Ui.px(46));
             day.setEllipsize(TextUtils.TruncateAt.END);
@@ -465,7 +465,7 @@ public class WeatherWidget extends WidgetCard {
             root.addView(icon, ilp);
 
             range = new TextView(c);
-            Design.type(range, 12f, Theme.inkSecondary(), Design.regular(), 0f);
+            Design.type(range, 16f, Theme.inkSecondary(), Design.regular(), 0f);
             range.setMaxLines(1);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);

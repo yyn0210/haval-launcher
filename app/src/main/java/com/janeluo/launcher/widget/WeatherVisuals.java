@@ -131,7 +131,7 @@ public final class WeatherVisuals {
     private static int aqiLevel(int level) {
         switch (level) {
             case 0: return Theme.isDark() ? 0xFF5BE3A6 : 0xFF0E9F62;
-            case 1: return Theme.isDark() ? 0xFFC9DD63 : 0xFF7E9600;
+            case 1: return Theme.isDark() ? 0xFFC9DD63 : 0xFF435300;
             case 2: return Theme.isDark() ? 0xFFFFC46B : 0xFFB96E00;
             case 3: return Theme.isDark() ? 0xFFFF9A6B : 0xFFC25212;
             case 4: return Theme.isDark() ? 0xFFFF7C7C : 0xFFC22D2D;

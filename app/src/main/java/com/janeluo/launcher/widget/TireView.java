@@ -237,10 +237,12 @@ public class TireView extends View implements EventCenter.EventInterface {
     private void applyType() {
         boolean detail = mode == MODE_DETAIL;
         numSize = detail ? 40f : 27f;
-        unitSize = detail ? 13f : 10f;
-        labelSize = detail ? 13f : 10.5f;
-        microSize = detail ? 11f : 10f;
-        headlineSize = detail ? 23f : 12f;
+        // 2026-11-22 E2E：紧凑卡 10px 级标签在车机上不可读，抬到 16/14；
+        // micro 仅用于刻度注记，保持 12。
+        unitSize = detail ? 16f : 14f;
+        labelSize = detail ? 16f : 16f;
+        microSize = detail ? 14f : 12f;
+        headlineSize = detail ? 23f : 16f;
 
         textValue.setTypeface(Design.light());
         textValue.setTextSize(Ui.px(numSize));

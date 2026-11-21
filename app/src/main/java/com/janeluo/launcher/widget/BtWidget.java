@@ -58,7 +58,7 @@ public class BtWidget extends WidgetCard {
         mlp.leftMargin = Ui.px(12);
         root.addView(mid, mlp);
         name = new TextView(c);
-        Design.type(name, 17f, Theme.ink(), Design.medium(), 0f);
+        Design.type(name, 18f, Theme.ink(), Design.medium(), 0f);
         name.setMaxLines(1);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         mid.addView(name);
@@ -75,7 +75,7 @@ public class BtWidget extends WidgetCard {
         blp.rightMargin = Ui.px(6);
         stateRow.addView(badge, blp);
         state = new TextView(c);
-        Design.body(state, 12f, Theme.inkTertiary());
+        Design.body(state, 16f, Theme.inkTertiary());
         stateRow.addView(state);
 
         IconView chev = new IconView(c);

@@ -65,7 +65,7 @@ public class QuickTilesWidget extends WidgetCard {
                 inner.addView(iv, new LinearLayout.LayoutParams(Ui.px(18), Ui.px(18)));
                 TextView t = new TextView(c);
                 t.setText(tiles[idx][1]);
-                Design.label(t, 11f, Theme.inkSecondary());
+                Design.label(t, 16f, Theme.inkSecondary());
                 t.setMaxLines(1);
                 t.setPadding(Ui.px(6), 0, 0, 0);
                 inner.addView(t, new LinearLayout.LayoutParams(

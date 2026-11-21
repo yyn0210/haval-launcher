@@ -9,16 +9,24 @@ import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.VehicleState;
 import com.janeluo.launcher.persist.LauncherDb;
+import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.IconView;
+import com.janeluo.launcher.util.Icons;
 import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * 车辆信息条（WIDE 12×1）：外温/续航（PHEV 电+油双条）/SOC/总里程/小计+能耗/档位，段距 48、图标 32；
+ * 车辆信息条（WIDE 12×1）：外温/续航（PHEV 电+油双条）/SOC/总里程/小计+能耗/档位，段距 48；
  * 键不可订阅或 isSupport 否 → 该项隐藏不留空位；点击跳 gwm://vehicle 深链（CTL-01，缺席 Toast）。
+ *
+ * 2026-11-22 E2E：续航不再用 emoji（⚡/⛽ 在车机字体上渲染成彩色贴纸/方框），
+ * 改用矢量 BOLT/FUEL 图标，电/油只显示有效项。
  */
 public class VehicleInfoWidget extends WidgetCard {
     private final LinearLayout root;
-    private final TextView outside, remain, soc, odo, journey, gear;
+    private final TextView outside, soc, odo, journey, gear;
+    private final TextView remain, remainFuel, remainPlus;
+    private final IconView remainBolt, remainFuelIcon;
     private final java.util.List<TextView> labels = new java.util.ArrayList<>();
 
     public VehicleInfoWidget(Context c, LauncherDb.Favorite fav) {
@@ -31,7 +39,51 @@ public class VehicleInfoWidget extends WidgetCard {
         content.addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         outside = item("外温");
-        remain = item("续航 km");
+
+        // 续航：电/油双读数（矢量图标）。emoji 在车机字体上会变成彩色贴纸，已移除。
+        LinearLayout remainBox = new LinearLayout(c);
+        remainBox.setOrientation(LinearLayout.VERTICAL);
+        remainBox.setGravity(Gravity.CENTER);
+        LinearLayout remainRow = new LinearLayout(c);
+        remainRow.setOrientation(LinearLayout.HORIZONTAL);
+        remainRow.setGravity(Gravity.CENTER_VERTICAL);
+        remain = valueText();
+        remainBolt = new IconView(c);
+        remainBolt.icon(Icons.BOLT).stroke(1.8f).color(Theme.textSecondary()).iconScale(0.72f);
+        remainPlus = new TextView(c);
+        remainPlus.setText("+");
+        Design.body(remainPlus, 18f, Theme.textSecondary());
+        remainFuel = valueText();
+        remainFuelIcon = new IconView(c);
+        remainFuelIcon.icon(Icons.FUEL).stroke(1.8f).color(Theme.textSecondary()).iconScale(0.72f);
+        remainRow.addView(remain);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Ui.px(26), Ui.px(26));
+        blp.leftMargin = Ui.px(3);
+        remainRow.addView(remainBolt, blp);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = Ui.px(8); plp.rightMargin = Ui.px(8);
+        remainRow.addView(remainPlus, plp);
+        remainRow.addView(remainFuel);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(Ui.px(26), Ui.px(26));
+        flp.leftMargin = Ui.px(3);
+        remainRow.addView(remainFuelIcon, flp);
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        rblp.gravity = Gravity.CENTER_HORIZONTAL;
+        remainBox.addView(remainRow, rblp);
+        TextView remainLabel = new TextView(c);
+        remainLabel.setText("续航 km（电 / 油）");
+        remainLabel.setTextColor(Theme.textSecondary());
+        remainLabel.setTextSize(Theme.T_SUB * Ui.scale);
+        remainLabel.setGravity(Gravity.CENTER);
+        labels.add(remainLabel);
+        LinearLayout.LayoutParams rllp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        rllp.gravity = Gravity.CENTER_HORIZONTAL;
+        remainBox.addView(remainLabel, rllp);
+        root.addView(remainBox, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
         soc = item("电量");
         odo = item("总里程");
         journey = item("小计");
@@ -40,14 +92,19 @@ public class VehicleInfoWidget extends WidgetCard {
         render();
     }
 
-    private TextView item(String label) {
-        LinearLayout box = new LinearLayout(getContext());
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
+    private TextView valueText() {
         TextView v = new TextView(getContext());
         v.setTextColor(Theme.textPrimary());
         v.setTextSize(Theme.T_MAIN * Ui.scale);
         v.setGravity(Gravity.CENTER);
+        return v;
+    }
+
+    private TextView item(String label) {
+        LinearLayout box = new LinearLayout(getContext());
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        TextView v = valueText();
         TextView l = new TextView(getContext());
         l.setText(label);
         l.setTextColor(Theme.textSecondary());
@@ -81,15 +138,32 @@ public class VehicleInfoWidget extends WidgetCard {
         }
         showContent();
         setItem(outside, s.outsideTempValid, s.outside_temp + "°");
-        // PHEV 双条：电 + 油；缺项显示「—」，不伪造 0
-        if (s.evRangeValid || s.fuelRangeValid) {
-            // 紧凑格式：单位在标签「续航 km」，避免四位数 + 双单位撑爆 1/6 宽槽
-            String ev = s.evRangeValid ? String.valueOf(s.electric_mode_remain_odometer) : "—";
-            String fuel = s.fuelRangeValid ? String.valueOf(s.fuel_mode_remain_odometer) : "—";
-            setItem(remain, true, ev + "⚡ + " + fuel + "⛽");
+        remainBolt.color(Theme.textSecondary());
+        remainFuelIcon.color(Theme.textSecondary());
+        remainPlus.setTextColor(Theme.textSecondary());
+        // PHEV 双条：电 + 油；只有一项有效时只显示该项，缺项不伪造 0
+        boolean evOk = s.evRangeValid, fuelOk = s.fuelRangeValid;
+        if (evOk || fuelOk) {
+            remain.setVisibility(evOk ? VISIBLE : GONE);
+            remainBolt.setVisibility(evOk ? VISIBLE : GONE);
+            remainPlus.setVisibility(evOk && fuelOk ? VISIBLE : GONE);
+            remainFuel.setVisibility(fuelOk ? VISIBLE : GONE);
+            remainFuelIcon.setVisibility(fuelOk ? VISIBLE : GONE);
+            if (evOk) setItem(remain, true, String.valueOf(s.electric_mode_remain_odometer));
+            if (fuelOk) setItem(remainFuel, true, String.valueOf(s.fuel_mode_remain_odometer));
         } else if (s.remainValid) {
+            remain.setVisibility(VISIBLE);
+            remainBolt.setVisibility(GONE);
+            remainPlus.setVisibility(GONE);
+            remainFuel.setVisibility(GONE);
+            remainFuelIcon.setVisibility(GONE);
             setItem(remain, true, s.remain_odometer + "km");
         } else {
+            remain.setVisibility(VISIBLE);
+            remainBolt.setVisibility(GONE);
+            remainPlus.setVisibility(GONE);
+            remainFuel.setVisibility(GONE);
+            remainFuelIcon.setVisibility(GONE);
             setItem(remain, false, "");
         }
         setItem(soc, s.socValid, s.cur_battery_power_percentage + "%");
@@ -105,11 +179,18 @@ public class VehicleInfoWidget extends WidgetCard {
     }
 
     private void clearItems() {
-        TextView[] all = {outside, remain, soc, odo, journey, gear};
+        TextView[] all = {outside, soc, odo, journey, gear};
         for (TextView v : all) {
             v.setText("—");
             v.setTextColor(Theme.textSecondary());
         }
+        remain.setText("—");
+        remain.setTextColor(Theme.textSecondary());
+        remainFuel.setText("");
+        remainBolt.setVisibility(GONE);
+        remainPlus.setVisibility(GONE);
+        remainFuel.setVisibility(GONE);
+        remainFuelIcon.setVisibility(GONE);
     }
 
     /** 有值 → 主色文本；无值 → 次要色「—」 */

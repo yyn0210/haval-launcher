@@ -45,7 +45,7 @@ public class ClockWidget extends WidgetCard {
         time.setLetterSpacing(-0.03f);
         timeRow.addView(time);
         period = new TextView(c);
-        Design.label(period, 12f, Theme.inkTertiary());
+        Design.label(period, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         plp.leftMargin = Ui.px(5);
@@ -53,7 +53,7 @@ public class ClockWidget extends WidgetCard {
         timeRow.addView(period, plp);
 
         date = new TextView(c);
-        Design.body(date, 13f, Theme.inkSecondary());
+        Design.body(date, 16f, Theme.inkSecondary());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         dlp.topMargin = Ui.px(2);

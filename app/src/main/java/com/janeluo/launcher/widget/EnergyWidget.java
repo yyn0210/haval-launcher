@@ -57,7 +57,7 @@ public class EnergyWidget extends WidgetCard {
         ringText.addView(socInRing);
         TextView socLabel = new TextView(c);
         socLabel.setText("电量");
-        Design.label(socLabel, 12f, Theme.inkTertiary());
+        Design.label(socLabel, 16f, Theme.inkTertiary());
         socLabel.setGravity(Gravity.CENTER);
         ringText.addView(socLabel);
 
@@ -77,7 +77,7 @@ public class EnergyWidget extends WidgetCard {
         rangeRow.addView(range);
         rangeUnit = new TextView(c);
         rangeUnit.setText("km");
-        Design.label(rangeUnit, 15f, Theme.inkSecondary());
+        Design.label(rangeUnit, 16f, Theme.inkSecondary());
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         rlp.leftMargin = Ui.px(5);
@@ -85,7 +85,7 @@ public class EnergyWidget extends WidgetCard {
         rangeRow.addView(rangeUnit, rlp);
 
         rangeLabel = new TextView(c);
-        Design.body(rangeLabel, 14f, Theme.inkTertiary());
+        Design.body(rangeLabel, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         llp.topMargin = Ui.px(1);
@@ -110,7 +110,7 @@ public class EnergyWidget extends WidgetCard {
         Design.number(cons1, 20f, Theme.ink());
         row1.addView(cons1);
         cons1Label = new TextView(c);
-        Design.label(cons1Label, 10f, Theme.inkTertiary());
+        Design.label(cons1Label, 16f, Theme.inkTertiary());
         row1.addView(cons1Label);
 
         LinearLayout row2 = new LinearLayout(c);
@@ -123,7 +123,7 @@ public class EnergyWidget extends WidgetCard {
         Design.number(cons2, 20f, Theme.ink());
         row2.addView(cons2);
         cons2Label = new TextView(c);
-        Design.label(cons2Label, 10f, Theme.inkTertiary());
+        Design.label(cons2Label, 16f, Theme.inkTertiary());
         row2.addView(cons2Label);
 
         content.setOnClickListener(v -> openVehicle());

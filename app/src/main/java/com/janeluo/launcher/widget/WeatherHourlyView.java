@@ -84,9 +84,9 @@ public class WeatherHourlyView extends View {
 
     private void applyTheme() {
         timePaint.setColor(Theme.inkTertiary());
-        timePaint.setTextSize(11.5f * Ui.scale);
+        timePaint.setTextSize(16f * Ui.scale);
         tempPaint.setColor(Theme.ink());
-        tempPaint.setTextSize(15f * Ui.scale);
+        tempPaint.setTextSize(16f * Ui.scale);
         chartColor = WeatherVisuals.chartColor(kind, night);
         linePaint.setStrokeWidth(Math.max(1f, Ui.px(1.6f)));
         linePaint.setColor(Design.alpha(chartColor, 0xD0));

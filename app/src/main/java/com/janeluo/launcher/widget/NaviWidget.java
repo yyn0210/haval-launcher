@@ -78,8 +78,9 @@ public class NaviWidget extends WidgetCard {
     /** 地图窗格：纹理/降级图/悬浮层都收在这里，右侧面板独立于它 */
     private final FrameLayout mapPane;
 
-    /** 悬浮球直径 / 展开胶囊高度 / 导航信息条高度（设计像素，经 Ui.px 缩放） */
-    private static final float BALL_D = 56f, ACTION_H = 48f, GUIDE_H = 64f;
+    /** 悬浮球直径 / 展开胶囊高度 / 导航信息条高度（设计像素，经 Ui.px 缩放）。
+     *  2026-11-22 E2E：球 56→72、胶囊 48→72，满足 72px 主触控目标；信息条同高对齐。 */
+    private static final float BALL_D = 72f, ACTION_H = 72f, GUIDE_H = 72f;
     /** 与卡片边缘、球与胶囊之间的呼吸 */
     private static final float EDGE = 14f, GAP = 12f;
     /** 悬浮球/胶囊底色：半透明玻璃，底下的地图仍然透得出来 */
@@ -251,7 +252,7 @@ public class NaviWidget extends WidgetCard {
         // ---------- 未导航引导：「去哪儿？」（点开功能球，本身不是功能按钮） ----------
         hint = new TextView(c);
         hint.setText("去哪儿？");
-        Design.label(hint, 13f, 0xFFDCE4F0);
+        Design.label(hint, 16f, 0xFFDCE4F0);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.px(14), 0, Ui.px(14), 0);
         hint.setBackground(Design.ripple(glass(0xB3101622, 15), Ui.px(15), 0x2EFFFFFF));
@@ -408,7 +409,7 @@ public class NaviWidget extends WidgetCard {
         turnCol.addView(panelIdleTitle, new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
         panelIdleSub = new TextView(c);
-        Design.body(panelIdleSub, 14f, Theme.inkSecondary());
+        Design.body(panelIdleSub, 16f, Theme.inkSecondary());
         panelIdleSub.setVisibility(GONE);
         LinearLayout.LayoutParams islp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -423,7 +424,7 @@ public class NaviWidget extends WidgetCard {
         etaCol.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         ck.addView(etaCol, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 2.8f));
         panelEtaLabel = new TextView(c);
-        Design.label(panelEtaLabel, 13f, Theme.inkTertiary());
+        Design.label(panelEtaLabel, 16f, Theme.inkTertiary());
         etaCol.addView(panelEtaLabel);
         panelArrive = new TextView(c);
         Design.type(panelArrive, 36f, Theme.ink(), Design.medium(), -0.01f);
@@ -432,7 +433,7 @@ public class NaviWidget extends WidgetCard {
         alp.topMargin = Ui.px(6);
         etaCol.addView(panelArrive, alp);
         panelRemain = new TextView(c);
-        Design.body(panelRemain, 14f, Theme.inkSecondary());
+        Design.body(panelRemain, 16f, Theme.inkSecondary());
         LinearLayout.LayoutParams rlp3 = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         rlp3.topMargin = Ui.px(4);
@@ -448,7 +449,7 @@ public class NaviWidget extends WidgetCard {
         Design.type(panelSpeed, 30f, Theme.ink(), Design.medium(), -0.01f);
         speedRow.addView(panelSpeed);
         panelSpeedUnit = new TextView(c);
-        Design.label(panelSpeedUnit, 12f, Theme.inkTertiary());
+        Design.label(panelSpeedUnit, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         ulp.leftMargin = Ui.px(6);
@@ -504,7 +505,7 @@ public class NaviWidget extends WidgetCard {
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         tlp.topMargin = Ui.px(8);
         col.addView(t, tlp);
-        Design.label(t, 14.5f, Theme.ink());
+        Design.label(t, 16f, Theme.ink());
         col.setOnClickListener(v -> postDelayed(action, 60));
         Design.press(col, 0.96f);
         android.widget.GridLayout.LayoutParams glp = new android.widget.GridLayout.LayoutParams(

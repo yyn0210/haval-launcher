@@ -110,8 +110,13 @@ public final class Theme {
     public static int accentInk() { return Design.onColor(accent()); }
 
     public static int ink() { return isDark() ? 0xFFF3F6FB : 0xFF0C1320; }
-    public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF4B5769; }
-    public static int inkTertiary() { return isDark() ? 0xFF718096 : 0xFF7B8798; }
+    public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF414D60; }
+    /**
+     * 三级文字：在卡片表面上需 ≥4.5:1（WCAG AA 普通字号）。
+     * 旧值 #718096 / #7B8798 实测仅 3.1–4.4:1，12–16px 标签在车机亮度下不可读；
+     * 2026-11-22 组件 E2E 审计后校正，仍保持「比二级更弱」的层级关系。
+     */
+    public static int inkTertiary() { return isDark() ? 0xFF8A97AB : 0xFF4E5A6C; }
 
     // ---- 直接画在壁纸上的 chrome（状态轨）：跟随主题取色，配合顶部 scrim 保证对比 ----
 
@@ -120,11 +125,12 @@ public final class Theme {
     }
 
     public static int wallpaperInkSecondary() {
-        return isDark() ? 0xFFA8B5C8 : 0xFF4B5769;
+        return isDark() ? 0xFFA8B5C8 : 0xFF414D60;
     }
 
+    /** 壁纸上的三级文字：亮色壁纸下旧值 #66758A 仅 3.2:1，压深到 ≥5:1。 */
     public static int wallpaperInkTertiary() {
-        return isDark() ? 0xFF8493A8 : 0xFF66758A;
+        return isDark() ? 0xFFA3B1C6 : 0xFF46536A;
     }
 
     public static int wallpaperBorder() {
@@ -146,7 +152,8 @@ public final class Theme {
 
     public static int good() { return Color.parseColor(isDark() ? "#5BE3A6" : "#0E9F62"); }
     public static int bad() { return Color.parseColor(isDark() ? "#FF7C7C" : "#D93A3A"); }
-    public static int warn() { return Color.parseColor(isDark() ? "#FFC46B" : "#C77B12"); }
+    /** 亮色告警色压深：旧值 #C77B12 在浅色徽标底上仅 2.4:1。 */
+    public static int warn() { return Color.parseColor(isDark() ? "#FFC46B" : "#7A4700"); }
 
     // ---------------- 三级表面 ----------------
 
@@ -222,7 +229,7 @@ public final class Theme {
     private static final int L_CARD_BG_GLASS = 0xCCFFFFFF;
     private static final int L_CARD_STROKE = 0x140C1626;
     private static final int L_TEXT_PRIMARY = 0xFF101724;
-    private static final int L_TEXT_SECOND = 0xD94B5769;
+    private static final int L_TEXT_SECOND = 0xFF414D60;
     private static final int L_TEXT_DISABLED = 0x5A7B8798;
     private static final int L_DOCK_BG = 0xF2FFFFFF;
     private static final int L_SCRIM = 0x99F2F5FA;
