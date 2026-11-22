@@ -95,7 +95,7 @@ public final class WeatherDetailPanel {
 
         if (w.air != null && !w.air.isEmpty()) {
             int aqiColor = WeatherVisuals.aqiColor(w.air, w.airQuality);
-            LinearLayout aqi = pill(c, Design.alpha(aqiColor, 0x1F), 10f);
+            LinearLayout aqi = pill(c, Design.alpha(aqiColor, 0x1F));
             View dot = new View(c);
             dot.setBackground(Design.roundRect(aqiColor, Ui.px(3)));
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.px(6), Ui.px(6));
@@ -104,9 +104,13 @@ public final class WeatherDetailPanel {
             TextView aqiText = new TextView(c);
             String q = WeatherVisuals.aqiLabel(w.air, w.airQuality);
             aqiText.setText("AQI " + w.air + (q.isEmpty() ? "" : " " + q));
-            Design.label(aqiText, 12f, aqiColor);
+            Design.label(aqiText, 16f, aqiColor);
             aqi.addView(aqiText);
-            topRow.addView(aqi);
+            // 字体从 12 抬到 16 后徽标变宽，必须让开 GlassDialog 右上角 52px 关闭键
+            LinearLayout.LayoutParams ailp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ailp.rightMargin = Ui.px(58);
+            topRow.addView(aqi, ailp);
         }
 
         LinearLayout main = new LinearLayout(c);
@@ -149,12 +153,12 @@ public final class WeatherDetailPanel {
 
         TextView cond = new TextView(c);
         cond.setText(condition);
-        Design.body(cond, 17f, Theme.inkSecondary());
+        Design.body(cond, 18f, Theme.inkSecondary());
         info.addView(cond);
 
         TextView range = new TextView(c);
         range.setText("最高 " + w.maxTmp + "°   最低 " + w.minTmp + "°");
-        Design.body(range, 13f, Theme.inkTertiary());
+        Design.body(range, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = Ui.px(5);
@@ -170,8 +174,9 @@ public final class WeatherDetailPanel {
         // ---------- 空气质量 / 风力 / 今日温差 ----------
         LinearLayout metrics = new LinearLayout(c);
         metrics.setOrientation(LinearLayout.HORIZONTAL);
+        // 16px 标签 + 18px 读数需要 72 高（旧 58 装在 11px 标签上）
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(58));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(72));
         mlp.topMargin = Ui.px(14);
         root.addView(metrics, mlp);
 
@@ -193,7 +198,7 @@ public final class WeatherDetailPanel {
             LinearLayout row2 = new LinearLayout(c);
             row2.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(52));
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(68));
             r2lp.topMargin = Ui.px(8);
             root.addView(row2, r2lp);
             int n = 0;
@@ -226,7 +231,7 @@ public final class WeatherDetailPanel {
         if (meta.length() > 0) {
             TextView metaText = new TextView(c);
             metaText.setText(meta.toString());
-            Design.body(metaText, 12f, Theme.inkTertiary());
+            Design.body(metaText, 16f, Theme.inkTertiary());
             metaText.setMaxLines(2);
             LinearLayout.LayoutParams mtlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -247,7 +252,7 @@ public final class WeatherDetailPanel {
             for (int i = 0; i < Math.min(3, w.warnings.size()); i++) {
                 TextView t = new TextView(c);
                 t.setText("⚠ " + nz(w.warnings.get(i), "天气预警"));
-                Design.body(t, 13f, Theme.warn());
+                Design.body(t, 16f, Theme.warn());
                 t.setMaxLines(2);
                 if (i > 0) t.setPadding(0, Ui.px(4), 0, 0);
                 warnBox.addView(t);
@@ -271,7 +276,7 @@ public final class WeatherDetailPanel {
             LinearLayout days = new LinearLayout(c);
             days.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(96));
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.px(112));
             dlp.topMargin = Ui.px(6);
             root.addView(days, dlp);
             int n = Math.min(3, w.days.size());
@@ -289,7 +294,7 @@ public final class WeatherDetailPanel {
 
                 TextView day = new TextView(c);
                 day.setText(nz(d.day, i == 0 ? "今天" : i == 1 ? "明天" : "—"));
-                Design.type(day, 13f, Theme.inkSecondary(), Design.medium(), 0f);
+                Design.type(day, 16f, Theme.inkSecondary(), Design.medium(), 0f);
                 day.setGravity(Gravity.CENTER);
                 card.addView(day, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -314,18 +319,19 @@ public final class WeatherDetailPanel {
                     sb.append(label);
                     sb.setSpan(new android.text.style.ForegroundColorSpan(Theme.inkTertiary()),
                             a, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.append("   ");
+                    // 16px 下「现象 · 降水」与高低温挤不进同一行：拆成上下两行，各自完整
+                    sb.append("\n");
                 }
                 int b = sb.length();
                 sb.append(rangeText);
                 sb.setSpan(new android.text.style.ForegroundColorSpan(Theme.ink()),
                         b, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 detail.setText(sb);
-                detail.setTextSize(12f * Ui.scale);
+                detail.setTextSize(16f * Ui.scale);
                 detail.setTypeface(Design.regular());
                 detail.setIncludeFontPadding(false);
                 detail.setGravity(Gravity.CENTER);
-                detail.setMaxLines(1);
+                detail.setMaxLines(2);
                 detail.setEllipsize(TextUtils.TruncateAt.END);
                 card.addView(detail, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -338,7 +344,7 @@ public final class WeatherDetailPanel {
     private static void sectionTitle(Context c, LinearLayout root, String text, int topMargin) {
         TextView title = new TextView(c);
         title.setText(text);
-        Design.type(title, 13f, Theme.inkTertiary(), Design.medium(), 0.08f);
+        Design.type(title, 16f, Theme.inkTertiary(), Design.medium(), 0.08f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = topMargin;
@@ -354,12 +360,12 @@ public final class WeatherDetailPanel {
 
         TextView l = new TextView(c);
         l.setText(label);
-        Design.label(l, 11f, Theme.inkTertiary());
+        Design.label(l, 16f, Theme.inkTertiary());
         box.addView(l);
 
         TextView v = new TextView(c);
         v.setText(value);
-        Design.type(v, 17f, valueColor, Design.medium(), 0f);
+        Design.type(v, 18f, valueColor, Design.medium(), 0f);
         v.setMaxLines(1);
         v.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -383,7 +389,7 @@ public final class WeatherDetailPanel {
         return lp;
     }
 
-    private static LinearLayout pill(Context c, int bg, float textSize) {
+    private static LinearLayout pill(Context c, int bg) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);

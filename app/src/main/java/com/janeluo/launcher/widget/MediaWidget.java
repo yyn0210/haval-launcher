@@ -322,14 +322,15 @@ public class MediaWidget extends WidgetCard {
         durTime = new TextView(c);
         Design.label(durTime, m.timeSize, Theme.inkTertiary());
         durTime.setFontFeatureSettings("tnum");
-        durTime.setGravity(Gravity.END);
+        // 时长切换是次要控件，但命中区必须够高：整行 48 高，右半边全可点
+        durTime.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         durTime.setPadding(Ui.px(12), 0, 0, 0);
         durTime.setContentDescription("切换剩余时长与总时长");
         durTime.setOnClickListener(v -> {
             showTotal = !showTotal;
             render();
         });
-        row.addView(durTime, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(durTime, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
         return row;
     }
 
@@ -602,7 +603,7 @@ public class MediaWidget extends WidgetCard {
                 m.sourceMaxW = 130; m.chevron = 11; m.dot = 5;
                 // 2×2 也要满足 16px 字号下限：满铺 tile 有 356px 高，放得下
                 m.titleSize = 22; m.artistSize = 16; m.lyricSize = 16; m.timeSize = 16;
-                m.seekH = 56; m.timeH = 24; m.controlsH = 72;
+                m.seekH = 56; m.timeH = 48; m.controlsH = 72;
                 m.play = 72; m.button = 72; m.buttonGap = 8;
             } else if (layout == L_COMPACT) {
                 m.padX = 16; m.padY = 18; m.cover = 164; m.gap = 14;
@@ -610,7 +611,7 @@ public class MediaWidget extends WidgetCard {
                 m.eqW = 14; m.eqH = 12; m.icon = 16; m.sourceTextSize = 16;
                 m.sourceMaxW = 96; m.chevron = 11; m.dot = 5;
                 m.titleSize = 24; m.artistSize = 16; m.lyricSize = 16; m.timeSize = 16;
-                m.seekH = 56; m.timeH = 24; m.controlsH = 72;
+                m.seekH = 56; m.timeH = 48; m.controlsH = 72;
                 m.play = 72; m.button = 72; m.buttonGap = 6;
             } else if (layout == L_LARGE) {
                 m.padX = 24; m.padY = 20; m.cover = 216; m.gap = 24;
@@ -618,7 +619,7 @@ public class MediaWidget extends WidgetCard {
                 m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 150; m.chevron = 13; m.dot = 6;
                 m.titleSize = 31; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;
-                m.seekH = 56; m.timeH = 24; m.controlsH = 76;
+                m.seekH = 56; m.timeH = 48; m.controlsH = 76;
                 m.play = 76; m.button = 72; m.buttonGap = 14;
             } else {
                 m.padX = 18; m.padY = 18; m.cover = 180; m.gap = 18;
@@ -626,7 +627,7 @@ public class MediaWidget extends WidgetCard {
                 m.eqW = 16; m.eqH = 14; m.icon = 18; m.sourceTextSize = 16;
                 m.sourceMaxW = 130; m.chevron = 13; m.dot = 6;
                 m.titleSize = 26; m.artistSize = 18; m.lyricSize = 16; m.timeSize = 16;
-                m.seekH = 56; m.timeH = 22; m.controlsH = 72;
+                m.seekH = 56; m.timeH = 48; m.controlsH = 72;
                 m.play = 72; m.button = 72; m.buttonGap = 14;
             }
             return m;

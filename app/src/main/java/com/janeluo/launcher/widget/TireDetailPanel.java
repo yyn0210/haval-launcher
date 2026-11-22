@@ -47,7 +47,7 @@ public final class TireDetailPanel {
         titles.addView(title);
         TextView sub = new TextView(c);
         sub.setText("TPMS · 四轮独立监测");
-        Design.label(sub, 12f, Theme.inkTertiary());
+        Design.label(sub, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = Ui.px(3);
@@ -59,7 +59,7 @@ public final class TireDetailPanel {
         boolean demo = DataHub.get().demoActive();
         boolean online = s.hasTireData || DataHub.get().carAvailable();
         source.setText(demo ? "演示数据" : s.hasTireData ? "整车实时" : online ? "等待信号" : "未连接");
-        Design.label(source, 12f,
+        Design.label(source, 16f,
                 demo ? Theme.warn() : s.hasTireData ? Theme.good() : Theme.inkTertiary());
         source.setPadding(Ui.px(14), Ui.px(6), Ui.px(14), Ui.px(6));
         source.setBackground(Design.roundRect(
@@ -75,8 +75,9 @@ public final class TireDetailPanel {
         view.setMode(TireView.MODE_DETAIL);
         view.setUnit(unit);
         view.setReading(TireReading.from(s));
+        // 字号抬到 16 后标题行变高：仪表让 12px，总高仍收在 560 内
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.px(400));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.px(388));
         vlp.topMargin = Ui.px(10);
         root.addView(view, vlp);
 
@@ -99,7 +100,7 @@ public final class TireDetailPanel {
 
         TextView unitLabel = new TextView(c);
         unitLabel.setText("单位");
-        Design.label(unitLabel, 11f, Theme.inkTertiary());
+        Design.label(unitLabel, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams ullp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ullp.rightMargin = Ui.px(10);
@@ -110,6 +111,8 @@ public final class TireDetailPanel {
             final int unitValue = u;
             TextView pill = new TextView(c);
             pill.setText(TireUnit.label(u));
+            // 单位切换是主触控目标之一：旧版走 TextView 默认 14px，达不到 16px 字阶
+            Design.label(pill, 16f, Theme.inkSecondary());
             pill.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(Ui.px(76), Ui.px(52));
             if (u > 0) plp.leftMargin = Ui.px(6);
@@ -148,7 +151,7 @@ public final class TireDetailPanel {
 
         TextView label = new TextView(c);
         label.setText(text);
-        Design.label(label, 11f, Theme.inkTertiary());
+        Design.label(label, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         llp.rightMargin = Ui.px(18);

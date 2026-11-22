@@ -39,7 +39,7 @@ public final class MediaSourceSheet {
 
         TextView sub = new TextView(c);
         sub.setText("切换正在播放的会话，或打开其它音乐应用");
-        Design.body(sub, 14f, Theme.inkTertiary());
+        Design.body(sub, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = Ui.px(3);
@@ -78,7 +78,7 @@ public final class MediaSourceSheet {
         if (shown == 0) {
             TextView hint = new TextView(c);
             hint.setText("未发现可启动的音乐应用");
-            Design.body(hint, 15f, Theme.inkTertiary());
+            Design.body(hint, 16f, Theme.inkTertiary());
             hint.setPadding(Ui.px(6), Ui.px(18), Ui.px(6), Ui.px(18));
             root.addView(hint);
         }
@@ -88,7 +88,9 @@ public final class MediaSourceSheet {
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         int rows = sessionCount + shown;
-        int height = Math.min(560, 156 + rows * 72 + (sessionCount > 0 ? 24 : 0));
+        // 逐项核算：不分区 139 + 「打开应用」头 35 + 会话分区（头 35 + 分隔 13）+ 每行 72。
+        // 旧公式 156+… 少算 18–48px，5 行时末行会贴到面板圆角上。
+        int height = Math.min(600, 174 + rows * 72 + (sessionCount > 0 ? 48 : 0));
         holder[0] = GlassDialog.content(c, scroll, 620, height);
     }
 
@@ -110,7 +112,7 @@ public final class MediaSourceSheet {
     private static TextView section(Context c, String text) {
         TextView t = new TextView(c);
         t.setText(text);
-        Design.label(t, 12f, Theme.inkTertiary());
+        Design.label(t, 16f, Theme.inkTertiary());
         t.setLetterSpacing(0.12f);
         t.setPadding(Ui.px(6), Ui.px(10), Ui.px(6), Ui.px(6));
         return t;
@@ -145,7 +147,7 @@ public final class MediaSourceSheet {
 
         TextView detailView = new TextView(c);
         detailView.setText(detail);
-        Design.body(detailView, 14f, Theme.inkTertiary());
+        Design.body(detailView, 16f, Theme.inkTertiary());
         detailView.setMaxLines(1);
         detailView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(

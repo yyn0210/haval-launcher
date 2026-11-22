@@ -49,7 +49,7 @@ public final class OffroadDetailPanel {
         titles.addView(title);
         TextView sub = new TextView(c);
         sub.setText("姿态 · 罗盘 · 海拔 · 扭矩");
-        Design.label(sub, 12f, Theme.inkTertiary());
+        Design.label(sub, 16f, Theme.inkTertiary());
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = Ui.px(4);
@@ -73,7 +73,7 @@ public final class OffroadDetailPanel {
         dash.setDetailMode(true);
         dash.setState(s, DataHub.get().vehicle, DataHub.get().demoActive());
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.px(470));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.px(464));
         dlp.topMargin = Ui.px(8);
         root.addView(dash, dlp);
 
@@ -96,7 +96,7 @@ public final class OffroadDetailPanel {
         TextView note = new TextView(c);
         note.setText("差速锁已从组件移除；轴扭矩在本车不可用，4WD 车型可用时会显示在四轮外圈并优先展示。"
                 + "本车扭矩读取发动机净扭矩（EMS），其次为整车估算扭矩。");
-        Design.body(note, 12f, Theme.inkTertiary());
+        Design.body(note, 16f, Theme.inkTertiary());
         note.setLineSpacing(Ui.px(3), 1f);
         note.setMaxLines(2);
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
@@ -132,7 +132,7 @@ public final class OffroadDetailPanel {
 
     private static void renderSource(TextView v, OffroadState s, boolean demo) {
         v.setText(demo ? "演示数据" : s.available ? "整车实时" : "未连接");
-        Design.label(v, 12f, demo ? Theme.warn() : s.available ? Theme.good() : Theme.inkTertiary());
+        Design.label(v, 16f, demo ? Theme.warn() : s.available ? Theme.good() : Theme.inkTertiary());
         v.setBackground(Design.roundRect(
                 demo ? Design.alpha(Theme.warn(), 26) : Theme.chipBg(), Ui.px(14)));
     }
@@ -159,7 +159,7 @@ public final class OffroadDetailPanel {
 
     private static void styleChip(TextView v, String name, boolean ok, String source) {
         v.setText(name + "  " + (ok ? source : "—"));
-        Design.label(v, 11f, ok ? Theme.good() : Theme.inkTertiary());
+        Design.label(v, 16f, ok ? Theme.good() : Theme.inkTertiary());
         v.setBackground(Design.roundRect(
                 ok ? Design.alpha(Theme.good(), 24) : Theme.chipBg(), Ui.px(13)));
     }

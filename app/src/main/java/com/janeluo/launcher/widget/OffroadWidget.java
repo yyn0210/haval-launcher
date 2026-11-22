@@ -1,6 +1,7 @@
 package com.janeluo.launcher.widget;
 
 import android.content.Context;
+import android.view.View;
 
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventConstant;
@@ -40,13 +41,15 @@ public class OffroadWidget extends WidgetCard {
         OffroadState s = DataHub.get().offroad;
         VehicleState v = DataHub.get().vehicle;
         if (!s.hasData && !s.available && !demoActive()) {
-            // 先清掉仪表快照，避免失败态后面透出上一次的演示读数
+            // 失败/空态不再把「—」仪表压暗留在提示文字后面：整块收起，错误层只留一行提示
             dashboard.setState(s, v, false);
+            dashboard.setVisibility(View.GONE);
             if (DataHub.get().carAvailable()) { showState(ST_EMPTY); return; }
             showState(ST_FAILED);
             return;
         }
         showContent();
+        dashboard.setVisibility(View.VISIBLE);
         dashboard.setLarge(fav.sizeMode == WidgetSpec.SIZE_LARGE);
         dashboard.setState(s, v, demoActive());
     }
