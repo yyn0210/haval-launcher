@@ -1,0 +1,647 @@
+schema: comet.native.v4
+name: floating-ball
+language: zh-CN
+phase: archive
+status: done
+state_version: 44
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: 1d8c5b5f582ca2f22c24f3d50d8be051916d80e7aefaa147f9a0eaa58d818c2a
+spec_changes:
+  - capability: h6-floating-ball
+    operation: create
+    source: specs/h6-floating-ball/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 3
+  iteration: 2
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1：总开关开启时，桌面在前台不显示悬浮球；进入任意第三方应用后悬浮球在屏幕边缘出现；返回桌面后悬浮球立即消失；屏幕熄灭时悬浮球消失，点亮后按当前顶层应用重新判定。
+    result: passed
+    reason:
+      text: 本轮未改显示链路（FloatingBallWindow mtime 00:34、HomeActivity/LauncherService
+        未变）；aapt2 核对新 APK manifest 仍有 sharedUserId=android.uid.system 与
+        REAL_GET_TASKS、SYSTEM_ALERT_WINDOW。沿用上一轮独立模拟器证据：本桌面前台 dumpsys 中
+        H6FloatingBall 计数=0；转到 com.android.settings/.Settings 后窗口以
+        APPLICATION_OVERLAY 出现；点球回桌面 logcat 17:13:37.690 click->moveTaskToFront
+        758、17:13:37.842 visibility=false home=true（152ms，≤200ms）；源码
+        topHomeState() 用 getRunningTasks(1) 组件级匹配 HOME、500ms 轮询且仅
+        enabled+screenOn 时运行。本轮只读抽查设备窗口仍正常。
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2：悬浮球为圆形球体，默认显示车速（大数值 + `km/h`）；在设置页切换为指南针 / 海拔气压 /
+      车外温度后，球体分别显示方位与度数、气压与海拔、温度与 `℃`；对应数据无效时显示「—」。
+    result: passed
+    reason:
+      text: 车速 10 倍缺陷独立验证成立：SpeedUnit.adapterKmh 对 car.basic.vehicle_speed 做
+        round(raw/10) 再夹 0..240；将 SpeedUnit.java 复制到项目外临时目录（md5 b93e736c 与源码一致）用
+        javac 17 -encoding UTF-8 编译自写测试运行 20/20
+        通过：305→31、300→30、0→0、2400→240、9999→240、-50→0、null/abc→0、120→12；vhalKmh：305×0.1→31、30.5×1.0→33（保留原车
+        round(raw*1.02929+1.3) 标定）、0→0、-5→0、3000×0.1→240、100×0.1→10。release
+        dex（01:33 APK）反汇编确认 SpeedUnit 及 adapterKmh/vhalKmh/clamp；VehicleBridge
+        0x023a 在车速 case 调用 adapterKmh 后写入
+        VehicleState.vehicle_speed，AptivFunctionClient 0x0105 先
+        speedRawScale（config max>300 或 raw>260 判 0.1）再调 vhalKmh。BallStyle 四样式取数与
+        k=球径/128 未变，上一轮截图 269°/西、1009hPa/海拔1280m、0km/h、22℃ 仍适用。305→31 成立。
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3：设置页「桌面」分类提供「悬浮球」总开关与四段显示样式；关闭开关后任何场景都不显示悬浮球且样式行置灰；重新开启后恢复；重启桌面后开关、样式与吸附位置保持。
+    result: passed
+    reason:
+      text: 本轮未改
+        DataHub/SettingsCategories/SettingsRows（00:34/00:36）。沿用上一轮独立证据：总开关关闭后系统设置前台
+        dumpsys H6FloatingBall 计数=0，样式段与两个滑块 alpha≈0.38 且拖动不改
+        prefs（float_ball_size 仍 96、float_ball_media_width 仍
+        560）；重新开启立即恢复；force-stop 重启后 enabled/style/size/media/edge/y 全部保持（attach
+        日志 ball=152 capsule=880/720）。本轮只读抽查
+        prefs：enabled=true、style=1、size=152、media=880，与设置页一致。
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4：点击悬浮球后回到本桌面（本应用任务置于前台），悬浮球随桌面回前台隐藏。
+    result: passed
+    reason:
+      text: 本轮未改 goHome 与点击判定（FloatingBallWindow mtime 00:34，无本轮 diff）。上一轮独立实测仍有效：球径
+        96、系统设置在前台时点击球心 (48,307)，logcat 出现 floatingBall click -> moveTaskToFront
+        758，mCurrentFocus 回到 HomeActivity，H6FloatingBall
+        计数=0；按压位移/时长阈值（<8dp、<400ms）代码未变。
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5：悬浮球可拖动，松手后吸附到较近的左/右屏幕边缘；纵向位置保持且不被屏幕边缘或状态栏裁切；重启后位置保持。
+    result: passed
+    reason:
+      text: 吸附公式未变：ACTION_UP 用 lp+origin+halo+ballD/2 求球心，夹取用
+        screenW-origin-ballD-halo 与状态栏/底部 8px。上一轮独立实测（球径 96）：从右 (1872,622) 拖到左 →
+        edge=0、y=0.86388886 不变、窗口 (-8,566)(576x112)，球左沿 0、球心
+        y=622=0.8639×720；从左拖回右 → (1352,566)(576x112)=1928-576。球径 152 重启后窗口
+        (-8,538)(896x168)（y=622-76-8）；本轮只读抽查仍为 (-8,538)(896x168)，非默认球径下夹取与持久化成立。
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: A6：媒体播放中悬浮球展开媒体胶囊，显示播放/暂停按钮、下一首按钮、曲名与歌手；点击播放/暂停切换播放状态，点击下一首切歌；暂停或无媒体数据 5
+      秒后收起为圆球，恢复播放立即重新展开。
+    result: passed
+    reason:
+      text: 本轮未改
+        BallCapsuleView/FloatingBallWindow。上一轮独立实测：媒体窗口宽=mediaW+16、高=ballD+16：560→(576x112)、960→(976x112)、880→(896x168)、默认
+        720→(736x144)；暂停后 1s 仍 976x112、约 5s 后收成 112x112；右贴边镜像顺序截图为
+        曲名/歌手→下一首→暂停→球；播放/下一首按钮命中正常（点暂停触发 5s 收起）。本轮只读抽查 (896x168) 与 prefs
+        152/880 一致。
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: A7：导航进行中悬浮球展开导航胶囊，显示转向图标、下一段距离、路名、剩余里程与预计到达；点击胶囊打开高德车机版；导航结束立即收起；导航与媒体同时活跃时显示导航胶囊。
+    result: passed
+    reason:
+      text: 本轮未改导航路径。上一轮独立实测：媒体宽度 960 时球径 96 导航窗口 736x112、球径 176 导航窗口 736x192（固定
+        naviW=720，加 2×8 halo），导航优先于正在播放的媒体；导航胶囊内容（转向图标/1.2km/朝阳南大街/剩余
+        36.8km/18:05）正常；force-stop 重启后球径 152 时导航窗口 736x168，高度随球径。点击 wakeMap
+        逻辑未改（capsuleListener 源码与 dex 一致）。
+      truncated: false
+  - id: A8
+    source: brief.md
+    text: A8：设置页「悬浮球」卡片提供「悬浮球大小」与「媒体胶囊宽度」两个滑块；拖动后圆球直径与媒体胶囊可见宽度随之变化（导航胶囊宽度不变），球心位置保持、不裁切；数值重启桌面后保持；关闭总开关时两个滑块置灰不可点。
+    result: passed
+    reason:
+      text: 本轮源码未改尺寸链路（BallView 00:34、FloatingBallWindow 00:34、SettingsSlider
+        00:35、DataHub 00:34、SettingsCategories/Rows 00:36，均早于本轮 01:32 的变更）；新 APK
+        dex 仍有 windowW（IDLE?ballD:capsuleWidth()，再加
+        halo*2）、capsuleWidth（NAVI→naviW，否则
+        mediaW）、rebuildGeometry、SettingsSlider、float_ball_size/float_ball_media_width。上一轮独立实测：滑块
+        96/560↔176/960 两端与行尾 px、prefs 一致；默认 128/720 精确落位；几何
+        144x144、736x144、976x192、576x112、736x192；关闭总开关两滑块与样式段一起置灰且拖动无效；force-stop
+        后 152/880/edge/y 保持；窗口 896x168、球心 622 与比例一致。本轮只读抽查 prefs 152/880 与窗口
+        (-8,538)(896x168) 仍一致。
+      truncated: false
+builder_handoff:
+  candidate_id: cca92c38-492d-461c-99ba-d7b4d1a435ce
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:6709bf4e-499b-4c02-ba96-5586e2535635
+  iteration: 2
+  summary:
+    text: 本轮包含两块：1) 新增悬浮球大小/媒体胶囊宽度滑块（A8，延续上一轮尺寸设置）；2) 修复用户反馈的实车车速 10 倍显示缺陷（A2）：表显 30
+      多、悬浮球 300 多。排查确认 300+ 只能来自 adapter 通道（Aptiv 通道旧实现对 >240 不赋值且上限 240），该键实车为
+      0.1km/h 定点（30.5→305），旧代码按 km/h 直接取整。修复：新增纯 Java SpeedUnit（adapterKmh 除以
+      10、夹取 0–240；vhalKmh 对 0.1 单位除 10、km/h 保留原车 1.02929+1.3 标定），VehicleBridge 与
+      AptivFunctionClient 统一调用；Aptiv 侧按 CarPropertyConfig.max>300 或 raw>260 判定
+      0.1 量纲。305 在两条通路均输出 31km/h，静止 0、上限 240；并加 2s 节流日志 raw→kmh。JVM 断言 10/10
+      通过；release 已重建、platform 签名与 lint 通过；尺寸滑块在模拟器完成 128/720→176/960→96/560、导航固定
+      720、关闭置灰、重启持久化与拖动验证。实车仍离线，车速单位假设与真机复验列入 known limits。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+    - A8
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - FloatingBallWindow.topHomeState()/homeComponents()/REAL_GET_TASKS
+          显示判定路径本轮未改；尺寸字段只参与窗口几何与视图重建。
+        - 模拟器（临时 debug 变体，SYSTEM_ALERT_WINDOW 已授权）：本桌面设置页前台无
+          H6FloatingBall；com.android.settings/.Settings 前台时 visibility=true
+          home=false、窗口 added type=2038；点球回本桌面后窗口移除（logcat floatingBall click ->
+          moveTaskToFront）。
+        - release manifest 仍为 sharedUserId=android.uid.system 并含
+          REAL_GET_TASKS；本轮未改 AndroidManifest。
+      note: 车速修复不触及显示/隐藏与 HOME 判定；模拟器验证第三方前台显示、本桌面前台隐藏与点球回桌面。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - 缺陷复现与定位（2026-11-28 用户反馈：表显 30 多、悬浮球 300 多）：BallStyle 直接显示
+          DataHub.vehicle.vehicle_speed；该字段只有 demo/adapter/Aptiv 三处赋值。Aptiv 旧实现对
+          >240 的值不赋值且最终上限 240，因此 300+ 只能来自 adapter 的
+          car.basic.vehicle_speed；该键在实车为 0.1km/h 定点值（30.5→"305"），旧 VehicleBridge
+          按 km/h 直接 (int)parseFloat。
+        - 新增
+          app/src/main/java/com/janeluo/launcher/util/SpeedUnit.java：adapterKmh(raw)=clamp(round(raw/10),0,240)；vhalKmh(raw,scale)
+          在 scale<1（0.1 单位）时 round(raw*scale)，否则保留原车标定
+          round(raw*1.02929+1.3)，静止/负值返回 0，上限 240。VehicleBridge.onKeyValue 改用
+          SpeedUnit.adapterKmh 并按 2s 节流打印 raw→kmh；AptivFunctionClient 先按
+          CarPropertyConfig.max>300 或 raw>260 判定 speedRawScale，再调用
+          SpeedUnit.vhalKmh并打印 rawSpeed/rawScale。
+        - JVM 断言（javac -encoding UTF-8 编译 SpeedUnit + TestSpeed，10/10
+          PASS）：adapter 300→30、305→31、0→0、2400→240、9999→240；vhal
+          305×0.1→31、30.5×1→33、0→0、-1×0.1→0、3000×0.1→240。
+        - release APK（01:33）classes.dex 含 SpeedUnit/adapterKmh/vhalKmh；BallStyle
+          车速显示路径未改。模拟器演示车速静态 0，无法复现真实 VHAL 300；实车离线，已留日志供车上确认（期望 raw=305 →
+          31km/h）。
+        - 四样式取数/无效值/250ms 节流未改；模拟器另验证 269°/西、1009 hPa/海拔 1280 m、22 ℃ 与 0 km/h
+          四种显示。
+      note: 两条通路均把 305 归一为 31km/h；adapter 单位依据用户实测 10 倍关系确定为 0.1km/h，实车复验待连车。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - SettingsCategories.buildDesktop 的「悬浮球」卡片在开关与样式分段后新增两个
+          SettingsRows.slider：悬浮球大小（96–176/8/默认 128）、媒体胶囊宽度（560–960/8/默认
+          720）；SettingsRows.slider 负责标题、说明、行尾 px 值与滑轨。
+        - 关闭总开关时 setBallRowsEnabled 同时置灰分段与两个滑块（alpha
+          0.38、setEnabledState(false)）；模拟器截图 size-off-disabled.png
+          可见样式段与两个滑块变灰，随后在滑块上拖动，prefs 中 float_ball_size 保持 96 未变。
+        - prefs 实测：拖动后 float_ball_size=176、float_ball_media_width=960；拖到最小后为
+          96/560；force-stop 后重启，settings 页显示开关开启、96 px、560
+          px（size-restored-settings.png），log 显示 FloatingBallWindow attached
+          ball=96 capsule=560/720。
+      note: 设置卡片新增两项滑块并复用总开关的置灰语义；键值与默认值按 Spec §7 持久化。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - 球体触摸监听/点击判定（dragging=false 且时长<400ms → performClick+goHome）与 goHome()
+          的 moveTaskToFront/HOME intent 回落本轮未改；ballD 仅用于拖动锚点与球心换算。
+        - 模拟器点球（ballD=96）回本桌面：log `floatingBall click ->
+          moveTaskToFront`、visibility=false，窗口移除；独立 Verifier 本轮也复测到 152ms 内移除。
+        - 非默认球径 96 下完成拖动，球体仍可接收触摸并更新位置。
+      note: 点击回桌面逻辑未改；本轮在模拟器重新点击验证。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - 拖动夹取与 ACTION_UP 仍统一用
+          originX/originY+halo+ballD/2；窗口公式：右=screenW+halo-windowW-originX、左=-halo、Y=ballCenterY-ballD/2-halo-originY；windowW
+          在圆球态用 ballD、导航胶囊用 naviW(720)、媒体用 mediaW。
+        - 模拟器球径 96、导航胶囊态：从右侧球心 (1872,452) 拖到 (300,300)，prefs 变为
+          float_ball_edge=0、float_ball_y=0.4263889；窗口
+          mAttrs=(-8,251)(736x112)，球左沿=0、球心 y=307=720×0.4264，符合公式。
+        - 上一轮实车 origin 100↔0 校准、3 次一致采样与 500ms 自愈证据继续适用；本轮未改校准代码。
+      note: 非默认球径下拖动/吸附/持久化已验证，边缘与纵向公式保持。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - FloatingBallWindow.capsuleWidth() 对 MODE_MEDIA 返回
+          mediaW（设置值）、MODE_NAVI 返回 naviW(720)；configureChildren 在宽度/高度变化时更新胶囊
+          LP，windowW/ensureViews 同步使用。
+        - 模拟器媒体胶囊：默认 720 → 窗口 736×192（mAttrs=1192,356）；媒体宽度设 960 → 窗口
+          976×192（mAttrs=952,356）；球径 96+宽度 560 → 窗口
+          576×112；截图可见「起风了/买辣椒也用券」「成都/赵雷」与播放/下一首按钮，右贴边镜像顺序与右对齐保持。
+        - 媒体暂停 5s 收起、播放/下一首点击与镜像顺序逻辑未改；独立 Verifier 本轮复测 976×112 胶囊 1s 保持、5s 收成
+          112×112。
+      note: 媒体胶囊宽度可设置并即时重建，导航不跟随；默认 720 时与此前验收一致。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - 导航胶囊宽度固定 naviW=Ui.px(720)，不受 float_ball_media_width 影响：媒体宽度已设 960
+          时发送导航开始广播，窗口仍为 736×192（mAttrs=1192,356）；球径 96 时导航窗口 736×112。
+        - 导航胶囊内容随球径缩放（转向图/1.2km/朝阳南大街/剩余
+          36.8km/18:05）；左贴边截图显示转向图在球端、内容向屏内展开，导航优先级与 wakeMap 逻辑未改。
+        - 上一轮实车真实导航胶囊与独立验证的镜像顺序继续适用。
+      note: 导航胶囊保持固定宽 720，尺寸设置只作用于媒体胶囊与球体；导航内容随球径缩放。
+    - id: A8
+      status: implemented-with-evidence
+      evidence:
+        - DataHub：FLOAT_BALL_SIZE_MIN/MAX/DEFAULT=96/176/128、FLOAT_BALL_MEDIA_WIDTH_MIN/MAX/DEFAULT=560/960/720；getter
+          读取时夹取，setter 写 prefs 并发 EVENT_FLOAT_BALL_SETTINGS。
+        - SettingsSlider：自绘滑轨/填充/拖点，支持
+          min/max/step、按步取整与拖动请求父容器不拦截；SettingsRows.slider
+          更新行尾值并回调；SettingsCategories 两个滑块默认读取 DataHub，关闭总开关时置灰。
+        - 模拟器端到端：初始 128/720；拖球径到最右 UI 176 px、prefs=176，窗口高 144→192；拖媒体宽度到最右 UI
+          960 px、prefs=960、媒体窗口宽 736→976；拖回最左 96/560、窗口 576×112；force-stop
+          重启后设置页 96/560 且窗口还原；关闭总开关后两个滑块 alpha=0.38、拖动不改 prefs，重新开启恢复。独立
+          Verifier 另测 152/880：媒体 896×168、导航 736×168，重启保持。
+        - release 构建/签名/lint 通过，classes.dex 含
+          SettingsSlider/float_ball_size/float_ball_media_width/floatingBallSize/floatingBallMediaWidth/capsuleWidth/rebuildGeometry；临时
+          app/src/debug 已删除。
+      note: A8 的范围、默认值、步进、置灰、即时应用与重启持久化均在模拟器逐项验证；实车因离线未复验。
+  checks:
+    - name:
+        text: gradle-release-build
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew :app:assembleRelease :app:signReleaseApk BUILD
+          SUCCESSFUL；release APK mtime 01:33 晚于源码（SpeedUnit
+          01:31、VehicleBridge/AptivFunctionClient 01:30 左右）。
+        truncated: false
+    - name:
+        text: verify-release-signature
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew :app:verifyReleaseSignature 通过（platform 证书 SHA-1 27196e38…）。
+        truncated: false
+    - name:
+        text: lint-release
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew :app:lintRelease BUILD SUCCESSFUL；ui/ball、ui/settings、SpeedUnit
+          新增代码无 lint 问题。
+        truncated: false
+    - name:
+        text: speed-unit-jvm-test
+        truncated: false
+      result: passed
+      note:
+        text: 用 javac -encoding UTF-8 编译 SpeedUnit.java 与 TestSpeed.java 后运行：10/10
+          PASS（adapter 300→30、305→31、0→0、2400→240、9999→240；vhal
+          305×0.1→31、30.5×1→33、0→0、-1×0.1→0、3000×0.1→240）。
+        truncated: false
+    - name:
+        text: emulator-slider-e2e
+        truncated: false
+      result: passed
+      note:
+        text: h6_28 1920×720 临时 debug 变体：滑块 128→176、720→960、96/560 拖动，UI 值与 prefs
+          一致；关闭开关后置灰且拖动无效；force-stop 重启后 96/560 还原。
+        truncated: false
+    - name:
+        text: emulator-window-geometry
+        truncated: false
+      result: passed
+      note:
+        text: dumpsys 实测：176/720→736×192；176/960→976×192；96/560→576×112；96/导航固定
+          720→736×112；右沿 1928=屏宽+8 halo；左贴边 x=-8、球左沿 0。
+        truncated: false
+    - name:
+        text: emulator-drag-persist
+        truncated: false
+      result: passed
+      note:
+        text: 球径 96 导航胶囊态从右侧拖到左侧：edge=0、y=0.4263889，窗口 (-8,251)(736×112)，球心 y=307 与比例一致。
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: 实车 192.168.43.5:5555 当前不可连接：车速 10 倍修复未在车上复验；adapter 键的 0.1km/h 单位由用户实测（30
+        多→300 多）推断，若不同固件改为 km/h 会少读 10 倍。已加 2s 节流日志 `vehicle adapter speed raw=…
+        -> …km/h`，连车后可用 logcat 确认 raw 305→31。
+      truncated: false
+    - text: Aptiv 通道的 0.1 量纲判定依赖 CarPropertyConfig.max>300 或单次 raw>260；配置不可用且车速始终
+        <26km/h 时会暂按 km/h（旧行为），出现高速样本后自动纠正并缓存。
+      truncated: false
+    - text: 模拟器无真实 VHAL/adapter，车速仅能验证演示值 0 与纯 Java 换算；实车四样式/媒体/导航数据沿用上一轮实车证据。
+      truncated: false
+    - text: 尺寸滑块与窗口重建只在模拟器验证；实车 100px 侧栏 origin、熄屏/亮屏、导航点击 wakeMap 未复测。
+      truncated: false
+    - text: 导航胶囊宽度按需求固定 720，不随媒体宽度设置变化；内容缩放系数限制在 0.85–1.4。
+      truncated: false
+    - text: 1920×720 设置页中悬浮球卡片位于第二屏，需滚动或 DPAD 才能看到滑块；模拟器触摸纵向滚动未响应，采用 DPAD 验证。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-27T17:34:47.476Z
+blockers: []
+verification:
+  candidate_id: cca92c38-492d-461c-99ba-d7b4d1a435ce
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:c0ff0f32-a000-4571-a683-97ceef5734b4
+  iteration: 2
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks:
+    - id: gradle-release-build
+      name:
+        text: gradle assembleRelease signReleaseApk
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:assembleRelease
+          truncated: false
+        - text: :app:signReleaseApk
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 2368
+    - id: verify-release-signature
+      name:
+        text: gradle verifyReleaseSignature
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:verifyReleaseSignature
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 2617
+    - id: lint-release
+      name:
+        text: gradle lintRelease
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:lintRelease
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 2104
+  summary:
+    text: release 三项 Runtime checks
+      通过（assembleRelease+signReleaseApk、verifyReleaseSignature 为 platform 证书
+      SHA-1 27196e38…、lintRelease SUCCESSFUL），APK mtime 01:33:31 晚于全部源码（最新
+      VehicleBridge 01:33:23）；manifest 仍为 android.uid.system + REAL_GET_TASKS。车速
+      10 倍修复经 SpeedUnit 黑盒单测 20/20 与 dex 调用链核对成立（adapter 305→31）。A8 与 A1、A3–A7
+      源码本轮未变，沿用上一轮独立模拟器证据并做设备只读抽查，全部一致。实车离线，车速修复未实车复测。
+    truncated: false
+  risks:
+    - text: 实车 192.168.43.5:5555 离线：车速修复未实车复测；adapter car.basic.vehicle_speed 为
+        0.1km/h 的量纲依据用户实测反推（305≈30.5km/h），若某车型 adapter 直接上报 km/h 会被低估 10 倍，需实车日志
+        raw→kmh 抽样确认。
+      truncated: false
+    - text: VHAL 量纲判定在 CarPropertyConfig 不可读且 raw≤260 时按 km/h 处理，若该车 VHAL 为 0.1
+        单位且低速，仍可能短时显示 10 倍；已有 rawScale 日志可在实车核对。
+      truncated: false
+    - text: 模拟器安装的是上一轮 debug 变体（host 00:40，不含本轮车速修复），本轮 release 仅做签名/时间/dex 核对与 javac
+        单测，未在设备运行 release；演示车速为 0，无法在模拟器观察 305→31。
+      truncated: false
+    - text: 导航胶囊宽度按需求固定 720，不随媒体宽度设置；内容缩放系数限制在 0.85–1.4。
+      truncated: false
+    - text: 设置页悬浮球卡片位于第二屏，模拟器触摸纵向滚动不灵，需 DPAD；已知非阻断。
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-27T17:40:50.772Z
+history:
+  - goal_cycle: 1
+    iteration: 1
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before .tmp-verifier-start-floating.json
+      truncated: false
+    completed_at: 2026-11-24T16:47:57.997Z
+  - goal_cycle: 1
+    iteration: 2
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before .tmp-verifier-start-floating-2.json
+      truncated: false
+    completed_at: 2026-11-24T16:51:24.902Z
+  - goal_cycle: 1
+    iteration: 3
+    attempt: 1
+    outcome: fail
+    unresolved_ids:
+      - A6
+    summary:
+      text: 独立复核（candidate a2813a3c，phase=verify，iteration 3/attempt 1）：A1-A5、A7 通过；A6
+        因媒体曲名未实现 Spec §6 要求的超长跑马灯与 26px 加粗（实现为 ellipsize END + Design.medium）判为
+        failed，故整体 verdict=fail。运行时检查
+        gradle-release-build、verify-release-signature、lint-release 均
+        passed（当前候选复用结果）。已在 emulator-5554
+        独立复现：第三方前台显示/回桌面隐藏/熄屏隐藏点亮恢复、四样式实际渲染与切换、设置开关关闭置灰且不出窗、重新开启恢复、force-stop
+        后开关/样式/edge/y 还原、点击球 moveTaskToFront 回桌面、左右吸附与上下边界、媒体胶囊按钮/切歌/约 5s
+        收起、导航胶囊内容与优先于媒体、点击导航胶囊 wakeMap 调用、退出导航切回媒体。system uid
+        顶包分支、实际高德打开与真实车机数据仍为未实测风险。
+      truncated: false
+    completed_at: 2026-11-24T17:16:52.356Z
+  - goal_cycle: 1
+    iteration: 4
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 独立复核（candidate 6e10cd27，phase=verify，iteration 4/attempt 1）：A1–A7 全部通过，A6
+        的跑马灯/加粗已按要求修复。已在 emulator-5554 新安装构建（lastUpdateTime 17:22:51 UTC，晚于
+        01:20–01:22
+        的代码修改）独立复现：桌面/第三方显示隐藏与熄亮屏、四样式（温度/指南针实测，气压/车速代码与上轮一致）、设置开关关闭置灰且不出窗、重新开启恢复、force-stop
+        后样式/edge/y 还原、点击球 moveTaskToFront 回桌面、左右吸附与顶部 32/底部 584（8px
+        内缩）、媒体胶囊加粗/下一首/暂停约 5s 收起、导航胶囊内容/优先于媒体/点击 wakeMap/退出导航切回媒体。Runtime 检查
+        gradle-release-build、verify-release-signature、lint-release 均
+        passed；release manifest 复核 sharedUserId=android.uid.system，app/src/debug
+        已删除。未修改任何项目实现或正式产物；临时 JSON 与截图均在项目外。剩余风险为实车 system uid
+        顶包分支、真实高德打开与真实车机数据未实测，以及若干非阻断的规范细节偏差。
+      truncated: false
+    completed_at: 2026-11-24T17:37:43.112Z
+  - goal_cycle: 1
+    iteration: 4
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before
+        app/src/main/java/com/janeluo/launcher/ui/ball/BallView.java
+      truncated: false
+    completed_at: 2026-11-24T22:50:19.765Z
+  - goal_cycle: 1
+    iteration: 5
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 独立验收（candidate 7d3d5dae，iteration 5/attempt 1，只读）：A1–A7
+        全部通过，verdict=pass。handoff 的三项 verification_checks 均由本人执行并 BUILD
+        SUCCESSFUL：:app:assembleRelease+:app:signReleaseApk、:app:verifyReleaseSignature（platform
+        证书 SHA-256 c8a2e9bc…）、:app:lintRelease；构建对当前源码为 UP-TO-DATE（release APK
+        mtime 06:56 晚于源码 06:51），并独立用 aapt2 复核 release manifest
+        sharedUserId=android.uid.system 且无 debuggable，用 dexdump 反编译 release
+        classes.dex 确认 windowW=mode?capsuleW:ballD + halo*2（行号
+        496）、windowX=screenW+halo-windowW 或
+        -halo、windowY=ballCenterY-ballD/2-halo（行号 505）、ACTION_UP
+        ballCx/ballCy=lp.x/y+halo+ballD/2，BallView.onDraw r=diameter/2、投影
+        1.06r——与本轮源码/行号一致。设备侧仅做只读核查：安装包与本地 debug 构建 md5 相同；live 窗口
+        (-8,330,736x144) 与 prefs edge=0/y=0.55833334 精确吻合；截图量化球体暗盘约
+        128px、投影四向在半径 67–70px 淡出（外框半径 72，无平直裁切）；拖动截图球心落在 Builder 滑动轨迹上（偏差
+        1px）。胶囊左右贴边、球/胶囊圆端同心、导航胶囊内容与 A4 点击日志均复核；A2
+        视觉缺陷（拖动外圈缺角）已修复且未破坏其余验收项。本轮未修改任何项目源文件；临时截图/反编译产物均在
+        C:\Users\yangyining\AppData\Local\Temp\floating-verifier 下。剩余风险主要是实车
+        system-uid 顶包分支、真实数据/高德/跑马灯未实测，以及胶囊窗口透明 halo 边带对底层触摸的 8px 遮挡与字面窗口尺寸偏差。
+      truncated: false
+    completed_at: 2026-11-24T23:09:52.327Z
+  - goal_cycle: 1
+    iteration: 5
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: 实车验证发现悬浮球在第三方应用前台不显示：窗口短暂添加后被轮询隐藏，需修复 system-uid 显示判定
+      truncated: false
+    completed_at: 2026-11-26T05:30:04.642Z
+  - goal_cycle: 1
+    iteration: 6
+    attempt: 0
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Native Shape artifacts changed
+      truncated: false
+    completed_at: 2026-11-26T08:54:44.988Z
+  - goal_cycle: 2
+    iteration: 1
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before
+        app/src/main/java/com/janeluo/launcher/ui/ball/FloatingBallWindow.java
+      truncated: false
+    completed_at: 2026-11-26T09:35:18.642Z
+  - goal_cycle: 2
+    iteration: 2
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: verdict=pass。独立执行 handoff 三项 verification_checks：gradlew
+        :app:assembleRelease :app:signReleaseApk（BUILD SUCCESSFUL，release APK
+        mtime 12:32，源码无晚于该 APK 的修改）；:app:verifyReleaseSignature 通过（platform 证书
+        SHA-256 c8a2e9bc…）；:app:lintRelease BUILD SUCCESSFUL（仅既有非 ui/ball
+        报告项）。release 产物复核：aapt2 确认
+        sharedUserId=android.uid.system、REAL_GET_TASKS；dexdump 确认
+        calibrateOnce/pendingCount/const 3、0/100/300/600/1000 采样、insets
+        日志与窗口公式均在包内且行号与源码一致。实车只读：本地 release 与已装
+        /data/app/com.janeluo.launcher-…/base.apk md5 均为
+        c5e5db3e3748e26b7c1ca632df058719（安装时间 12:33）；Settings 顶层时侧栏
+        NAVIGATION_BAR 100px isReadyForDisplay=true，球 mAttrs=(-8,233)
+        frame=[92,233][236,377]（origin=100，球左沿=100 避让侧栏）；13:23 窗口重建后 13:26 导航胶囊
+        mAttrs=(-8,233)(736x144) frame=[92,233][828,377]，球左沿=100；logcat
+        12:34–12:36 的 origin 100→0→100 稳定、无 200/无抖动。A5 的上轮永久出屏根因（首帧 0 覆盖有效 100
+        且无自愈、lag 帧 200）已被 3 次一致 + lp 变更重置 + 500ms
+        轮询自愈覆盖，实车/dex/状态机模拟一致；A1–A4/A6/A7 依据代码与实车（含本轮真实导航胶囊）/上轮证据回归通过。残余为约
+        1–2.5s 校准适配瞬态、右贴边首显短暂偏出、8px halo 触摸遮挡及若干未复测实车项。未修改项目内任何文件，临时证据均在
+        C:\Users\yangyining\AppData\Local\Temp\floating-verifier 下。
+      truncated: false
+    completed_at: 2026-11-27T05:30:50.933Z
+  - goal_cycle: 2
+    iteration: 2
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: Observed implementation write before
+        app/src/main/java/com/janeluo/launcher/ui/ball/BallCapsuleView.java
+      truncated: false
+    completed_at: 2026-11-27T05:33:18.675Z
+  - goal_cycle: 2
+    iteration: 3
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: verdict=pass。独立执行 handoff 三项 verification_checks：gradlew
+        :app:assembleRelease :app:signReleaseApk BUILD SUCCESSFUL（34 tasks
+        up-to-date，release APK mtime 00:18 晚于源码
+        13:35）；:app:verifyReleaseSignature 通过（platform 证书 SHA-256
+        c8a2e9bc…）；:app:lintRelease BUILD SUCCESSFUL（ui/ball 无 lint 项）。release
+        签名 APK 的 classes.dex 反汇编确认 applyContentOrder/orderApplied/setBallSide
+        均在包内，早退条件、媒体与导航左右分支的 addView 顺序/边距与源码一致，FloatingBallWindow 的
+        configureChildren/renderData 两处调用 setBallSide。行为证据：live 模拟器 00:24
+        截屏显示右贴边胶囊「平凡之路/朴树（右对齐）→下一首→暂停→球」；builder 截屏量化显示右贴边文本右缘 1626 对齐文本区
+        1628、playPause/next 字形位于球端，左贴边恢复「暂停→下一首→文本左对齐」，导航右贴边转向图紧贴球端（字形
+        1730–1753）；点击暂停、下一首、约 5s 收圆球均有截屏。A1–A5、A7 其余逻辑依据本轮未改动的文件（mtime 均早于上一轮
+        7/7 验收）与上一轮证据回归通过。未修改项目内文件，临时证据均在
+        C:\Users\yangyining\AppData\Local\Temp\floating-verifier 下。
+      truncated: false
+    completed_at: 2026-11-27T16:29:51.242Z
+  - goal_cycle: 2
+    iteration: 3
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: 用户要求新增悬浮球大小与媒体胶囊宽度滑块设置，调整验收标准与规格
+      truncated: false
+    completed_at: 2026-11-27T16:30:05.535Z
+  - goal_cycle: 3
+    iteration: 1
+    attempt: 1
+    outcome: recovery
+    unresolved_ids: []
+    summary:
+      text: 用户报告实车车速显示约 10 倍（30 多显示 300 多）：Aptiv 原始速度疑似 0.1km/h 量纲，需按 VHAL 配置换算
+      truncated: false
+    completed_at: 2026-11-27T17:24:22.116Z
+  - goal_cycle: 3
+    iteration: 2
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: release 三项 Runtime checks
+        通过（assembleRelease+signReleaseApk、verifyReleaseSignature 为 platform 证书
+        SHA-1 27196e38…、lintRelease SUCCESSFUL），APK mtime 01:33:31 晚于全部源码（最新
+        VehicleBridge 01:33:23）；manifest 仍为 android.uid.system +
+        REAL_GET_TASKS。车速 10 倍修复经 SpeedUnit 黑盒单测 20/20 与 dex 调用链核对成立（adapter
+        305→31）。A8 与 A1、A3–A7 源码本轮未变，沿用上一轮独立模拟器证据并做设备只读抽查，全部一致。实车离线，车速修复未实车复测。
+      truncated: false
+    completed_at: 2026-11-27T17:40:50.772Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-24T15:37:47.679Z
