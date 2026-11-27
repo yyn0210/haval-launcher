@@ -61,6 +61,8 @@ public final class EventConstant {
     public static final int EVENT_WALLPAPER = 420;
     public static final int EVENT_THEME_CHANGE = 410;      // 深浅色 token 切换
     public static final int EVENT_TIRE_UNIT = 411;         // 胎压显示单位切换（kPa/bar/psi）
+    public static final int EVENT_FLOAT_BALL_SETTINGS = 412; // 悬浮球开关/样式/位置变更（h6-floating-ball）
+    public static final int EVENT_HOME_FOREGROUND = 413;     // 本桌面前后台：data=Boolean true=前台
     public static final int EVENT_ACCOUNT = 600;
     public static final int EVENT_TOAST = 601;             // data 层请求 UI 弹应用内 Toast（String）
     public static final int BIND_DATA_COMPLETE = 666666;   // 桥接绑定完成

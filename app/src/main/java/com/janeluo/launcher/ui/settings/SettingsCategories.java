@@ -93,6 +93,56 @@ public class SettingsCategories {
                     if (holder[0] != null) holder[0].segments.setSelected(value);
                     home.toast("下拉通知栏：" + (value == 1 ? "系统默认" : "桌面控制中心"));
                 });
+
+        // ---- 悬浮球（h6-floating-ball）：总开关 + 灵控球同款四选一显示样式 + 尺寸滑块 ----
+        LinearLayout ballCard = SettingsRows.section(c, col, "悬浮球");
+        final SettingsRows.Row[] styleRow = new SettingsRows.Row[1];
+        final SettingsRows.Row[] sizeRow = new SettingsRows.Row[1];
+        final SettingsRows.Row[] widthRow = new SettingsRows.Row[1];
+        final boolean[] ballOn = {DataHub.get().floatingBallEnabled()};
+        SettingsRows.toggle(c, ballCard, "悬浮球", "离开桌面时显示悬浮球",
+                ballOn[0], on -> {
+                    ballOn[0] = on;
+                    DataHub.get().setFloatingBallEnabled(on);
+                    setBallRowsEnabled(styleRow[0], sizeRow[0], widthRow[0], on);
+                    home.toast("悬浮球：" + (on ? "已开启" : "已关闭"));
+                });
+        styleRow[0] = SettingsRows.segments(c, ballCard, "悬浮球显示样式",
+                "球内显示的内容", com.janeluo.launcher.ui.ball.BallStyle.labels(),
+                com.janeluo.launcher.ui.ball.BallStyle.keys(),
+                DataHub.get().floatingBallStyle(), value -> {
+                    DataHub.get().setFloatingBallStyle(value);
+                    if (styleRow[0] != null) styleRow[0].segments.setSelected(value);
+                });
+        sizeRow[0] = SettingsRows.slider(c, ballCard, "悬浮球大小", "球体直径，默认 128",
+                DataHub.FLOAT_BALL_SIZE_MIN, DataHub.FLOAT_BALL_SIZE_MAX, 8,
+                DataHub.get().floatingBallSize(), " px",
+                (value, fromUser) -> DataHub.get().setFloatingBallSize(value));
+        widthRow[0] = SettingsRows.slider(c, ballCard, "媒体胶囊宽度",
+                "媒体展开宽度，导航胶囊保持 720",
+                DataHub.FLOAT_BALL_MEDIA_WIDTH_MIN, DataHub.FLOAT_BALL_MEDIA_WIDTH_MAX, 8,
+                DataHub.get().floatingBallMediaWidth(), " px",
+                (value, fromUser) -> DataHub.get().setFloatingBallMediaWidth(value));
+        setBallRowsEnabled(styleRow[0], sizeRow[0], widthRow[0], ballOn[0]);
+    }
+
+    /** 总开关关闭时，样式分段与两个尺寸滑块一起置灰不可点。 */
+    private static void setBallRowsEnabled(SettingsRows.Row style, SettingsRows.Row size,
+                                           SettingsRows.Row width, boolean enabled) {
+        setSegmentsEnabled(style, enabled);
+        if (size != null && size.slider != null) size.slider.setEnabledState(enabled);
+        if (width != null && width.slider != null) width.slider.setEnabledState(enabled);
+    }
+
+    /** 分段行整体置灰并禁止点击（SettingsSegments 自身没有禁用态）。 */
+    private static void setSegmentsEnabled(SettingsRows.Row row, boolean enabled) {
+        if (row == null || row.segments == null) return;
+        row.segments.setAlpha(enabled ? 1f : 0.4f);
+        for (int i = 0; i < row.segments.getChildCount(); i++) {
+            android.view.View child = row.segments.getChildAt(i);
+            child.setEnabled(enabled);
+            child.setClickable(enabled);
+        }
     }
 
     // ---------------- 外观 ----------------

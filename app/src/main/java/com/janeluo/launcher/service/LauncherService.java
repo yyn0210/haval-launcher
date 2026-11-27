@@ -10,6 +10,7 @@ import com.janeluo.launcher.util.L;
 /** 常驻数据服务（SYS-04 语义）：持有数据订阅与最近应用记录，前台服务保活。 */
 public class LauncherService extends Service {
     private com.janeluo.launcher.ui.voice.VoiceOverlayWindow voiceOverlay;
+    private com.janeluo.launcher.ui.ball.FloatingBallWindow floatingBall;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -36,9 +37,13 @@ public class LauncherService extends Service {
         // 系统级语音浮层：跟随常驻服务创建，桌面/第三方应用前台都能显示
         voiceOverlay = new com.janeluo.launcher.ui.voice.VoiceOverlayWindow(this);
         voiceOverlay.attach();
+        // 系统级悬浮球（h6-floating-ball）：桌面进后台时显示，回桌面隐藏
+        floatingBall = new com.janeluo.launcher.ui.ball.FloatingBallWindow(this);
+        floatingBall.attach();
     }
 
     @Override public void onDestroy() {
+        if (floatingBall != null) floatingBall.detach();
         if (voiceOverlay != null) voiceOverlay.detach();
         super.onDestroy();
     }

@@ -1479,6 +1479,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         // 该键会被库存/灵控球动态写 1，必须前台看门狗 + 每次车控写入前断言，不能只写一次。
         com.janeluo.launcher.data.HvacWidgetBridge.startWatchdog(this);
         EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE);
+        // 悬浮球：本桌面回前台立即隐藏（不等下一次轮询）
+        EventCenter.sendEvent(EventConstant.EVENT_HOME_FOREGROUND, true);
     }
 
     @Override protected void onPause() {
@@ -1487,6 +1489,8 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         // 回前台由 setForeground(true) 重新 remove→add。库存 pause 时同样 removedSurface。
         com.janeluo.launcher.data.HvacWidgetBridge.stopWatchdog();
         AmapMapClient.get().setForeground(false);
+        // 悬浮球：本桌面进后台立即重新判定显示
+        EventCenter.sendEvent(EventConstant.EVENT_HOME_FOREGROUND, false);
         super.onPause();
     }
 

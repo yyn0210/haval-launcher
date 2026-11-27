@@ -36,6 +36,7 @@ public final class SettingsRows {
         public TextView value;
         public SettingsSwitch toggle;
         public SettingsSegments segments;
+        public SettingsSlider slider;
 
         private Row(LinearLayout v) { view = v; }
 
@@ -120,6 +121,73 @@ public final class SettingsRows {
         row.view.addView(row.segments, lp);
         row.view.setClickable(false);   // 分段自带点击，行本身不响应
         return row;
+    }
+
+    /** 滑块行：标题/说明 + 行尾当前值，下方整行滑轨；值变化实时回写行尾。 */
+    public static Row slider(Context c, LinearLayout card, String label, String sub,
+                             int min, int max, int step, int value, String suffix,
+                             SettingsSlider.OnChange onChanged) {
+        if (card.getChildCount() > 0) addDivider(c, card);
+        final String unit = suffix == null ? "" : suffix;
+        LinearLayout block = new LinearLayout(c);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(Ui.px(PAD_H), Ui.px(12), Ui.px(PAD_H - 4), Ui.px(8));
+
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout texts = new LinearLayout(c);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView t = new TextView(c);
+        t.setText(label);
+        Design.body(t, T_LABEL, Theme.ink());
+        texts.addView(t, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView s = null;
+        if (sub != null && !sub.isEmpty()) {
+            s = new TextView(c);
+            s.setText(sub);
+            Design.body(s, T_SUB, Theme.inkTertiary());
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.px(3);
+            texts.addView(s, slp);
+        }
+        header.addView(texts, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView val = valueText(c, value + unit);
+        header.addView(val);
+        block.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final SettingsSlider slider = new SettingsSlider(c);
+        slider.setRange(min, max, step);
+        slider.setValue(value);
+        slider.setContentDescription(label + " " + value + unit);
+        LinearLayout.LayoutParams sliderLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sliderLp.topMargin = Ui.px(2);
+        slider.setListener((v, fromUser) -> {
+            String text = v + unit;
+            val.setText(text);
+            slider.setContentDescription(label + " " + text);
+            if (onChanged != null) onChanged.onChange(v, fromUser);
+        });
+        block.addView(slider, sliderLp);
+
+        card.addView(block, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        Row handle = new Row(block);
+        handle.label = t;
+        handle.sub = s;
+        handle.value = val;
+        handle.slider = slider;
+        return handle;
     }
 
     /** 只读值行（关于页的版本信息）。 */

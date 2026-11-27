@@ -111,6 +111,97 @@ public final class DataHub {
         if (mSp != null) mSp.edit().putBoolean("pull_system_panel", on).apply();
     }
 
+    // ---- 悬浮球（h6-floating-ball；键值对齐 spec 第 7 节）----
+
+    /** 球径可调范围（设计像素，步进由设置页滑块控制）。 */
+    public static final int FLOAT_BALL_SIZE_MIN = 96;
+    public static final int FLOAT_BALL_SIZE_MAX = 176;
+    public static final int FLOAT_BALL_SIZE_DEFAULT = 128;
+    /** 媒体胶囊可见宽度可调范围（设计像素）；导航胶囊宽度不开放调整。 */
+    public static final int FLOAT_BALL_MEDIA_WIDTH_MIN = 560;
+    public static final int FLOAT_BALL_MEDIA_WIDTH_MAX = 960;
+    public static final int FLOAT_BALL_MEDIA_WIDTH_DEFAULT = 720;
+
+    /** 悬浮球总开关，默认开启。 */
+    public boolean floatingBallEnabled() {
+        return mSp == null || mSp.getBoolean("float_ball_enabled", true);
+    }
+
+    public void setFloatingBallEnabled(boolean on) {
+        if (mSp != null) mSp.edit().putBoolean("float_ball_enabled", on).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 球体直径（设计像素），默认 128，运行时夹在 96–176。 */
+    public int floatingBallSize() {
+        int v = mSp == null ? FLOAT_BALL_SIZE_DEFAULT
+                : mSp.getInt("float_ball_size", FLOAT_BALL_SIZE_DEFAULT);
+        return Math.max(FLOAT_BALL_SIZE_MIN, Math.min(FLOAT_BALL_SIZE_MAX, v));
+    }
+
+    public void setFloatingBallSize(int designPx) {
+        int v = Math.max(FLOAT_BALL_SIZE_MIN, Math.min(FLOAT_BALL_SIZE_MAX, designPx));
+        if (mSp != null) mSp.edit().putInt("float_ball_size", v).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 媒体胶囊可见宽度（设计像素），默认 720，运行时夹在 560–960。 */
+    public int floatingBallMediaWidth() {
+        int v = mSp == null ? FLOAT_BALL_MEDIA_WIDTH_DEFAULT
+                : mSp.getInt("float_ball_media_width", FLOAT_BALL_MEDIA_WIDTH_DEFAULT);
+        return Math.max(FLOAT_BALL_MEDIA_WIDTH_MIN, Math.min(FLOAT_BALL_MEDIA_WIDTH_MAX, v));
+    }
+
+    public void setFloatingBallMediaWidth(int designPx) {
+        int v = Math.max(FLOAT_BALL_MEDIA_WIDTH_MIN,
+                Math.min(FLOAT_BALL_MEDIA_WIDTH_MAX, designPx));
+        if (mSp != null) mSp.edit().putInt("float_ball_media_width", v).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 显示样式：0 指南针 / 1 海拔气压 / 2 车速 / 3 车外温度，默认车速。 */
+    public int floatingBallStyle() {
+        return mSp == null ? 2 : mSp.getInt("float_ball_style", 2);
+    }
+
+    public void setFloatingBallStyle(int style) {
+        if (mSp != null) mSp.edit().putInt("float_ball_style", style).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 吸附边缘：0 左 / 1 右，默认右侧。 */
+    public int floatingBallEdge() {
+        return mSp == null ? 1 : mSp.getInt("float_ball_edge", 1);
+    }
+
+    public void setFloatingBallEdge(int edge) {
+        if (mSp != null) mSp.edit().putInt("float_ball_edge", edge == 0 ? 0 : 1).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 纵向比例 0..1（球心 / 屏高），默认 0.5。 */
+    public float floatingBallY() {
+        return mSp == null ? 0.5f : mSp.getFloat("float_ball_y", 0.5f);
+    }
+
+    public void setFloatingBallY(float y) {
+        if (mSp != null) {
+            mSp.edit().putFloat("float_ball_y", Math.max(0f, Math.min(1f, y))).apply();
+        }
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
+    /** 拖动结束一次性写入吸附边缘 + 纵向比例（只发一个事件，避免 reload 回灌旧值）。 */
+    public void setFloatingBallPlacement(int edge, float y) {
+        if (mSp != null) {
+            mSp.edit()
+                    .putInt("float_ball_edge", edge == 0 ? 0 : 1)
+                    .putFloat("float_ball_y", Math.max(0f, Math.min(1f, y)))
+                    .apply();
+        }
+        EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
+    }
+
     /** 演示数据当前是否生效 */
     public boolean demoActive() { return demoMode() && !carAvailable(); }
 

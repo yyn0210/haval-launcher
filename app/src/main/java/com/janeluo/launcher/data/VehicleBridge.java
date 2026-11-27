@@ -5,6 +5,7 @@ import android.content.Context;
 import com.janeluo.launcher.data.adapter.AptivFunctionClient;
 import com.janeluo.launcher.data.adapter.GwmAdapterClient;
 import com.janeluo.launcher.util.L;
+import com.janeluo.launcher.util.SpeedUnit;
 import com.janeluo.launcher.util.Theme;
 
 /**
@@ -14,6 +15,7 @@ import com.janeluo.launcher.util.Theme;
 public class VehicleBridge {
     protected final Context ctx;
     protected volatile boolean demo;
+    private long lastSpeedLogAt;
     private final GwmAdapterClient client = GwmAdapterClient.getInstance();
 
     /** 订阅键表（附录 B 键速查） */
@@ -171,7 +173,20 @@ public class VehicleBridge {
         VehicleState s = DataHub.get().vehicle;
         try {
             switch (key) {
-                case "car.basic.vehicle_speed": s.vehicle_speed = (int) parseFloat(value); push(EventConstant.VEHICLE_CAR_SPEED); break;
+                case "car.basic.vehicle_speed": {
+                    // 实车 adapter 该键为 0.1km/h 定点值（表显 30 多 → 300 多，2026-11-28
+                    // 用户反馈）；SpeedUnit 统一换算 km/h 并夹取，避免驾驶锁与
+                    // 悬浮球/卡片显示 10 倍。
+                    int kmh = SpeedUnit.adapterKmh(value);
+                    s.vehicle_speed = kmh;
+                    long nowMs = android.os.SystemClock.uptimeMillis();
+                    if (nowMs - lastSpeedLogAt >= 2000) {
+                        lastSpeedLogAt = nowMs;
+                        L.i("vehicle adapter speed raw=" + value + " -> " + kmh + "km/h");
+                    }
+                    push(EventConstant.VEHICLE_CAR_SPEED);
+                    break;
+                }
                 case "car.basic.remain_odometer": s.remain_odometer = (int) parseFloat(value); s.remainValid = true; push(EventConstant.VEHICLE_CAR_STATE); break;
                 case "car.ev_info.electric_mode_remain_odometer": s.electric_mode_remain_odometer = (int) parseFloat(value); s.evRangeValid = true; push(EventConstant.VEHICLE_CAR_STATE); break;
                 case "car.ev_info.fuel_mode_remain_odometer": s.fuel_mode_remain_odometer = (int) parseFloat(value); s.fuelRangeValid = true; push(EventConstant.VEHICLE_CAR_STATE); break;

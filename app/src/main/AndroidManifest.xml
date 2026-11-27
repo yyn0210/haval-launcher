@@ -16,6 +16,8 @@
     <uses-permission android:name="com.gwm.android.adapter.permission.SET_DATA" />
     <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 悬浮球显示判定需要读取全局顶包（不限本应用任务）：signature|privileged，platform 签名可获授 -->
+    <uses-permission android:name="android.permission.REAL_GET_TASKS" />
     <!-- Aptiv 车辆 function 通道（越野/胎压/驾驶模式；platform 签名满足 signature 级） -->
     <uses-permission android:name="android.car.permission.CAR_VENDOR_EXTENSION" />
     <uses-permission android:name="android.car.permission.CONTROL_CAR_CLIMATE" />
