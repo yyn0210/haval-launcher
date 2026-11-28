@@ -27,8 +27,10 @@ import com.janeluo.launcher.util.Ui;
 /**
  * Dock 空调控制簇（2026-11-06 重构）。
  *
- * 旧版是十几个漂浮的小 chip；新版把「主驾 / 副驾 / 风量 / 循环 / 空调」做成
- * 同一基线上的五组读数 + 步进器，标签内联、数值用轻字重，视觉上像一条车控仪表带。
+ * 旧版是十几个漂浮的小 chip；新版把「主驾 / 副驾 / 风量 / 循环 / 风向 / 自动 / 空调」做成
+ * 同一基线上的读数 + 步进器，标签内联、数值用轻字重，视觉上像一条车控仪表带。
+ * 「自动」是独立的模式按钮（Aptiv 功能 3，press/release）：点亮表示 ECU 接管风量/风向，
+ * 再点一次退出自动，与原车 AUTO 键同语义。
  * 「空调是否开启」以系统总开关（功能 7）为准：关闭时只把温度/风量降透明（点按会先开
  * 空调再执行，与原车组件一致）；A/C、内外循环不参与置灰。写入等待只淡化被写入的那一组，
  * 避免点一次循环就让整条栏闪灰。
@@ -39,6 +41,8 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
     private final FanBars fanBars;
     private final FrameLayout acBtn;
     private final IconView acIcon;
+    private final FrameLayout autoHit;
+    private final TextView autoText;
     private FrameLayout airBtn;
 
     /**
@@ -82,7 +86,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         fanBox = section(c, "风量");
         fanBox.addView(step(c, Icons.MINUS, "hvac_fan", v -> DataHub.get().hvac().stepFan(-1)));
         fanBars = new FanBars(c);
-        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(Ui.px(64), Ui.px(48));
+        LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(Ui.px(58), Ui.px(48));
         fblp.leftMargin = Ui.px(2);
         fblp.rightMargin = Ui.px(2);
         fanBox.addView(fanBars, fblp);
@@ -111,7 +115,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
             LocalStats.bump(getContext(), "hvac_cycle");
             DataHub.get().hvac().cycleToggle();
         });
-        cycleBox.addView(cycleOuter, new LinearLayout.LayoutParams(Ui.px(64), Ui.px(72)));
+        cycleBox.addView(cycleOuter, new LinearLayout.LayoutParams(Ui.px(60), Ui.px(72)));
         addView(cycleBox);
         Design.press(cycleOuter, 0.9f);
 
@@ -152,13 +156,36 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
             DataHub.get().hvac().setFrontDefrost(true);
             return true;
         });
-        airBox.addView(airOuter, new LinearLayout.LayoutParams(Ui.px(72), Ui.px(72)));
+        airBox.addView(airOuter, new LinearLayout.LayoutParams(Ui.px(68), Ui.px(72)));
         airOuter.setMinimumWidth(Ui.dp(48));
         airOuter.setMinimumHeight(Ui.dp(48));
         addView(airBox);
         Design.press(airOuter, 0.92f);
 
         addView(divider(c));
+
+        // 自动模式（AUTO，功能 3）：与空调入口同一组系统控件，点按切换 AUTO。
+        FrameLayout autoOuter = new FrameLayout(c);
+        autoHit = new FrameLayout(c);
+        autoHit.setBackground(Design.ripple(Design.roundRect(Theme.chipBgStrong(), Ui.px(25)),
+                Ui.px(25), 0x22FFFFFF));
+        autoText = new TextView(c);
+        autoText.setText("自动");
+        Design.label(autoText, Design.T_MICRO, Theme.inkSecondary());
+        autoText.setGravity(Gravity.CENTER);
+        autoHit.addView(autoText, new FrameLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        autoOuter.addView(autoHit, new FrameLayout.LayoutParams(
+                Ui.px(56), Ui.px(50), Gravity.CENTER));
+        autoOuter.setOnClickListener(v -> {
+            Design.tick(v);
+            LocalStats.bump(getContext(), "hvac_auto");
+            DataHub.get().hvac().toggleAuto();
+        });
+        LinearLayout.LayoutParams aolp = new LinearLayout.LayoutParams(Ui.px(60), Ui.px(72));
+        aolp.leftMargin = Ui.px(2);
+        addView(autoOuter, aolp);
+        Design.press(autoOuter, 0.92f);
 
         // 空调入口：唯一的实心强调色控件
         acBtn = new FrameLayout(c);
@@ -184,7 +211,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
             LocalStats.bump(getContext(), "hvac_panel");
             openPanel();
         });
-        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(Ui.px(92), Ui.px(72));
+        LinearLayout.LayoutParams ablp = new LinearLayout.LayoutParams(Ui.px(88), Ui.px(72));
         ablp.leftMargin = Ui.px(2);
         addView(acBtn, ablp);
         Design.press(acBtn, 0.9f);
@@ -202,7 +229,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         l.setSingleLine(true);
         l.setMaxLines(1);
         Design.label(l, Design.T_MICRO, Theme.inkTertiary());
-        box.addView(l, new LinearLayout.LayoutParams(Ui.px(38), LayoutParams.WRAP_CONTENT));
+        box.addView(l, new LinearLayout.LayoutParams(Ui.px(36), LayoutParams.WRAP_CONTENT));
         return box;
     }
 
@@ -241,8 +268,8 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         View v = new View(c);
         v.setBackgroundColor(Theme.surfaceBorder());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.px(1), Ui.px(30));
-        lp.leftMargin = Ui.px(8);
-        lp.rightMargin = Ui.px(8);
+        lp.leftMargin = Ui.px(6);
+        lp.rightMargin = Ui.px(6);
         v.setLayoutParams(lp);
         return v;
     }
@@ -308,6 +335,13 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         acBtn.setBackground(Design.ripple(Design.roundRect(Theme.accentSoft(0x2A), Ui.px(26)),
                 Ui.px(26), 0x33FFFFFF));
 
+        // 自动模式：点亮 = AUTO 生效（ECU 接管风量/风向）
+        boolean auto = s.supported && s.autoMode;
+        autoText.setTextColor(auto ? Theme.accent() : Theme.inkSecondary());
+        autoHit.setBackground(Design.ripple(Design.roundRect(
+                auto ? Theme.accentSoft(0x2E) : Theme.chipBgStrong(), Ui.px(25)),
+                Ui.px(25), 0x22FFFFFF));
+
         // 服务不可用才整组置灰；空调总开关关闭只影响温度/风量（原车同款遮挡逻辑）
         float base = s.supported ? 1f : 0.30f;
         float air = (s.supported && !s.hvacOn) ? 0.38f : base;
@@ -317,6 +351,9 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         fanBox.setAlpha(air * pendingFactor(pending, HvacBridge.K_FAN));
         cycleBox.setAlpha(base); // 内外循环独立于空调总开关，点按也不整组变灰
         airBox.setAlpha(air * pendingFactor(pending, HvacBridge.K_AIR_MODE));
+        // 自动与风量/温度同属「整机运行」控件：系统关闭时一起变淡（点按仍会先上电）
+        autoHit.setAlpha(air * pendingFactor(pending, HvacBridge.K_AUTO));
+        autoHit.setContentDescription(auto ? "自动模式已开启，点击关闭" : "自动模式已关闭，点击开启");
         acBtn.setAlpha(s.supported ? 1f : 0.45f);
         setContentDescription(!s.supported ? "空调不可用"
                 : !s.hvacOn ? "空调已关闭" : "空调控制");

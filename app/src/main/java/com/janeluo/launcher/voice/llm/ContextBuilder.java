@@ -73,6 +73,7 @@ public final class ContextBuilder {
         HvacState h = DataHub.get().hvac;
         if (h.supported) {
             sb.append("空调：").append(h.hvacOn ? "开" : "关")
+                    .append("，").append(h.autoMode ? "自动模式" : "手动模式")
                     .append("，主驾").append(fmtTemp(h.driverTemp))
                     .append("，副驾").append(fmtTemp(h.passTemp))
                     .append("，风量").append(h.fanSpeed).append("/7\n");

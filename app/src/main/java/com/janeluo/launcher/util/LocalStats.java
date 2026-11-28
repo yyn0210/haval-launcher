@@ -29,6 +29,7 @@ public final class LocalStats {
             {"hvac_fan", "车控 · 风量"},
             {"hvac_cycle", "车控 · 循环"},
             {"hvac_air", "车控 · 风向"},
+            {"hvac_auto", "车控 · 自动"},
             {"hvac_panel", "车控 · 空调面板"},
             {"nav_home", "导航 · 回家"},
             {"nav_company", "导航 · 公司"},

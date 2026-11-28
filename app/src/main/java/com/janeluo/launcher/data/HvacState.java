@@ -17,6 +17,11 @@ public class HvacState {
     public float passTemp = 24f;          // 副驾温度
     public boolean dualSync = false;      // 双区同步（SYNC）
     public int fanSpeed = 3;              // 风量 1-7（fan_speed）
+    /**
+     * 自动模式（AUTO，Aptiv 功能 3，按钮语义：press+release）。
+     * 开启后风量/风向由 ECU 自动调节：风向回读通常变成 {@link #AIR_AUTO}。
+     */
+    public boolean autoMode;
     public boolean frontDefrost;          // 前除霜
     public boolean rearDefrost;           // 后除霜
     public int seatHeatDriver, seatHeatPass;   // 座椅加热 0-3
@@ -65,7 +70,7 @@ public class HvacState {
 
     public void reset() {
         supported = true; hvacOn = true; acOn = true; driverTemp = 24f; passTemp = 24f; dualSync = false;
-        fanSpeed = 3; frontDefrost = false; rearDefrost = false;
+        fanSpeed = 3; autoMode = false; frontDefrost = false; rearDefrost = false;
         seatHeatDriver = 0; seatHeatPass = 0; seatVentDriver = 0; seatVentPass = 0;
         cycle = 0; airMode = AIR_FACE; pendingKey = null; pendingSinceMs = 0;
     }

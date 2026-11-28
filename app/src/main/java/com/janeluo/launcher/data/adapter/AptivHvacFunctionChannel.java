@@ -32,7 +32,7 @@ final class AptivHvacFunctionChannel {
     // 功能 ID（AptivCarHvacFunction 常量）
     static final int F_HVAC_ONOFF = 7;      // 空调系统总开关（0=关 1=开；灵控球 getHVACOnOff 同源）
     static final int F_AC_ONOFF = 2;        // A/C 压缩机（只影响 A/C 按钮，不决定整组可用性）
-    static final int F_AUTO_ONOFF = 3;
+    static final int F_AUTO_ONOFF = 3;      // 自动模式 AUTO（按钮语义，读 0/1）
     static final int F_LOOP_MODE = 4;       // 0=内 1=外 2=自动
     static final int F_ZONE_MODE = 5;       // 0=单区 1=双区
     static final int F_AQS_ONOFF = 8;
@@ -257,6 +257,42 @@ final class AptivHvacFunctionChannel {
         if (cur != 0 && cur != 1) return false;
         if ((cur == 1) == on) return true;
         return click(id);
+    }
+
+    /** 自动模式回读（功能 3）；不可读返回 -1 */
+    int autoMode() {
+        int v = get(F_AUTO_ONOFF);
+        return (v == 0 || v == 1) ? v : -1;
+    }
+
+    /**
+     * 自动模式（功能 3）：按一次「按键」。
+     *
+     * 灵控球实证（VehicleV3Actor.setHVACAutoPressed / setHVACAutoReleased）：两个公开
+     * 入口最终都只做两件事 —— HVAC.setHVACAutoPressed → action(3,1)、
+     * HVAC.setHVACAutoReleased → action(3,0)，即 **每次都是 press(1)+release(0) 一次点击**，
+     * 由 ECU 自己翻转 AUTO；入口名/入参不写车。SDK 内部还会把 release 延时 240–300ms。
+     *
+     * 因此这里**不能**把「功能 3 读到 0/1」当成写入前置条件：4038 上该功能属性可能读到
+     * FUNCTION_VALUE_INVALID(-128)（实车「写入失败」根因就是 toggleTo 读不到值直接拒发）。
+     * 读值可用且已经等于目标态时跳过，避免把状态翻反；否则一律点按。
+     */
+    boolean clickAuto(boolean targetOn) {
+        int cur = get(F_AUTO_ONOFF);
+        if ((cur == 0 || cur == 1) && ((cur == 1) == targetOn)) {
+            L.i("aptiv fn auto already " + (targetOn ? "on" : "off"));
+            return true;
+        }
+        // 功能 3 读不到 0/1 时，用风向回读做正向证据：AUTO 生效时功能 19 报 7=自动，
+        // 已经开着就不再点（避免「点自动反而退出自动」）。反向不推断，避免误判。
+        if (targetOn && cur != 0 && cur != 1 && airMode() == 7) {
+            L.i("aptiv fn auto already on (air distribution reports AUTO)");
+            return true;
+        }
+        boolean ok = click(F_AUTO_ONOFF);
+        L.i("aptiv fn auto click -> " + (targetOn ? "on" : "off")
+                + " (press/release " + F_AUTO_ONOFF + ", was " + cur + ", ok=" + ok + ")");
+        return ok;
     }
 
     /** 温度（℃），走 VR 80/81，失败退回主通道功能值 */

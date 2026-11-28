@@ -44,6 +44,8 @@ public final class AptivHvacClient {
         /** 空调系统总开关：功能 7 / 原车 car.hvac.power_mode（灵控球 HvacPower 同源） */
         public boolean hvacOnValid, hvacOn;
         public boolean acOnValid, acOn;
+        /** 自动模式（AUTO，功能 3）：开启后风量/风向由 ECU 接管 */
+        public boolean autoValid, autoMode;
         public boolean driverTempValid; public float driverTemp;
         public boolean passTempValid; public float passTemp;
         public boolean fanValid; public int fan;
@@ -63,6 +65,7 @@ public final class AptivHvacClient {
             StringBuilder b = new StringBuilder();
             b.append(hvacOnValid ? (hvacOn ? "H1" : "H0") : "H?");
             b.append(acOnValid ? (acOn ? "P1" : "P0") : "P?");
+            b.append(autoValid ? (autoMode ? "A1" : "A0") : "A?");
             b.append(driverTempValid ? "T" + driverTemp : "T?");
             b.append(passTempValid ? "t" + passTemp : "t?");
             b.append(fanValid ? "F" + fan : "F?");
@@ -196,6 +199,7 @@ public final class AptivHvacClient {
     private static void mergeMissing(Snapshot f, Snapshot l) {
         if (!f.hvacOnValid && l.hvacOnValid) { f.hvacOn = l.hvacOn; f.hvacOnValid = true; }
         if (!f.acOnValid && l.acOnValid) { f.acOn = l.acOn; f.acOnValid = true; }
+        if (!f.autoValid && l.autoValid) { f.autoMode = l.autoMode; f.autoValid = true; }
         if (!f.driverTempValid && l.driverTempValid) { f.driverTemp = l.driverTemp; f.driverTempValid = true; }
         if (!f.passTempValid && l.passTempValid) { f.passTemp = l.passTemp; f.passTempValid = true; }
         if (!f.fanValid && l.fanValid) { f.fan = l.fan; f.fanValid = true; }
@@ -220,6 +224,9 @@ public final class AptivHvacClient {
 
         int v = ch.get(AptivHvacFunctionChannel.F_AC_ONOFF);
         if (v == 0 || v == 1) { s.acOn = v == 1; s.acOnValid = true; ok++; }
+
+        v = ch.autoMode();
+        if (v != AptivHvacFunctionChannel.INVALID) { s.autoMode = v == 1; s.autoValid = true; ok++; }
 
         v = ch.get(AptivHvacFunctionChannel.F_DRIVER_TEMP);
         if (isTempRaw(v)) { s.driverTemp = roundHalf(v / 10f); s.driverTempValid = true; ok++; }
@@ -284,6 +291,12 @@ public final class AptivHvacClient {
         try {
             s.acOn = f.getAcState();
             s.acOnValid = true;
+            ok++;
+        } catch (Throwable ignored) {}
+
+        try {
+            s.autoMode = f.getAutoState();
+            s.autoValid = true;
             ok++;
         } catch (Throwable ignored) {}
 
@@ -445,7 +458,13 @@ public final class AptivHvacClient {
         AptivHvacFunctionChannel ch = channel();
         if (ch != null && ch.ready()) {
             // 与灵控球一致：空调系统关闭时先按总开关，再执行温度/风量等目标操作
-            if (needsHvacOn(key)) ch.ensureHvacOn();
+            if (needsHvacOn(key)) {
+                boolean wasOff = ch.hvacPower() == 0;
+                ch.ensureHvacOn();
+                // 灵控球 magicsticker 的 actionHvacAuto 在按 AUTO 前会 Thread.sleep(500)
+                // 等上电落定（ensureHvacOn 已等 300ms，这里补足到 500ms）
+                if (wasOff && HvacBridge.K_AUTO.equals(key)) sleepQuiet(200);
+            }
             // ensureHvacOn 可能 sleep 300ms，期间仍可能被库存/灵控球写回 1：紧贴下发再断言
             guard();
             if (writeFunction(ch, key, value)) {
@@ -504,8 +523,9 @@ public final class AptivHvacClient {
     }
 
     /**
-     * 与原车一致：只有温度与风量会在空调系统关闭时先按一次总开关
-     * （HvacTemperatureV3EStateModel / HvacFanSpeedV3EStateModel 的 click 分支）；
+     * 与原车一致：温度、风量与自动模式（AUTO）在空调系统关闭时先按一次总开关
+     * （HvacTemperatureV3EStateModel / HvacFanSpeedV3EStateModel 的 click 分支；
+     * AUTO 是温度/风量之上的整机模式，同样先上电）；
      * A/C、循环、除霜、双区的点击处理不检查总开关，这里也不代按。
      */
     private static boolean needsHvacOn(String key) {
@@ -513,6 +533,7 @@ public final class AptivHvacClient {
             case HvacBridge.K_FAN:
             case HvacBridge.K_DRIVER_TEMP:
             case HvacBridge.K_PASS_TEMP:
+            case HvacBridge.K_AUTO:
                 return true;
             default:
                 return false;
@@ -525,6 +546,10 @@ public final class AptivHvacClient {
                 return ch.toggleTo(AptivHvacFunctionChannel.F_HVAC_ONOFF, "1".equals(value));
             case HvacBridge.K_POWER:
                 return ch.toggleTo(AptivHvacFunctionChannel.F_AC_ONOFF, "1".equals(value));
+            case HvacBridge.K_AUTO:
+                // 功能 3：灵控球的 open/close 两个入口都是 press+release 一次按键，
+                // 且功能 3 回读可能是 -128，不能作为写入门禁（见 clickAuto）
+                return ch.clickAuto("1".equals(value));
             case HvacBridge.K_FAN:
                 return ch.setFan(clampInt(value, 1, 7));
             case HvacBridge.K_AIR_MODE:
@@ -582,6 +607,9 @@ public final class AptivHvacClient {
                 return true;
             case HvacBridge.K_POWER:
                 f.setAcState("1".equals(value));
+                return true;
+            case HvacBridge.K_AUTO:
+                f.setAutoState("1".equals(value));
                 return true;
             case HvacBridge.K_FAN:
                 f.setFanSpeed_Stepless(clampInt(value, 1, 7));
@@ -676,6 +704,8 @@ public final class AptivHvacClient {
                 return f.getHvacPowerState() ? "1" : "0";
             case HvacBridge.K_POWER:
                 return f.getAcState() ? "1" : "0";
+            case HvacBridge.K_AUTO:
+                return f.getAutoState() ? "1" : "0";
             case HvacBridge.K_FAN:
                 // 原始属性为 0 基（实车写 3 读 2），回读时 +1 归一
                 return String.valueOf(Math.min(7, f.getFanSpeed() + 1));
@@ -723,6 +753,10 @@ public final class AptivHvacClient {
             case HvacBridge.K_POWER: {
                 int v = ch.get(AptivHvacFunctionChannel.F_AC_ONOFF);
                 return (v == 0 || v == 1) ? String.valueOf(v) : null;
+            }
+            case HvacBridge.K_AUTO: {
+                int v = ch.autoMode();
+                return v != AptivHvacFunctionChannel.INVALID ? String.valueOf(v) : null;
             }
             case HvacBridge.K_FAN: {
                 int v = ch.get(AptivHvacFunctionChannel.F_FAN_SPEED);
@@ -879,6 +913,7 @@ public final class AptivHvacClient {
                 return String.valueOf(clampInt(value, 0, 3));
             case HvacBridge.K_POWER:
             case HvacBridge.K_HVAC_ON:
+            case HvacBridge.K_AUTO:
             case HvacBridge.K_FRONT_DEFROST:
             case HvacBridge.K_REAR_DEFROST:
             case HvacBridge.K_AQS:

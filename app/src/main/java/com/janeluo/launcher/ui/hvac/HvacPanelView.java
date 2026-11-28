@@ -27,7 +27,9 @@ import com.janeluo.launcher.util.Ui;
 /**
  * P7 完整空调面板（2026-11-15 重构：新增风向 + 座椅档位回显）。
  *
- * 结构：标题 / 双区大温度 / 风量 / 风向分段 / 循环+除霜 / 座椅加热通风 / 设置入口。
+ * 结构：标题（自动 / A/C / 双区同步）/ 双区大温度 / 风量 / 风向分段 / 循环+除霜 / 座椅加热通风 / 设置入口。
+ * 「自动」是 AUTO 模式（Aptiv 功能 3，press/release 按钮）：开启后风量/风向由 ECU 接管，
+ * 与原车 AUTO 键同语义，再点一次退出。
  * 与 Dock 快捷簇共享 HvacState；「是否开启」以系统总开关（功能 7）为准，且只影响温度/风量，
  * A/C、循环、除霜、风向、座椅都不参与置灰（与原车组件一致）。
  *
@@ -39,7 +41,7 @@ import com.janeluo.launcher.util.Ui;
  */
 public class HvacPanelView extends FrameLayout implements EventCenter.EventInterface {
     private final HomeActivity home;
-    private TextView acSwitch, acSub, syncBtn;
+    private TextView acSwitch, acSub, syncBtn, autoSwitch;
     private TextView driverTemp, passTemp;
     private HvacQuickBar.FanBars fanBars;
     private TextView fanValue;
@@ -109,6 +111,18 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         aslp.rightMargin = Ui.px(10);
         head.addView(acSwitch, aslp);
         Design.press(acSwitch, 0.94f);
+
+        // 自动模式（功能 3）：与 A/C 同级，点亮后风量/风向由 ECU 接管
+        autoSwitch = new TextView(home);
+        autoSwitch.setGravity(Gravity.CENTER);
+        autoSwitch.setPadding(Ui.px(16), 0, Ui.px(16), 0);
+        Design.label(autoSwitch, 15f, Theme.inkTertiary());
+        autoSwitch.setOnClickListener(v -> DataHub.get().hvac().toggleAuto());
+        LinearLayout.LayoutParams autolp = new LinearLayout.LayoutParams(
+                Ui.px(104), Ui.px(48));
+        autolp.rightMargin = Ui.px(10);
+        head.addView(autoSwitch, autolp);
+        Design.press(autoSwitch, 0.94f);
 
         syncBtn = new TextView(home);
         syncBtn.setGravity(Gravity.CENTER);
@@ -415,13 +429,30 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
     private void render() {
         HvacState s = DataHub.get().hvac;
         String air = HvacState.airModeLabel(s.airMode);
-        acSub.setText(!s.supported ? "空调服务未连接"
-                : (!s.hvacOn ? "空调已关闭 · " + air
-                : ((s.cycle == 2 ? "自动 AQS" : "手动空调") + " · " + air)));
+        String sub;
+        if (!s.supported) {
+            sub = "空调服务未连接";
+        } else if (!s.hvacOn) {
+            sub = "空调已关闭 · " + air;
+        } else {
+            String mode = s.autoMode ? "自动空调"
+                    : (s.cycle == 2 ? "自动 AQS" : "手动空调");
+            // AUTO 生效时风向本身就是「自动」，不再重复追加
+            boolean skipAir = s.autoMode && s.airMode == HvacState.AIR_AUTO;
+            sub = skipAir ? mode : mode + " · " + air;
+        }
+        acSub.setText(sub);
         acSwitch.setText("A/C " + (s.acOn ? "开" : "关"));
         acSwitch.setTextColor(s.acOn ? Theme.accent() : Theme.inkTertiary());
         acSwitch.setBackground(Design.ripple(Design.roundRect(
                 s.acOn ? Theme.accentSoft(0x2E) : Theme.chipBg(), Ui.px(21)),
+                Ui.px(21), 0x22FFFFFF));
+
+        boolean autoPending = HvacBridge.K_AUTO.equals(s.pendingKey);
+        autoSwitch.setText(autoPending ? "写入中…" : "自动 " + (s.autoMode ? "开" : "关"));
+        autoSwitch.setTextColor(s.autoMode ? Theme.accent() : Theme.inkTertiary());
+        autoSwitch.setBackground(Design.ripple(Design.roundRect(
+                s.autoMode ? Theme.accentSoft(0x2E) : Theme.chipBg(), Ui.px(21)),
                 Ui.px(21), 0x22FFFFFF));
         boolean dualPending = HvacBridge.K_DUAL.equals(s.pendingKey);
         syncBtn.setText(dualPending ? "写入中…" : (s.dualSync ? "双区同步" : "分区控制"));

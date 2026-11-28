@@ -416,6 +416,7 @@ public final class ProbeReport {
         s.put("supported", h.supported);
         s.put("hvac_on", h.hvacOn);
         s.put("ac_on", h.acOn);
+        s.put("auto_mode", h.autoMode);
         s.put("driver_temp_c", h.driverTemp);
         s.put("passenger_temp_c", h.passTemp);
         s.put("dual_sync", h.dualSync);
@@ -608,6 +609,7 @@ public final class ProbeReport {
         s.put("valid", h.valid);
         s.put("hvac_on", h.hvacOnValid ? String.valueOf(h.hvacOn) : "invalid");
         s.put("ac_on", h.acOnValid ? String.valueOf(h.acOn) : "invalid");
+        s.put("auto_mode", h.autoValid ? String.valueOf(h.autoMode) : "invalid");
         s.put("driver_temp_c", h.driverTempValid ? h.driverTemp : "invalid");
         s.put("passenger_temp_c", h.passTempValid ? h.passTemp : "invalid");
         s.put("fan", h.fanValid ? h.fan : "invalid");

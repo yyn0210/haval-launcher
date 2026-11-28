@@ -27,6 +27,8 @@ public class HvacBridge {
     public static final String K_HVAC_ON = "car.hvac.hvac_on";
     /** A/C 压缩机开关（功能 2；只影响 A/C 按钮本身，不决定其余控件可用性） */
     public static final String K_POWER = "car.hvac.power_mode";
+    /** 自动模式 AUTO（功能 3，按钮语义）：开着时风量/风向由 ECU 接管 */
+    public static final String K_AUTO = "car.hvac.auto_mode";
     public static final String K_FAN = "car.hvac.fan_speed";
     public static final String K_DRIVER_TEMP = "car.hvac.driver_temperature_stepless";
     public static final String K_PASS_TEMP = "car.hvac.passenger_temperature";
@@ -137,6 +139,10 @@ public class HvacBridge {
             changed = true;
         }
         if (s.acOnValid && !K_POWER.equals(pending) && st.acOn != s.acOn) { st.acOn = s.acOn; changed = true; }
+        if (s.autoValid && !K_AUTO.equals(pending) && st.autoMode != s.autoMode) {
+            st.autoMode = s.autoMode;
+            changed = true;
+        }
         if (s.driverTempValid && !K_DRIVER_TEMP.equals(pending) && st.driverTemp != s.driverTemp) {
             st.driverTemp = s.driverTemp;
             changed = true;
@@ -196,15 +202,26 @@ public class HvacBridge {
         if (aptiv.available()) {
             final String expected = AptivHvacClient.expectedValue(key, writeValue);
             aptiv.write(key, writeValue, ok -> {
-                if (ok) {
-                    pollAptivConfirm(key, expected, confirmed, 0);
-                } else if (client.isServiceConnected()) {
-                    writeViaAdapter(key, writeValue, confirmed);
-                } else {
-                    L.w("hvac write failed on aptiv, no adapter: " + key);
-                    toastWriteFailed();
-                    bounce(key);
+                if (!ok) {
+                    if (client.isServiceConnected()) {
+                        writeViaAdapter(key, writeValue, confirmed);
+                    } else {
+                        L.w("hvac write failed on aptiv, no adapter: " + key);
+                        toastWriteFailed();
+                        bounce(key);
+                    }
+                    return;
                 }
+                if (K_AUTO.equals(key)) {
+                    // 自动模式：灵控球同款「乐观确认」。AUTO 是 ECU 按键（press+release，
+                    // SDK 内部延时 release），4038 上功能 3 的回读可能是 -128 无效值，
+                    // 用回读判定会把已经发出的按键误报成失败。这里先落到目标态，之后的
+                    // 2s 轮询若拿到 0/1 真值会自然校正。
+                    applyWrite(key, expected);
+                    finishPending(key, confirmed);
+                    return;
+                }
+                pollAptivConfirm(key, expected, confirmed, 0);
             });
             return;
         }
@@ -321,6 +338,7 @@ public class HvacBridge {
         switch (key) {
             case K_HVAC_ON: st.hvacOn = "1".equals(v); break;
             case K_POWER: st.acOn = "1".equals(v); break;
+            case K_AUTO: st.autoMode = "1".equals(v); break;
             case K_FAN: st.fanSpeed = clampInt(v, 1, 7); break;
             case K_DRIVER_TEMP: st.driverTemp = clampTemp(v); break;
             case K_PASS_TEMP: st.passTemp = clampTemp(v); break;
@@ -348,6 +366,17 @@ public class HvacBridge {
     // ================= 便捷操作 API（Dock 条 + P7 面板共用） =================
 
     public void setAcOn(boolean on) { request(K_POWER, on ? "1" : "0", null); }
+    /**
+     * 自动模式（AUTO，功能 3）：灵控球里 open/close 两个入口最终都是同一次按键
+     * （press+release，由 ECU 翻转），因此这里只关心目标态；功能 3 读值可用且已等于
+     * 目标态时不会点按，避免翻反。空调关闭时先由功能通道按一次总开关。
+     */
+    public void setAuto(boolean on) {
+        HvacState st = DataHub.get().hvac;
+        if (st.autoMode == on && st.pendingKey == null) return;
+        request(K_AUTO, on ? "1" : "0", null);
+    }
+    public void toggleAuto() { setAuto(!DataHub.get().hvac.autoMode); }
     /** 空调系统总开关（与灵控球 HvacPower 一致；普通 UI 不直接使用，写入前会自动上电） */
     public void setHvacOn(boolean on) { request(K_HVAC_ON, on ? "1" : "0", null); }
     public void setDriverTemp(float t) {

@@ -51,8 +51,12 @@ public class PageIndicator extends View {
         return Math.max(Ui.px(48), Ui.dp(48));
     }
 
-    /** >3 页时收成 64×48 的「1/N」chip，避免页码把 Dock 挤到右侧车控。 */
-    private boolean compact() { return count > 3; }
+    /**
+     * >2 页时收成 64×48 的「1/N」chip，避免页码把 Dock 挤到右侧车控。
+     * 3 个圆点已经是 160 宽度，右岛（主副驾/风量/循环/风向/自动/空调）在 1920 上
+     * 只剩约 700 起点，3 页点阵会压进车控区；2 页点阵仍可保留。
+     */
+    private boolean compact() { return count > 2; }
 
     @Override protected void onMeasure(int wSpec, int hSpec) {
         int w = compact() ? Ui.px(64) : Math.round(count * slotW() + Ui.px(16));

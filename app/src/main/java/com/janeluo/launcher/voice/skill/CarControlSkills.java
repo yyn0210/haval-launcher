@@ -29,7 +29,7 @@ public final class CarControlSkills {
         @Override public String name() { return "set_hvac"; }
 
         @Override public String description() {
-            return "调节空调与座椅：开关空调、开关A/C、设定主副驾温度（摄氏度，17到32，步进0.5）、"
+            return "调节空调与座椅：开关空调、开关A/C、开关自动模式（AUTO）、设定主副驾温度（摄氏度，17到32，步进0.5）、"
                     + "风量（1到7）、风向、前除霜、座椅加热/通风（0到3）。用户说\"我有点热\"可降主驾温度2度。";
         }
 
@@ -37,6 +37,7 @@ public final class CarControlSkills {
             return "{\"type\":\"object\",\"properties\":{"
                     + "\"hvac_on\":{\"type\":\"boolean\",\"description\":\"空调总开关\"},"
                     + "\"ac_on\":{\"type\":\"boolean\",\"description\":\"A/C 压缩机开关\"},"
+                    + "\"auto_mode\":{\"type\":\"boolean\",\"description\":\"自动模式（AUTO），开启后风量/风向由空调自动调节\"},"
                     + "\"driver_temp\":{\"type\":\"number\",\"description\":\"主驾目标温度，摄氏度\"},"
                     + "\"driver_temp_delta\":{\"type\":\"number\",\"description\":\"主驾温度相对变化，如 -2 表示降2度\"},"
                     + "\"pass_temp\":{\"type\":\"number\",\"description\":\"副驾目标温度\"},"
@@ -57,6 +58,7 @@ public final class CarControlSkills {
             boolean changed = false;
             if (a.has("hvac_on")) { hvac.setHvacOn(a.optBoolean("hvac_on")); changed = true; }
             if (a.has("ac_on")) { hvac.setAcOn(a.optBoolean("ac_on")); changed = true; }
+            if (a.has("auto_mode")) { hvac.setAuto(a.optBoolean("auto_mode")); changed = true; }
             if (a.has("driver_temp")) {
                 hvac.setDriverTemp(clampTemp((float) a.optDouble("driver_temp"))); changed = true;
             } else if (a.has("driver_temp_delta")) {
@@ -93,6 +95,7 @@ public final class CarControlSkills {
             }
             StringBuilder sb = new StringBuilder();
             sb.append("空调").append(s.hvacOn ? "已开" : "已关");
+            if (s.autoMode) sb.append("，自动模式");
             sb.append("，主驾").append(fmt(s.driverTemp)).append("度")
                     .append("，副驾").append(fmt(s.passTemp)).append("度");
             sb.append("，风量").append(s.fanSpeed);
