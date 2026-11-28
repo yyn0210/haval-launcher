@@ -1,0 +1,455 @@
+schema: comet.native.v4
+name: dock-pullup
+language: zh-CN
+phase: archive
+status: done
+state_version: 8
+brief: brief.md
+document_constraints_version: 3
+shape_confirmation_hash: 5cec4d6b7244f70819a5d2436a515416e13eb7c271b783c1ec3ee6c04249dfcc
+spec_changes:
+  - capability: h6-dock-pullup
+    operation: create
+    source: specs/h6-dock-pullup/spec.md
+workspace:
+  isolation: current
+  change_branch: main
+  target_branch: main
+  finish: null
+loop:
+  stage: done
+  goal_cycle: 1
+  iteration: 1
+  attempt: 1
+  retry_epoch: 0
+  failed_iteration_count: 0
+  no_progress_count: 0
+  execution_failure_count: 0
+  previous_unresolved_ids: []
+  next_action: null
+acceptance:
+  - id: A1
+    source: brief.md
+    text: A1：桌面在前台、熄屏、或总开关关闭时，底部上滑不呼出任何浮层；桌面进入后台（第三方应用前台）后，从屏幕最底部 24 设计像素区域向上滑动 ≥48
+      设计像素，浮出完整 Dock（左应用岛 + 右空调岛、无页码指示器）；返回桌面后浮层立即消失。
+    result: passed
+    reason:
+      text: 代码：DockPullupWindow.canOffer() 同时要求 started + dockPullupEnabled + screenOn
+        + !homeForeground（L255-258），LauncherService.onCreate 创建并
+        attach、onDestroy
+        detach；EVENT_HOME_FOREGROUND/ACTION_SCREEN_OFF/DOCK_PULLUP_SETTINGS 均走
+        hideEverythingNow（L228-251、L273-277）。模拟器（debug 变体，进程 uid
+        u0_a10098）复核：Settings 前台时仅 H6DockStrip mAttrs=(0,696)(1920x24)；input
+        swipe 900 715->640 后出现 H6DockPullup
+        (0,624)(1920x96)，截图见底部左岛[语音/主页/导航/音乐/应用/设置]+右岛[主驾/副驾/风量/循环/风向/自动/空调]，无页码指示器；桌面前台时
+        strip=0 且同样手势 dock=0；熄屏（mWakefulness=Asleep）后 strip=0、亮屏后重新
+        added；关掉总开关后第三方应用前台上滑 dock=0；浮出态按 HOME 后 0.35s 内 dock=0、strip
+        不再布防（logcat dockPullup show 之后无重布防）。实车截图 _work/car_pullup2.png（系统栏可见、内容从
+        150 起）、_work/car_geom_map.png（高德全屏、内容贴 0 起）与代码一致。
+      truncated: false
+  - id: A2
+    source: brief.md
+    text: A2：在底部热区内点击、向上滑动不足 48 设计像素、或横向位移大于竖向位移时不呼出；从热区以上区域起手也不呼出；浮出 Dock 只占屏幕底部 96
+      设计像素高度，不显示遮罩、不改变下方应用内容。
+    result: passed
+    reason:
+      text: DockPullupWindow.onStripTouch 仅在 ACTION_MOVE 满足 dy>=Ui.px(48) 且 dy>dx 时
+        showDock（L379-388），热区仅高 24 设计像素（STRIP_H，mAttrs 实测 1920x24，y=696），Dock 窗口
+        baseParams(realW, Ui.px(96)) 全宽但只占底部 96 设计像素。模拟器实测：热区内 tap、30px 短滑、400px
+        横滑、从 y=600（热区以上）起手上滑均 dock=0；正常上滑后 dumpsys
+        mFrame=[0,624][1920,720]，无遮罩窗口（窗口列表只有 strip/dock/floatingBall），其上
+        Settings 内容位置与亮度不变（截图 v_dock.png 与下滑前一致）。实车 _work/car_pullup2.png
+        下方应用内容同样未被改变或压暗。
+      truncated: false
+  - id: A3
+    source: brief.md
+    text: A3：浮出后默认 10 秒无操作自动收回；期间任意触控都重新计时；按住按钮不放期间不隐藏；收回后底部热区立即恢复，可再次上滑呼出；把时长改成 5
+      秒或 15 秒后按新值生效，重启桌面后保持。
+    result: passed
+    reason:
+      text: armIdle 读取 DataHub.dockPullupTimeoutSec()，TouchRoot.dispatchTouchEvent 对
+        ACTION_DOWN 取消计时、ACTION_UP/CANCEL 重新 arm，touchDown 期间 armIdle
+        直接返回（L561-588）。模拟器实测：show 06:14:55.758 -> idle hide
+        06:15:05.759（10.00s），240ms 后 strip added；show 后 5s 在 Dock 内点一下，13.7s 时
+        dock 仍在、6:15:33.831（点后 9.8s）才隐藏；按住（同点 13s）期间 dock 一直在、松手后 9.8s 隐藏；设置改 5
+        秒后 show 06:24:27.060 -> hide 06:24:32.061（5.00s）；force-stop 重启后 prefs
+        dock_pullup_timeout_sec=5 仍在并生效。隐藏后 strip 立即重新
+        added（y=696），可再次上滑复现（本机共复现十余次）。
+      truncated: false
+  - id: A4
+    source: brief.md
+    text: A4：浮出 Dock
+      的应用岛可回桌面第一页、唤醒高德导航、拉起当前/上次媒体应用、进入全部应用页、进入设置页，动作执行后浮层收起；语音入口按设置页「屏幕入口」开关显示或隐藏，点击可唤起语音助手。
+    result: passed
+    reason:
+      text: "barHost 六个回调先 hideDock 再执行动作（DockPullupWindow L700-736）；应用/设置经
+        HomeActivity.EXTRA_OPEN，onCreate/onNewIntent -> handleOpenExtra ->
+        goHome()+showAllApps/showSettingsMenu（HomeActivity
+        L58-63、L246-264、L1593-1600，launchMode=singleTask
+        已核）。模拟器逐项实测（先上滑再点岛内坐标）：主页 ->
+        dock=0、mResumedActivity=com.janeluo.launcher/.ui.HomeActivity、日志 open
+        launcher mode=home/open extra: home；应用 -> 全部应用页（截图 v_apps_action.png）；设置
+        -> 桌面设置页（截图 v_settings_action.png）；导航 -> dock=0、wakeMap 失败走既有提示分支（logcat
+        ActivityNotFoundException -> wakeMap: amap launch intent null）；音乐 ->
+        dock=0 并拉起 com.tencent.qqmusiccar/.TestActivity；语音入口在模拟器可见、取消隐藏/显示由
+        DockBarView.refreshVoiceEntry 读 VoiceConfig.screenEntry，点击后 VoiceProbe
+        记录 [屏幕入口]->[悬浮窗]->[录音]，dock=0。实车证据
+        _work/car_apps_action.png、car_settings_action.png、car_navi_action.png、c\
+        ar_music_action.png。"
+      truncated: false
+  - id: A5
+    source: brief.md
+    text: A5：浮出 Dock 的空调岛可调主驾/副驾温度（0.5 步进）、风量、内外循环、风向、AUTO
+      与空调总开关，写入后数值/状态实时回显；空调关闭时温度/风量按桌内规则变淡且点按先上电；服务不可用时整组置灰；调节过程中浮层不隐藏。
+    result: passed
+    reason:
+      text: 浮出 Dock 内嵌同一 HvacQuickBar（DockBarView 构造内 new HvacQuickBar +
+        setPanelOpener），写入全部走既有 HvacBridge/Aptiv 通道（writeKey 内 needsHvacOn ->
+        ensureHvacOn 实现「关闭时点按先上电」）。模拟器实测：主驾 +（x=919,y=660）一次后 24.0°->24.5°
+        实时回显，同一次触控里 dock 仍存在（dock=1），半度值单行显示；面板内 A/C 开关点击后文案变「A/C
+        关」并回显。实车证据：_work/car_hvac_plus.png（25->25.5、系统状态栏 25.5°C
+        同步）、car_panel.png（风量 1/7、循环 AQS、风向 脚+霜、副驾通风真实值）、car_dark_dock.png（A/C
+        OFF 时温度/风量按 .38 变淡、循环/空调保持）。pending 淡化与 supported=false 整组 0.30 的规则在
+        HvacQuickBar.render() 内未改动。
+      truncated: false
+  - id: A6
+    source: brief.md
+    text: A6：点浮出 Dock 的「空调」按钮，在浮层内展开完整空调面板（不切回桌面、不离开当前应用），可操作
+      A/C、自动、双区同步、温度、风量、风向、循环/除霜、座椅加热通风；面板为底栏上方右对齐 760×560、右侧 48、距底栏
+      16，与桌内一致；点面板外区域或关闭按钮只收起面板，Dock 保留并继续计时。
+    result: passed
+    reason:
+      text: showPanel 用 HvacPanelView(Context,HvacPanelHost) 建独立窗口 baseParams(realW,
+        realH-Ui.px(96), focusable=true)（DockPullupWindow
+        L504-534），点空调岛与面板内各入口均走 showPanel，panelVisible/panelAttached
+        双重去重。模拟器实测：H6DockHvacPanel mAttrs=(0,0)(1920x624)、flags 无
+        NOT_FOCUSABLE；截图量到面板暗区 x1112..1871（宽 760）、y48..607（高 560），右距
+        1920-1872=48，底距 dock 窗口顶 624-608=16；面板打开时再点「空调」仍只有 1 个面板窗口；点遮罩(400,300)
+        后 panel=0、dock=1；BACK 后 panel=0、dock=1（日志 close fromUser=true）；面板打开期间
+        dock 仍可点（二次点空调有响应）。面板内容含 A/C、自动、分区控制、双区温度、风量、风向 4 段、循环、前后除霜、座椅加热/通风（截图
+        v_panel.png、_work/car_panel.png），桌内 _work/car_home_panel.png 为同一面板。
+      truncated: false
+  - id: A7
+    source: brief.md
+    text: A7：设置页「桌面」分类新增「上滑呼出」卡片：总开关默认开启，自动隐藏时长三档为 5/10/15 秒、默认 10
+      秒；关闭总开关后底部上滑无响应、时长行置灰不可点；重新开启后恢复；重启桌面后两项设置保持。
+    result: passed
+    reason:
+      text: SettingsCategories.buildDesktop 新增「上滑呼出」section：toggle
+        标题「上滑呼出」/副标题「在应用上方从底部上滑呼出控制栏」，segments「自动隐藏」5/10/15
+        秒（DataHub.DOCK_PULLUP_TIMEOUTS），初始选 DataHub.dockPullupTimeoutSec()（默认
+        10），setSegmentsEnabled 在关闭时 alpha .4 且子项
+        setEnabled/setClickable(false)。模拟器实测：卡片默认开、10 秒选中（截图
+        v_settings5.png/v_persist3.png）；关闭后 toast「上滑呼出：已关闭」、分段置灰、点 5 秒无反应（prefs
+        保持 10）；此时第三方 Settings 前台上滑 strip=0、dock=0；重新开启后立即恢复布防（strip added）并可选 5
+        秒（prefs 写入 5、UI 变为 5 秒选中）；force-stop 重启后 prefs 仍为
+        enabled=true/timeout=5、页面回显 5 秒选中；验收后已恢复 10 秒/开启。实车
+        _work/car_settings_scrolled.png、car_toggle_on_10s.png 与
+        _work/emu_overscan_final.png 一致。
+      truncated: false
+  - id: A8
+    source: brief.md
+    text: A8：浮出 Dock 与桌内 Dock 视觉一致：岛高 80、距底 12、左右 50、圆角
+      28、玻璃底与图标/文字颜色随深浅主题切换；1280×480 屏等比缩放后不裁切、不超出屏幕；深色与浅色主题下文字对比度不小于 4.5:1。
+    result: passed
+    reason:
+      text: 浮出与桌内共用 DockBarView（Dock 继承它，页码走 addTrailing，setPages 在 1 页时 GONE，桌内回归截图
+        _work/car_home_final.png）。几何：car_pullup2.png 量到岛 y628..707（高 80、底距
+        12）、左缘 150（50+100 侧栏）、右缘约 1870（右距 50）；模拟器 mAttrs dock (0,624)(1920x96)
+        与截图同。视觉：SurfaceDrawable(LEVEL_DOCK,Ui.px(28)) 玻璃底、Theme.ink/inkSecondary
+        图标与文字，深色 _work/car_dark_dock.png 与浅色 car_pullup2.png 均正确切换；按 Theme 取色计算
+        WCAG 对比度 浅色 ink 17.16 / inkSecondary 7.90 / inkTertiary 6.46 / accent
+        4.89，深色 15.93/8.31/5.83/6.99，均 ≥4.5:1。1280×480：wm size 1280x480 +
+        进程重启后实测 strip (0,464)(1280x16)、H6DockPullup (0,416)(1280x64)，截图（物理
+        1920x720 上按 1.5 倍合成）两岛完整、左起 50、右止 1870 物理像素，无裁切/超屏；半度 24.5°
+        单行（_work/emu_half_degree.png 与本机实测）。
+      truncated: false
+builder_handoff:
+  candidate_id: b5e66e39-09d6-46b6-960a-7f1ae149d0ff
+  identity_provider: skill-coordinated
+  builder_execution_ref: skill-coordinated:builder:f0acc25f-3dc3-446a-974b-3dc28e2366fe
+  iteration: 1
+  summary:
+    text: 新增「底部上滑呼出 Dock」（系统级）。LauncherService 持有 ui/dock/DockPullupWindow：底部 24
+      设计像素透明热区（上滑 ≥48px 且竖向为主）滑出与桌内同组件的 DockBarView（左应用岛 + 右空调岛，无页码），空闲 5/10/15
+      秒（默认 10）自动收回，触控重置、按住不隐藏。三类窗口按 TYPE_APPLICATION_OVERLAY→PHONE→SYSTEM_ALERT
+      回退；应用区原点实测校准（实车左侧 100px 系统栏），窗口全宽 + 请求 x=-原点，Dock 内容再让出原点宽度；全屏应用隐藏系统栏时原点归
+      0、内容自动贴左沿。应用岛动作：主页/导航/音乐/应用/设置/语音，执行后收起；应用与设置经 HomeActivity.EXTRA_OPEN
+      落到全部应用/设置页。空调岛复用 HvacQuickBar（面板入口改为可注入）；点「空调」在浮层内展开同款 760×560
+      完整面板（HvacPanelView 改为 HvacPanelHost，桌内与浮层各一份 Host），点遮罩或 BACK 只收面板、Dock
+      保留。设置页「桌面」新增「上滑呼出」卡片（开关默认开 + 5/10/15 秒，默认 10），prefs
+      dock_pullup_enabled/dock_pullup_timeout_sec +
+      EVENT_DOCK_PULLUP_SETTINGS=414。桌内 Dock 改为继承
+      DockBarView（页码作尾随槽位），桌内视觉与点击行为不变。另修复 HvacQuickBar 温度值 60px
+      槽位下「25.5°」换行的问题：半度值时按可用宽度自动收缩字号（整数保持 28px），避免换行或把两岛挤到重叠。
+    truncated: false
+  addressed_acceptance_ids:
+    - A1
+    - A2
+    - A3
+    - A4
+    - A5
+    - A6
+    - A7
+    - A8
+  acceptance_review:
+    - id: A1
+      status: implemented-with-evidence
+      evidence:
+        - 代码：ui/dock/DockPullupWindow.java
+          canOffer/ensureStrip/onStripTouch/showDock/updateWindows；service/LauncherService.java
+          onCreate 创建并 attach、onDestroy detach。
+        - 实车（1920×720、system uid、左侧 100px 系统栏）：启动系统设置后 dumpsys 出现
+          H6DockStrip；input swipe 960 700→600 后出现
+          H6DockPullup，mAttrs=(0,624)(1820x96) 帧落在应用区；桌面在前台时不出现（HomeActivity
+          onResume 事件撤销）。截图 _work/car_pullup2.png、_work/car_geom_settings2.png。
+        - 实车高德全屏（系统栏隐藏）上滑：H6DockPullup
+          mAttrs=(0,624)(1920x96)，内容贴屏幕左沿；回桌面后窗口消失。截图 _work/car_geom_map.png。
+        - 模拟器：系统设置前台时 H6DockStrip added；上滑后 dock added/show；短滑
+          30px、横滑、点击均不出现（window count 0）。
+      note: 呼出条件为总开关+亮屏+本桌面不在前台；实车与模拟器都验证了侧栏可见/隐藏两种几何与回桌面立即撤销。
+    - id: A2
+      status: implemented-with-evidence
+      evidence:
+        - 代码：SWIPE_MIN=48 设计像素、dy>dx；Dock 窗口仅高 96 设计像素、无遮罩视图；热区仅高 24。
+        - 实车：设置/高德前台上滑呼出后下方应用内容位置与显示不变（截图
+          _work/car_pullup2.png、_work/car_geom_map.png），无全屏遮罩。
+        - 模拟器：底部点击、30px 短滑、横向 400px 滑动后 H6DockPullup 窗口数为 0；正常上滑出现。
+      note: 阈值与无遮罩两处均在实车与模拟器复现；热区以外的触摸完全不受影响。
+    - id: A3
+      status: implemented-with-evidence
+      evidence:
+        - 代码：armIdle/cancelIdle/onOverlayTouch/idleRunnable；Dock 与面板根视图
+          TouchRoot.dispatchTouchEvent 统一上报触控，按住期间 touchDown=true 不启动计时。
+        - 模拟器 10s：04:47:52.911 show → 04:48:02.913 idle hide，随后 04:48:03.134
+          strip 重新 added；再次 show 后 6s 点击 Dock 空白，11s 时窗口仍在，之后到点隐藏。
+        - 实车 5s 档：0.6s 时 H6DockPullup 存在，5.8s 时为 0；10s 档在 6s 触控后 11s
+          仍可见，随后按新计时隐藏。
+        - 设置页 5/10/15 三档切换后行为按新值生效（实车 5s、模拟器 5s/10s）。
+      note: 空闲计时、触控重置、按住不隐藏、隐藏后重新布防均已验证；时长持久化见 A7。
+    - id: A4
+      status: implemented-with-evidence
+      evidence:
+        - 代码：DockBarView.Host 六个回调；DockPullupWindow.barHost 实现
+          hideDock+动作；HomeActivity.EXTRA_OPEN/OPEN_APPS/OPEN_SETTINGS 在
+          onCreate/onNewIntent 落到 showAllApps/showSettingsMenu。
+        - 实车：主页 → mResumedActivity=com.janeluo.launcher/.ui.HomeActivity；应用 →
+          全部应用页（截图 _work/car_apps_action.png）；设置 →
+          桌面设置页（_work/car_settings_action.png）；导航 →
+          com.autonavi.amapauto/.MainMapActivity；音乐 →
+          cn.kuwo.kwmusiccar/.ui.WelcomeActivity。
+        - 语音入口：车机现有配置隐藏语音入口（DockBarView.refreshVoiceEntry 读取
+          VoiceConfig.screenEntry）；模拟器默认入口可见，点击后 VoiceProbe 记录 [会话] error
+          需要麦克风权限（模拟器无麦克风授权），证明已调用 wakeFromScreen。
+      note: 五个应用岛入口在实车逐一验证并要求执行后收起；语音入口跟随既有屏幕入口开关。
+    - id: A5
+      status: implemented-with-evidence
+      evidence:
+        - 代码：浮出 Dock 内嵌同一 HvacQuickBar；写入走既有 HvacBridge/Aptiv 功能通道，pending
+          淡化与空调关闭置灰沿用原逻辑。
+        - 实车：主驾 + 25→25.5（系统状态栏同步 25.5°C，截图
+          _work/car_hvac_plus.png）；关空调状态下温度/风量按规则变淡（_work/car_geom_settings2.png）；面板内主驾
+          + 25.5→26 并与 Dock、系统状态栏同步（_work/car_panel_plus2.png）。
+        - 实车：风量/循环/风向/自动/座椅等真实值回显（_work/car_panel.png：风量 1/7、循环 AQS、风向 脚+霜、副驾通风）。
+      note: 空调快捷条与桌内为同一组件与同一写入通道，实车写入与回显成功。
+    - id: A6
+      status: implemented-with-evidence
+      evidence:
+        - 代码：DockPullupWindow.showPanel/closePanel/TouchRoot.dispatchKeyEvent(BACK)→closePanel；HvacPanelView
+          构造改为 (Context, HvacPanelHost)，桌内 HomeActivity 与浮层各实现
+          Host；HvacQuickBar.setPanelOpener 注入浮层展开。
+        - 实车：点「空调」后 H6DockHvacPanel 成为 mCurrentFocus，面板为 760×560、右侧 48、距底栏 16（截图
+          _work/car_panel.png），内含 A/C/自动/双区/温度/风量/风向/循环/除霜/座椅真实值。
+        - 实车：点遮罩（600,300）后仅 H6DockHvacPanel 消失、H6DockPullup 仍在；模拟器按 BACK 记录
+          close fromUser=true 且 Dock 窗口保留。
+        - 桌内回归：车机桌面点 Dock「空调」仍打开同一面板（截图 _work/car_home_panel.png），关闭后回到桌面。
+      note: 浮层内展开与桌内路径共用同一面板实现；遮罩/BACK 只收面板。
+    - id: A7
+      status: implemented-with-evidence
+      evidence:
+        - 代码：DataHub.dockPullupEnabled/dockPullupTimeoutSec（5/10/15，默认
+          10，最近档归一）+ setter 广播
+          EVENT_DOCK_PULLUP_SETTINGS=414；SettingsCategories「上滑呼出」卡片（开关 +
+          三档分段，关闭置灰）。
+        - 实车设置页截图 _work/car_settings_scrolled.png：开关默认开、默认 10 秒选中；关闭开关后系统设置前台上滑无
+          H6DockStrip/H6DockPullup；重新开启并选 10 秒后 strip 恢复（截图
+          _work/car_toggle_on_10s.png）。
+        - 模拟器 run-as 读取
+          prefs：dock_pullup_timeout_sec=5/10、dock_pullup_enabled=false/true 与 UI
+          一致；重启进程后设置保持。
+      note: 开关与时长都即时生效并在重启后保持；关闭时热区不再布防。
+    - id: A8
+      status: implemented-with-evidence
+      evidence:
+        - 代码：桌内 Dock 继承 DockBarView（页码作为尾随槽位），浮出 Dock 使用同一 DockBarView；岛高 80、底距
+          12、左右 50、SurfaceDrawable(LEVEL_DOCK,28)、Theme 颜色。
+        - 实车：浮出 Dock 与桌内 Dock 同视觉（_work/car_geom_settings2.png 左侧栏 +
+          语音隐藏配置；_work/car_home_final.png 桌内）；深色主题浮出 Dock
+          文字/图标可读（_work/car_dark_dock.png）。
+        - 模拟器 1280×480：浮出 Dock 等比缩放、无裁切（_work/emu_1280_dock.png）。
+        - 模拟器 overscan 100px（模拟左侧 100px 系统栏）且语音入口可见：两岛不重叠、内容从 150
+          开始（_work/emu_overscan_final.png）；24.5°
+          半度值单行显示（_work/emu_half_degree.png）。
+      note: 共用组件保证桌内/浮出视觉一致；1280×480、侧栏偏移、深色主题、半度值换行均已核。
+  checks:
+    - name:
+        text: gradle-assemble-release-sign
+        truncated: false
+      result: passed
+      note:
+        text: ./gradlew.bat assembleRelease signReleaseApk --offline BUILD OK（清理
+          app/src/debug 后重建；release APK mtime 晚于全部源码）
+        truncated: false
+    - name:
+        text: release-signature-and-sharedUserId
+        truncated: false
+      result: passed
+      note:
+        text: apksigner verify 证书 SHA-256 c8a2e9bc…92ab8 与车机已装包一致；aapt2 xmltree 确认
+          sharedUserId=android.uid.system、versionCode=10001
+        truncated: false
+    - name:
+        text: car-install-and-run
+        truncated: false
+      result: passed
+      note:
+        text: adb -s 192.168.43.5:5555 install -r -d 成功；system uid 1000
+          进程正常运行，HomeActivity 前台与 HVAC 数据读取正常
+        truncated: false
+    - name:
+        text: emulator-1920x720
+        truncated: false
+      result: passed
+      note:
+        text: debug 变体（去 sharedUserId）+ SYSTEM_ALERT_WINDOW；验证阈值/10s
+          隐藏/触控重置/面板/BACK/设置持久化、1280×480 与 overscan 100px
+        truncated: false
+  checks_truncated: false
+  known_limits:
+    - text: 最终候选（清理
+        app/src/debug、修正几何与半度字号后）在车机掉线前未重新安装到实车；车机侧证据来自功能相同的上一版构建，最终几何方案另在模拟器以
+        wm overscan 100px 复现「左侧系统栏原点=100」验证（请求 x=-100、帧 0..1920、内容从 150
+        开始）。车机恢复后建议补一次最终构建的快速冒烟。
+      truncated: false
+    - text: 底部热区在左侧系统栏可见时按应用区布防（x≥100）；系统栏区域（x<100）的触摸仍由原车 systemui
+        处理，与「全宽热区」在行为上等价（该区域无法被 overlay 覆盖）。
+      truncated: false
+    - text: 上滑触发后热区窗口在本次手势 ACTION_UP 才移除（避免中途移除把余下事件交给下方应用造成误点）；Dock
+        已在触发瞬间滑出，二者间隔为同一手势的剩余时长。
+      truncated: false
+    - text: 半度温度值（如 25.5°）为保证 60px 槽位不换行会按可用宽度自动缩小字号，整数温度仍为 28px；视觉上两种状态字号略有差异。
+      truncated: false
+  known_limits_truncated: false
+  review: null
+  submitted_at: 2026-11-28T06:08:27.503Z
+blockers: []
+verification:
+  candidate_id: b5e66e39-09d6-46b6-960a-7f1ae149d0ff
+  identity_provider: skill-coordinated
+  verifier_execution_ref: skill-coordinated:verifier:e8ad51b2-5bc1-4e26-861a-cd6b8104955a
+  iteration: 1
+  attempt: 1
+  assurance: skill-coordinated
+  verdict: pass
+  checks:
+    - id: gradle-release-build
+      name:
+        text: gradle assembleRelease + signReleaseApk
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:assembleRelease
+          truncated: false
+        - text: :app:signReleaseApk
+          truncated: false
+        - text: --offline
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 1886
+    - id: gradle-verify-signature
+      name:
+        text: gradle verifyReleaseSignature
+        truncated: false
+      argv_display:
+        - text: /c
+          truncated: false
+        - text: gradlew.bat
+          truncated: false
+        - text: :app:verifyReleaseSignature
+          truncated: false
+        - text: --offline
+          truncated: false
+      argv_truncated: false
+      cwd_ref: .
+      status: passed
+      exit_code: 0
+      duration_ms: 2170
+  summary:
+    text: 独立复核了 brief/完整 spec、8
+      个改动/新增文件（DockPullupWindow/DockBarView/Dock/HvacPanelHost/HvacPanelView/HvacQuickBar/LauncherService/DataHub/EventConstant/SettingsCategories/HomeActivity），并在
+      emulator-5554（已确认安装的是与最终源码一致的 debug 构建，APK md5 与
+      app/build/outputs/apk/debug 一致，最新源码 13:59:53 之后 13:59:58 构建）逐项实测：24px
+      热区/48px 阈值/30px 短滑/横滑/热区以上起手、96px Dock 与无遮罩、10.0s 自动隐藏与触控重计时/按住 13s
+      不隐藏/隐藏后立即重布防、5s 档位、首页/应用/设置/导航/音乐/语音动作与收浮层、空调 0.5 步进回显、面板 760×560/右48/距底16
+      与遮罩/BACK/去重、设置卡片置灰与重启持久化、1280×480 等比缩放与深浅主题/对比度（4.89–17.16）。所有验收项满足，判
+      pass；主要风险是最终候选未回装实车与侧栏区域热区的平台限制，均已在 risks 记录。
+    truncated: false
+  risks:
+    - text: 最终候选未重新安装到实车（192.168.43.5:5555 掉线）；实车 A1/A4/A5/A6
+        证据来自功能相同的上一版构建，最终几何改在模拟器用 wm overscan 100px 复现（logcat
+        origin=100）。车机恢复后建议对最终 release 包补一次冒烟。
+      truncated: false
+    - text: 左侧系统栏占据的底部 x<100 区域无法接收 overlay 触摸，热区实际布防在应用区；与「全宽热区」在行为上等价（该区域由 systemui
+        处理），但与 spec 字面「全宽」有差异。
+      truncated: false
+    - text: 运行中改变显示尺寸不会重新采样 realSize/Ui.scale（进程内不重启时几何沿用旧值）；固定 1920×720 / 1280×480
+        设备不受影响。
+      truncated: false
+    - text: 主题在 Dock 可见期间切换时，DockBarView.refreshTheme + HvacQuickBar.render
+        会刷新玻璃底、图标与主要文字，但步进圆底等少量 chip 背景仍沿用创建时主题（与桌内 Dock 同一既有行为）。
+      truncated: false
+    - text: 半度温度（如 24.5°）为不换行会自动缩小字号，整数仍为 28px，两种状态字号略有差异（fix 后不再换行）。
+      truncated: false
+    - text: 浮出 Dock 与面板均按桌内既有语义：没有独立的「功能 7 系统总开关」按钮，空调入口按 D4 展开完整面板，A/C
+        总开关在面板内调整（与桌内一致）。
+      truncated: false
+  risks_truncated: false
+  completed_at: 2026-11-28T06:40:23.071Z
+history:
+  - goal_cycle: 1
+    iteration: 1
+    attempt: 1
+    outcome: pass
+    unresolved_ids: []
+    summary:
+      text: 独立复核了 brief/完整 spec、8
+        个改动/新增文件（DockPullupWindow/DockBarView/Dock/HvacPanelHost/HvacPanelView/HvacQuickBar/LauncherService/DataHub/EventConstant/SettingsCategories/HomeActivity），并在
+        emulator-5554（已确认安装的是与最终源码一致的 debug 构建，APK md5 与
+        app/build/outputs/apk/debug 一致，最新源码 13:59:53 之后 13:59:58 构建）逐项实测：24px
+        热区/48px 阈值/30px 短滑/横滑/热区以上起手、96px Dock 与无遮罩、10.0s 自动隐藏与触控重计时/按住 13s
+        不隐藏/隐藏后立即重布防、5s 档位、首页/应用/设置/导航/音乐/语音动作与收浮层、空调 0.5 步进回显、面板
+        760×560/右48/距底16 与遮罩/BACK/去重、设置卡片置灰与重启持久化、1280×480
+        等比缩放与深浅主题/对比度（4.89–17.16）。所有验收项满足，判 pass；主要风险是最终候选未回装实车与侧栏区域热区的平台限制，均已在
+        risks 记录。
+      truncated: false
+    completed_at: 2026-11-28T06:40:23.071Z
+history_overflow:
+  dropped_entries: 0
+  first_dropped_at: null
+  last_dropped_at: null
+  outcome_counts:
+    pass: 0
+    fail: 0
+    blocked: 0
+    execution-error: 0
+    recovery: 0
+verification_result: pass
+verification_report: verification.md
+archived: true
+created_at: 2026-11-28T03:34:37.114Z
