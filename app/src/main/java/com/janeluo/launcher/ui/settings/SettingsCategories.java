@@ -124,6 +124,27 @@ public class SettingsCategories {
                 DataHub.get().floatingBallMediaWidth(), " px",
                 (value, fromUser) -> DataHub.get().setFloatingBallMediaWidth(value));
         setBallRowsEnabled(styleRow[0], sizeRow[0], widthRow[0], ballOn[0]);
+
+        // ---- 上滑呼出（h6-dock-pullup）：总开关 + 自动隐藏时长三档 ----
+        LinearLayout pullupCard = SettingsRows.section(c, col, "上滑呼出");
+        final SettingsRows.Row[] timeoutRow = new SettingsRows.Row[1];
+        final boolean[] pullupOn = {DataHub.get().dockPullupEnabled()};
+        SettingsRows.toggle(c, pullupCard, "上滑呼出",
+                "在应用上方从底部上滑呼出控制栏", pullupOn[0], on -> {
+                    pullupOn[0] = on;
+                    DataHub.get().setDockPullupEnabled(on);
+                    setSegmentsEnabled(timeoutRow[0], on);
+                    home.toast("上滑呼出：" + (on ? "已开启" : "已关闭"));
+                });
+        timeoutRow[0] = SettingsRows.segments(c, pullupCard, "自动隐藏",
+                "无操作后自动收回控制栏",
+                new String[]{"5 秒", "10 秒", "15 秒"},
+                DataHub.DOCK_PULLUP_TIMEOUTS,
+                DataHub.get().dockPullupTimeoutSec(), value -> {
+                    DataHub.get().setDockPullupTimeoutSec(value);
+                    if (timeoutRow[0] != null) timeoutRow[0].segments.setSelected(value);
+                });
+        setSegmentsEnabled(timeoutRow[0], pullupOn[0]);
     }
 
     /** 总开关关闭时，样式分段与两个尺寸滑块一起置灰不可点。 */

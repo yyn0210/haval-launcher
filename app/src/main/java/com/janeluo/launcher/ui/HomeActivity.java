@@ -58,6 +58,12 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     public static final int EV_LAYOUT_EXTERNAL = 430;     // 外部布局变更（快捷方式安装）
     public static final int EV_USB_REFRESH = 431;
 
+    /** 底部上滑呼出的浮层把桌面带回前台时要打开的页面（h6-dock-pullup）。 */
+    public static final String EXTRA_OPEN = "com.janeluo.launcher.extra.OPEN";
+    public static final String OPEN_HOME = "home";
+    public static final String OPEN_APPS = "apps";
+    public static final String OPEN_SETTINGS = "settings";
+
     private static final long LONG_PRESS_MS = 800;
     private static final int DOCK_H = Dock.HEIGHT;   // 96（栏体 72 垂直居中，无英文键标注行）
 
@@ -67,6 +73,14 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     private PageIndicator pageIndicator;
     private Dock dock;
     private View statusRail;
+    /** 完整空调面板的宿主：桌内关闭浮层、Toast、打开原车空调设置。 */
+    private final com.janeluo.launcher.ui.hvac.HvacPanelHost hvacPanelHost =
+            new com.janeluo.launcher.ui.hvac.HvacPanelHost() {
+                @Override public Context context() { return HomeActivity.this; }
+                @Override public void onClosePanel() { closeOverlay(); }
+                @Override public void onToast(String text) { toast(text); }
+                @Override public void onOpenHvacSettings() { openHvacSettingsApp(); }
+            };
     private final Handler main = new Handler(Looper.getMainLooper());
     private int lastThemeMode = -1;
     /** AUTO 无大灯信号时按时间兜底：每分钟检查一次，跨过 7:00/18:00 才发主题事件。 */
@@ -230,6 +244,23 @@ public class HomeActivity extends Activity implements EditModeController.Host {
             @Override public void onServiceConnected() { EventCenter.sendEvent(EventConstant.BIND_DATA_COMPLETE); }
             @Override public void onServiceDisconnected() { }
         });
+        // 底部上滑呼出的浮层把桌面带回前台时，直接落到全部应用/设置（仅首次创建处理）
+        if (savedInstanceState == null) handleOpenExtra(getIntent());
+    }
+
+    /**
+     * 浮出 Dock 的应用岛入口：EXTRA_OPEN=apps/settings/home。
+     * 先按桌内「主页」语义收浮层、退编辑、回第 1 页，再打开目标页。
+     */
+    private void handleOpenExtra(Intent intent) {
+        if (intent == null) return;
+        String open = intent.getStringExtra(EXTRA_OPEN);
+        if (open == null) return;
+        intent.removeExtra(EXTRA_OPEN);
+        L.i("open extra: " + open);
+        goHome();
+        if (OPEN_APPS.equals(open)) showAllApps();
+        else if (OPEN_SETTINGS.equals(open)) showSettingsMenu();
     }
 
     /** 长按空白 800ms 进入编辑态 */
@@ -1229,8 +1260,24 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     public void showHvacPanel() {
         closeOverlayNow();
-        currentOverlay = new com.janeluo.launcher.ui.hvac.HvacPanelView(this);
+        currentOverlay = new com.janeluo.launcher.ui.hvac.HvacPanelView(this, hvacPanelHost);
         addOverlayAbove(currentOverlay);
+    }
+
+    /** 打开原车空调设置（com.gwm.app.hvac）；桌内面板与浮出面板共用同一失败提示。 */
+    private void openHvacSettingsApp() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage("com.gwm.app.hvac");
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                closeOverlay();
+            } else {
+                toast("空调设置未安装");
+            }
+        } catch (Throwable t) {
+            toast("空调设置未响应");
+        }
     }
 
     /** 顶部下拉控制中心（亮度/音量/蓝牙/Wi-Fi/静音）。 */
@@ -1546,6 +1593,11 @@ public class HomeActivity extends Activity implements EditModeController.Host {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent != null && intent.getStringExtra(EXTRA_OPEN) != null) {
+            setIntent(intent);
+            handleOpenExtra(intent);
+            return;
+        }
         if (intent != null && Intent.ACTION_MAIN.equals(intent.getAction())) {
             handleHomeIntent();
         }

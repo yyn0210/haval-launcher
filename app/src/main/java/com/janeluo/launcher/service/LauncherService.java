@@ -11,10 +11,13 @@ import com.janeluo.launcher.util.L;
 public class LauncherService extends Service {
     private com.janeluo.launcher.ui.voice.VoiceOverlayWindow voiceOverlay;
     private com.janeluo.launcher.ui.ball.FloatingBallWindow floatingBall;
+    private com.janeluo.launcher.ui.dock.DockPullupWindow dockPullup;
 
     @Override public void onCreate() {
         super.onCreate();
         L.i("LauncherService onCreate");
+        // 服务可能由 START_STICKY 独立重启（无桌面首帧），先初始化设计像素换算
+        com.janeluo.launcher.util.Ui.init(this);
         // API 28 需通知渠道
         android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm != null) {
@@ -40,9 +43,13 @@ public class LauncherService extends Service {
         // 系统级悬浮球（h6-floating-ball）：桌面进后台时显示，回桌面隐藏
         floatingBall = new com.janeluo.launcher.ui.ball.FloatingBallWindow(this);
         floatingBall.attach();
+        // 底部上滑呼出 Dock（h6-dock-pullup）：桌面进后台时布防底部热区
+        dockPullup = new com.janeluo.launcher.ui.dock.DockPullupWindow(this);
+        dockPullup.attach();
     }
 
     @Override public void onDestroy() {
+        if (dockPullup != null) dockPullup.detach();
         if (floatingBall != null) floatingBall.detach();
         if (voiceOverlay != null) voiceOverlay.detach();
         super.onDestroy();

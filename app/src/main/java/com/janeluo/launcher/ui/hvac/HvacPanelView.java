@@ -16,7 +16,6 @@ import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.EventCenter;
 import com.janeluo.launcher.data.HvacBridge;
 import com.janeluo.launcher.data.HvacState;
-import com.janeluo.launcher.ui.HomeActivity;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.IconView;
 import com.janeluo.launcher.util.Icons;
@@ -40,7 +39,7 @@ import com.janeluo.launcher.util.Ui;
  * 64-67，同样实时回显。
  */
 public class HvacPanelView extends FrameLayout implements EventCenter.EventInterface {
-    private final HomeActivity home;
+    private final HvacPanelHost host;
     private TextView acSwitch, acSub, syncBtn, autoSwitch;
     private TextView driverTemp, passTemp;
     private HvacQuickBar.FanBars fanBars;
@@ -59,14 +58,14 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
             "吹面", "面+脚", "吹脚", "脚+霜",
     };
 
-    public HvacPanelView(HomeActivity home) {
-        super(home);
-        this.home = home;
+    public HvacPanelView(Context c, HvacPanelHost host) {
+        super(c);
+        this.host = host;
         setBackgroundColor(0x80000000);
         setClickable(true);
-        setOnClickListener(v -> home.closeOverlay());
+        setOnClickListener(v -> host.onClosePanel());
 
-        LinearLayout panel = new LinearLayout(home);
+        LinearLayout panel = new LinearLayout(c);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(new SurfaceDrawable(Theme.LEVEL_PANEL, Ui.px(28)));
         panel.setElevation(Ui.px(24));
@@ -84,24 +83,24 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         panel.setOnClickListener(null);
 
         // ---------- 头部 ----------
-        LinearLayout head = new LinearLayout(home);
+        LinearLayout head = new LinearLayout(c);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
         panel.addView(head, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(56)));
 
-        LinearLayout titleBox = new LinearLayout(home);
+        LinearLayout titleBox = new LinearLayout(c);
         titleBox.setOrientation(LinearLayout.VERTICAL);
         titleBox.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(titleBox, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
-        TextView title = new TextView(home);
+        TextView title = new TextView(c);
         title.setText("空调");
         Design.type(title, 24f, Theme.ink(), Design.medium(), 0f);
         titleBox.addView(title);
-        acSub = new TextView(home);
+        acSub = new TextView(c);
         Design.body(acSub, 12f, Theme.inkTertiary());
         titleBox.addView(acSub);
 
-        acSwitch = new TextView(home);
+        acSwitch = new TextView(c);
         acSwitch.setGravity(Gravity.CENTER);
         acSwitch.setPadding(Ui.px(16), 0, Ui.px(16), 0);
         Design.label(acSwitch, 15f, Theme.accent());
@@ -113,7 +112,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         Design.press(acSwitch, 0.94f);
 
         // 自动模式（功能 3）：与 A/C 同级，点亮后风量/风向由 ECU 接管
-        autoSwitch = new TextView(home);
+        autoSwitch = new TextView(c);
         autoSwitch.setGravity(Gravity.CENTER);
         autoSwitch.setPadding(Ui.px(16), 0, Ui.px(16), 0);
         Design.label(autoSwitch, 15f, Theme.inkTertiary());
@@ -124,7 +123,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         head.addView(autoSwitch, autolp);
         Design.press(autoSwitch, 0.94f);
 
-        syncBtn = new TextView(home);
+        syncBtn = new TextView(c);
         syncBtn.setGravity(Gravity.CENTER);
         syncBtn.setPadding(Ui.px(16), 0, Ui.px(16), 0);
         Design.label(syncBtn, 15f, Theme.inkSecondary());
@@ -133,21 +132,21 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
                 Ui.px(132), Ui.px(48)));
         Design.press(syncBtn, 0.94f);
 
-        FrameLayout close = new FrameLayout(home);
+        FrameLayout close = new FrameLayout(c);
         close.setBackground(Design.ripple(Design.roundRect(0x14FFFFFF, Ui.px(24)),
                 Ui.px(24), 0x22FFFFFF));
-        IconView x = new IconView(home);
+        IconView x = new IconView(c);
         x.icon(Icons.CLOSE).stroke(2f).color(Theme.inkSecondary()).iconScale(0.38f);
         close.addView(x, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        close.setOnClickListener(v -> home.closeOverlay());
+        close.setOnClickListener(v -> host.onClosePanel());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Ui.px(56), Ui.px(56));
         clp.leftMargin = Ui.px(10);
         head.addView(close, clp);
         Design.press(close, 0.9f);
 
         // ---------- 双区温度 ----------
-        tempBox = new LinearLayout(home);
+        tempBox = new LinearLayout(c);
         tempBox.setOrientation(LinearLayout.HORIZONTAL);
         tempBox.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(
@@ -155,7 +154,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         tblp.topMargin = Ui.px(4);
         panel.addView(tempBox, tblp);
         tempZone(tempBox, "主驾", true);
-        View vd = new View(home);
+        View vd = new View(c);
         vd.setBackgroundColor(Theme.surfaceBorder());
         LinearLayout.LayoutParams vdlp = new LinearLayout.LayoutParams(
                 Math.max(1, Ui.px(1)), Ui.px(88));
@@ -163,7 +162,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         tempZone(tempBox, "副驾", false);
 
         // ---------- 风量 ----------
-        fanBox = new LinearLayout(home);
+        fanBox = new LinearLayout(c);
         fanBox.setOrientation(LinearLayout.HORIZONTAL);
         fanBox.setGravity(Gravity.CENTER_VERTICAL);
         fanBox.setPadding(Ui.px(12), 0, Ui.px(12), 0);
@@ -171,14 +170,14 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
                 LayoutParams.MATCH_PARENT, Ui.px(64)));
         fanBox.addView(caption("风量"), captionLp(Ui.px(46)));
 
-        fanBox.addView(mini(home, Icons.MINUS, v -> DataHub.get().hvac().stepFan(-1)));
-        fanBars = new HvacQuickBar.FanBars(home);
+        fanBox.addView(mini(c, Icons.MINUS, v -> DataHub.get().hvac().stepFan(-1)));
+        fanBars = new HvacQuickBar.FanBars(c);
         LinearLayout.LayoutParams fblp = new LinearLayout.LayoutParams(0, Ui.px(28), 1f);
         fblp.leftMargin = Ui.px(10);
         fblp.rightMargin = Ui.px(10);
         fanBox.addView(fanBars, fblp);
-        fanBox.addView(mini(home, Icons.PLUS, v -> DataHub.get().hvac().stepFan(1)));
-        fanValue = new TextView(home);
+        fanBox.addView(mini(c, Icons.PLUS, v -> DataHub.get().hvac().stepFan(1)));
+        fanValue = new TextView(c);
         Design.label(fanValue, 13f, Theme.inkSecondary());
         fanValue.setGravity(Gravity.END);
         LinearLayout.LayoutParams fvlp = new LinearLayout.LayoutParams(
@@ -187,7 +186,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         fanBox.addView(fanValue, fvlp);
 
         // ---------- 风向（功能 19） ----------
-        windBox = new LinearLayout(home);
+        windBox = new LinearLayout(c);
         windBox.setOrientation(LinearLayout.HORIZONTAL);
         windBox.setGravity(Gravity.CENTER_VERTICAL);
         windBox.setPadding(Ui.px(12), 0, Ui.px(12), 0);
@@ -197,7 +196,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         panel.addView(windBox, wblp);
         windBox.addView(caption("风向"), captionLp(Ui.px(46)));
 
-        LinearLayout track = new LinearLayout(home);
+        LinearLayout track = new LinearLayout(c);
         track.setOrientation(LinearLayout.HORIZONTAL);
         track.setGravity(Gravity.CENTER_VERTICAL);
         track.setBackground(Design.roundRect(Theme.chipBg(), Ui.px(18)));
@@ -205,7 +204,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         windBox.addView(track, new LinearLayout.LayoutParams(0, Ui.px(52), 1f));
         for (int i = 0; i < AIR_SEG_MODES.length; i++) {
             final int mode = AIR_SEG_MODES[i];
-            TextView seg = new TextView(home);
+            TextView seg = new TextView(c);
             seg.setText(AIR_SEG_LABELS[i]);
             seg.setGravity(Gravity.CENTER);
             Design.label(seg, 13f, Theme.inkSecondary());
@@ -219,7 +218,7 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         }
 
         // ---------- 循环 + 除霜 ----------
-        chips1 = new LinearLayout(home);
+        chips1 = new LinearLayout(c);
         chips1.setOrientation(LinearLayout.HORIZONTAL);
         chips1.setGravity(Gravity.CENTER_VERTICAL);
         chips1.setPadding(Ui.px(12), 0, Ui.px(12), 0);
@@ -228,25 +227,25 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         c1lp.topMargin = Ui.px(6);
         panel.addView(chips1, c1lp);
         chips1.addView(caption("循环"), captionLp(Ui.px(32)));
-        cycleInner = chip(home, "内循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "0", null));
-        cycleOuter = chip(home, "外循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "1", null));
-        cycleAuto = chip(home, "自动 AQS", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "2", null));
+        cycleInner = chip(c, "内循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "0", null));
+        cycleOuter = chip(c, "外循环", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "1", null));
+        cycleAuto = chip(c, "自动 AQS", v -> DataHub.get().hvac().request(HvacBridge.K_CYCLE, "2", null));
         addChip(chips1, cycleInner);
         addChip(chips1, cycleOuter);
         addChip(chips1, cycleAuto);
-        View gap = new View(home);
+        View gap = new View(c);
         gap.setBackgroundColor(Theme.surfaceBorder());
         LinearLayout.LayoutParams gapLp = new LinearLayout.LayoutParams(Ui.px(1), Ui.px(22));
         gapLp.leftMargin = Ui.px(10);
         gapLp.rightMargin = Ui.px(10);
         chips1.addView(gap, gapLp);
-        frontDefrost = chip(home, "前除霜", v -> DataHub.get().hvac().toggleFrontDefrost());
-        rearDefrost = chip(home, "后除霜", v -> DataHub.get().hvac().toggleRearDefrost());
+        frontDefrost = chip(c, "前除霜", v -> DataHub.get().hvac().toggleFrontDefrost());
+        rearDefrost = chip(c, "后除霜", v -> DataHub.get().hvac().toggleRearDefrost());
         addChip(chips1, frontDefrost);
         addChip(chips1, rearDefrost);
 
         // ---------- 座椅加热 / 通风 ----------
-        chips2 = new LinearLayout(home);
+        chips2 = new LinearLayout(c);
         chips2.setOrientation(LinearLayout.HORIZONTAL);
         chips2.setGravity(Gravity.CENTER_VERTICAL);
         chips2.setPadding(Ui.px(12), 0, Ui.px(12), 0);
@@ -255,35 +254,35 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
         c2lp.topMargin = Ui.px(6);
         panel.addView(chips2, c2lp);
         chips2.addView(caption("座椅"), captionLp(Ui.px(32)));
-        heatD = seatChip(home, "主驾加热", v -> DataHub.get().hvac().setSeatHeat(0, (DataHub.get().hvac.seatHeatDriver + 1) % 4));
-        heatP = seatChip(home, "副驾加热", v -> DataHub.get().hvac().setSeatHeat(1, (DataHub.get().hvac.seatHeatPass + 1) % 4));
-        ventD = seatChip(home, "主驾通风", v -> DataHub.get().hvac().setSeatVent(0, (DataHub.get().hvac.seatVentDriver + 1) % 4));
-        ventP = seatChip(home, "副驾通风", v -> DataHub.get().hvac().setSeatVent(1, (DataHub.get().hvac.seatVentPass + 1) % 4));
+        heatD = seatChip(c, "主驾加热", v -> DataHub.get().hvac().setSeatHeat(0, (DataHub.get().hvac.seatHeatDriver + 1) % 4));
+        heatP = seatChip(c, "副驾加热", v -> DataHub.get().hvac().setSeatHeat(1, (DataHub.get().hvac.seatHeatPass + 1) % 4));
+        ventD = seatChip(c, "主驾通风", v -> DataHub.get().hvac().setSeatVent(0, (DataHub.get().hvac.seatVentDriver + 1) % 4));
+        ventP = seatChip(c, "副驾通风", v -> DataHub.get().hvac().setSeatVent(1, (DataHub.get().hvac.seatVentPass + 1) % 4));
         addChip(chips2, heatD);
         addChip(chips2, heatP);
         addChip(chips2, ventD);
         addChip(chips2, ventP);
 
         // ---------- 底部 ----------
-        LinearLayout footer = new LinearLayout(home);
+        LinearLayout footer = new LinearLayout(c);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, Ui.px(44));
         flp.topMargin = Ui.px(6);
         panel.addView(footer, flp);
-        TextView note = new TextView(home);
+        TextView note = new TextView(c);
         note.setText("语音 / 原车面板的改动会实时同步");
         Design.body(note, 11f, Theme.inkTertiary());
         footer.addView(note, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout settings = new LinearLayout(home);
+        LinearLayout settings = new LinearLayout(c);
         settings.setOrientation(LinearLayout.HORIZONTAL);
         settings.setGravity(Gravity.CENTER_VERTICAL);
-        TextView st = new TextView(home);
-        st.setText(home.getString(R.string.hvac_settings));
+        TextView st = new TextView(c);
+        st.setText(host.context().getString(R.string.hvac_settings));
         Design.label(st, 13f, Theme.accent());
         settings.addView(st);
-        IconView chev = new IconView(home);
+        IconView chev = new IconView(c);
         chev.icon(Icons.CHEVRON).stroke(2f).color(Theme.accent()).iconScale(0.5f);
         LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(Ui.px(16), Ui.px(16));
         chlp.leftMargin = Ui.px(4);
@@ -407,18 +406,23 @@ public class HvacPanelView extends FrameLayout implements EventCenter.EventInter
     }
 
     private void openHvacSettings() {
+        host.onOpenHvacSettings();
+    }
+
+    /**
+     * 打开原车空调设置（com.gwm.app.hvac）。桌面与浮出态共用；
+     * 返回 false 表示未安装或未响应，由宿主决定提示文案。
+     */
+    public static boolean launchHvacSettings(Context c) {
         try {
-            android.content.Intent launch = home.getPackageManager()
+            android.content.Intent launch = c.getPackageManager()
                     .getLaunchIntentForPackage("com.gwm.app.hvac");
-            if (launch != null) {
-                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                home.startActivity(launch);
-                home.closeOverlay();
-            } else {
-                home.toast("空调设置未安装");
-            }
+            if (launch == null) return false;
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(launch);
+            return true;
         } catch (Throwable t) {
-            home.toast("空调设置未响应");
+            return false;
         }
     }
 

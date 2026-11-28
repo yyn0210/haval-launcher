@@ -202,6 +202,42 @@ public final class DataHub {
         EventCenter.sendEvent(EventConstant.EVENT_FLOAT_BALL_SETTINGS);
     }
 
+    // ---- 底部上滑呼出（h6-dock-pullup）----
+
+    /** 自动隐藏可选档位（秒），默认 10。 */
+    public static final int[] DOCK_PULLUP_TIMEOUTS = {5, 10, 15};
+    public static final int DOCK_PULLUP_TIMEOUT_DEFAULT = 10;
+
+    /** 上滑呼出总开关，默认开启。 */
+    public boolean dockPullupEnabled() {
+        return mSp == null || mSp.getBoolean("dock_pullup_enabled", true);
+    }
+
+    public void setDockPullupEnabled(boolean on) {
+        if (mSp != null) mSp.edit().putBoolean("dock_pullup_enabled", on).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_DOCK_PULLUP_SETTINGS);
+    }
+
+    /** 空闲自动隐藏时长（秒）：只取 5/10/15，默认 10。 */
+    public int dockPullupTimeoutSec() {
+        int v = mSp == null ? DOCK_PULLUP_TIMEOUT_DEFAULT
+                : mSp.getInt("dock_pullup_timeout_sec", DOCK_PULLUP_TIMEOUT_DEFAULT);
+        int best = DOCK_PULLUP_TIMEOUTS[0];
+        for (int t : DOCK_PULLUP_TIMEOUTS) {
+            if (Math.abs(t - v) < Math.abs(best - v)) best = t;
+        }
+        return best;
+    }
+
+    public void setDockPullupTimeoutSec(int sec) {
+        int best = DOCK_PULLUP_TIMEOUTS[0];
+        for (int t : DOCK_PULLUP_TIMEOUTS) {
+            if (Math.abs(t - sec) < Math.abs(best - sec)) best = t;
+        }
+        if (mSp != null) mSp.edit().putInt("dock_pullup_timeout_sec", best).apply();
+        EventCenter.sendEvent(EventConstant.EVENT_DOCK_PULLUP_SETTINGS);
+    }
+
     /** 演示数据当前是否生效 */
     public boolean demoActive() { return demoMode() && !carAvailable(); }
 

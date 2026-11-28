@@ -44,6 +44,7 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
     private final FrameLayout autoHit;
     private final TextView autoText;
     private FrameLayout airBtn;
+    private Runnable panelOpener;
 
     /**
      * 功能 19 可写域只有 4 段：吹面 → 面+脚 → 吹脚 → 脚+霜。
@@ -275,8 +276,15 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
     }
 
     private void openPanel() {
+        if (panelOpener != null) {
+            panelOpener.run(); // 浮出态：在系统浮层内展开完整面板
+            return;
+        }
         if (getContext() instanceof HomeActivity) ((HomeActivity) getContext()).showHvacPanel();
     }
+
+    /** 浮出 Dock 注入「展开完整空调面板」的实现；桌内不注入时沿用 HomeActivity。 */
+    public void setPanelOpener(Runnable opener) { panelOpener = opener; }
 
     /** 点击风向：在 4 个可写模式间循环；空调关闭/不支持时不写车控。 */
     private void cycleAir() {
@@ -318,6 +326,8 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
         } else {
             setValueText(driverTemp, fmt(s.driverTemp) + "°");
             setValueText(passTemp, fmt(s.passTemp) + "°");
+            fitHalfDegree(driverTemp, driverTemp.getText().toString());
+            fitHalfDegree(passTemp, passTemp.getText().toString());
             fanBars.setLevel(s.fanSpeed);
             setValueText(cycleText, s.cycle == 0 ? "内" : s.cycle == 1 ? "外" : "A");
             setValueText(airText, HvacState.airModeLabel(s.airMode));
@@ -372,6 +382,24 @@ public class HvacQuickBar extends LinearLayout implements EventCenter.EventInter
                 .setDuration(Design.DUR_BASE)
                 .setInterpolator(Design.easeOut())
                 .start();
+    }
+
+    /**
+     * 温度槽固定 60 设计像素宽：半度值（如「25.5°」）比整数宽，按可用宽度收缩字号，
+     * 避免换行或把两个岛挤到重叠。整数温度保持 T_TITLE 原字号。
+     */
+    private void fitHalfDegree(TextView tv, String text) {
+        float max = Ui.px(56); // 留 4px 余量，避免 letterSpacing/字偶距导致再换行
+        float size = Design.T_TITLE * Ui.scale;
+        float min = 18f * Ui.scale;
+        tv.setTextSize(size);
+        try {
+            android.text.TextPaint paint = tv.getPaint();
+            while (size > min && paint.measureText(text) > max) {
+                size -= Ui.scale;
+                tv.setTextSize(size);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static String fmt(float t) {
