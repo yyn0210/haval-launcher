@@ -76,7 +76,13 @@ public final class LauncherDb extends SQLiteOpenHelper {
 
     public long insertFavorite(Favorite f) {
         SQLiteDatabase db = getWritableDatabase();
-        return db.insert(T_FAVORITES, null, f.toValues());
+        long id = db.insert(T_FAVORITES, null, f.toValues());
+        // 回填新行 id：调用方常在 insert 后立即用同一 Favorite 创建组件/拼按实例 id 的设置键
+        // （如 QuickTilesWidget quick_tiles.visible.<id>），不回填会以 id=0 写入、重启后读不到。
+        // 失败时 SQLiteDatabase.insert 返回 -1，保持原值不动。favorites 为全局表，此回填为共享路径，
+        // 对其它组件仅是把内存 id 与库中 _id 对齐，不改变落库内容。
+        if (id != -1 && f.id != id) f.id = id;
+        return id;
     }
 
     public void updateFavorite(Favorite f) {

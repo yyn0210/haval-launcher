@@ -381,7 +381,9 @@ public class QuickTilesWidget extends WidgetCard {
         LinearLayout inner = new LinearLayout(c);
         inner.setOrientation(LinearLayout.HORIZONTAL);
         inner.setGravity(Gravity.CENTER_VERTICAL);
-        inner.setPadding(Ui.px(10), 0, Ui.px(8), 0);
+        // D2：有按钮态窄磁贴（72px 起、编辑键占 72px 列）留给名称的宽度约 42px，
+        // 单行会把「前除霜/座椅加热/氛围灯/方向盘」全部省略号截断；内边距微减让出文字宽度。
+        inner.setPadding(Ui.px(8), 0, Ui.px(6), 0);
         cell.addView(inner, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -392,9 +394,10 @@ public class QuickTilesWidget extends WidgetCard {
 
         TextView t = new TextView(c);
         Design.label(t, 16f, Theme.inkSecondary());
-        t.setMaxLines(1);
+        // D2：允许 2 行，4 字中文名在窄磁贴下拆两行完整显示，仍保留 END 省略兜底
+        t.setMaxLines(2);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setPadding(Ui.px(6), 0, 0, 0);
+        t.setPadding(Ui.px(4), 0, 0, 0);
         // weight=1 + END ellipsize：标签不溢出磁贴、不被裁切
         inner.addView(t, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 

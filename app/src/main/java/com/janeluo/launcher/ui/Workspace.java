@@ -265,12 +265,17 @@ public class Workspace extends ViewGroup {
                 View v = p.getChildAt(i);
                 Object tag = v.getTag(R.id.tag_favorite);
                 if (tag instanceof LauncherDb.Favorite) {
-                    LauncherDb.Favorite f = ((LauncherDb.Favorite) tag).copy();
+                    LauncherDb.Favorite orig = (LauncherDb.Favorite) tag;
+                    LauncherDb.Favorite f = orig.copy();
                     f.screen = s;
-                    f.id = 0;
+                    // 保留原 _id（表已清空，重建后主键不变）：
+                    // 按组件实例 id 拼 key 的设置（如 quick_tiles.visible.<id>）不因重排/重启失联。
+                    f.id = orig.id;
                     CellLayout.CellLayoutParams lp = CellLayout.paramsOf(v);
                     f.cellX = lp.cellX; f.cellY = lp.cellY;
                     db.insertFavorite(f);
+                    // 把重建后的 id 回写卡片 tag，保持内存与库一致
+                    orig.id = f.id;
                 }
             }
         }
