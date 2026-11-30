@@ -33,11 +33,21 @@ import java.util.List;
  * - 图标放大：磁贴图标 18→24dp（占比 0.58→0.72）；当不显示任何功能按钮时，
  *   组件居中显示放大的组件图标（{@link #EMPTY_ICON_DP}dp），不再空白/偏小；
  *   有按钮态保持原布局，仅做必要间距微调，不回归。
- * - 新增编辑入口：右侧「编辑」键（≥72px 触控，独立占位不遮挡磁贴），
- *   打开玻璃对话框勾选要显示的功能按钮，支持「全部隐藏」（仍正常渲染、可再次进入编辑恢复）
+ * - 新增编辑入口：打开玻璃对话框勾选要显示的功能按钮，支持「全部隐藏」（仍正常渲染、可再次进入编辑恢复）
  *   与「恢复默认」，保存后立即生效；配置按组件实例（favorites._id）持久化到现有
  *   {@link LauncherDb} settings 表（键 {@code quick_tiles.visible.<id>}，逗号分隔磁贴 id；
  *   空串=全部隐藏；缺省=全部显示），重启车机应用后保持；不新造存储层、不改后端。
+ *
+ * 2026-11-30 PRODUCT-8 视觉改版（编辑入口重设计，不占磁贴格、不破坏 2×2）：
+ * - 原「与磁贴同尺寸的灰色方块」编辑键 + 独立占位列（72px）废除；
+ *   4 个功能磁贴始终占满 2×2 完整网格，不再被压缩到 3 格宽；
+ * - 编辑入口改为**标题行右侧低干扰小铅笔**（{@link #EDIT_ICON_DP}dp 图标 + {@link #EDIT_HIT_DP}px 命中区，
+ *   不占磁贴格、不遮挡磁贴、无灰色块底，与桌面卡片标题行/{@code CardEditChrome} 语言一致）；
+ *   与磁贴点击不冲突；不改动 {@link WidgetCard} 的长按全局编辑（仍由卡片基类负责）；
+ *   桌面编辑态铅笔着色为强调色，默认态为次级色；
+ * - 磁贴内部改为**图标在上 + 名称在下单行**，名称不折行、不省略（窄磁贴下给名称整格宽度）；
+ *   「座椅加热」名称恒定，加热档位改由开启态强调色体现，避免后缀把名称撑破；
+ * - 深浅色主题全部走 {@link Theme} token；全部隐藏态编辑入口仍可达。
  */
 public class QuickTilesWidget extends WidgetCard {
 
@@ -59,18 +69,32 @@ public class QuickTilesWidget extends WidgetCard {
     /** 无按钮态组件图标（与小组件画廊 TYPE_QUICK 同一图标语言）。 */
     private static final String COMPONENT_ICON = Icons.SETTINGS;
 
-    /** 磁贴图标：由 18dp/0.58 放大为 24dp/0.72（PRODUCT-3 需求 1）。 */
-    private static final float TILE_ICON_DP = 24f, TILE_ICON_SCALE = 0.72f;
+    /** 磁贴图标：由 18dp/0.58 放大为 24dp/0.72（PRODUCT-3 需求 1）；PRODUCT-8 窄磁贴下收为 20dp 给名称让位。 */
+    private static final float TILE_ICON_DP = 20f, TILE_ICON_SCALE = 0.72f;
+    /** 磁贴名称字号（单行不折行；PRODUCT-8 噪音下收一档仍保持可读，无省略号兜底才能「完整可读」）。 */
+    private static final float TILE_LABEL_SP = 14f;
     /** 无按钮态放大组件图标。 */
     private static final float EMPTY_ICON_DP = 56f, EMPTY_ICON_SCALE = 0.9f;
 
     /** 持久化：LauncherDb settings 表键前缀（按 favorites._id 区分组件实例）。 */
     private static final String PREFS_PREFIX = "quick_tiles.visible.";
 
-    /** 编辑入口触控目标（车机触控友好，≥72px）。 */
-    private static final int EDIT_HIT_DP = 72;
+    /** 编辑入口视觉图标尺寸（小而清晰；低干扰，不再与磁贴同权）。 */
+    private static final int EDIT_ICON_DP = 24;
+    /**
+     * 编辑入口命中区（车机触控友好）。
+     * PRODUCT-8 取舍：卡片仅 ~196×150px，无法在「不占磁贴格 + 不遮挡磁贴 + 不挤压 2×2」的同时
+     * 提供 ≥72px 命中区；选择标题行独立小目标 ≥48dp（本机 density 160 即 ≥48px），不与磁贴点击重叠。
+     */
+    private static final int EDIT_HIT_DP = 48;
+    /** 标题行高度（承载编辑入口；不占磁贴格，仅把网格让出一条薄带）。 */
+    private static final int HEADER_DP = 48;
 
     private final LinearLayout root;
+    /** 编辑入口图标（桌面编辑态着色强调色；默认次级色）。 */
+    private IconView editIcon;
+    /** 当前是否处于桌面编辑态（{@link WidgetCard#setEditDrag(boolean, EditDragCallback)} 注入）。 */
+    private boolean editing;
     /** 本地回显态（氛围灯/方向盘加热车辆侧无回读；按磁贴索引，不随显隐变化）。 */
     private final boolean[] localOn = new boolean[ALL_TILES.length];
     /** 当前显示的功能按钮（磁贴 id，按 ALL_TILES 顺序）。 */
@@ -79,19 +103,26 @@ public class QuickTilesWidget extends WidgetCard {
     public QuickTilesWidget(Context c, LauncherDb.Favorite fav) {
         super(c, fav);
 
-        // 内容区横向分割：磁贴区(weight=1) + 独立编辑键列；编辑键不遮挡磁贴、不与其重叠
-        LinearLayout body = new LinearLayout(c);
-        body.setOrientation(LinearLayout.HORIZONTAL);
-        content.addView(body, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        // PRODUCT-8：编辑入口不再占用磁贴列；内容区 = 薄标题行（右侧小编辑钮）+ 4 磁贴 2×2 全宽网格。
+        LinearLayout outer = new LinearLayout(c);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        content.addView(outer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+
+        // 标题行：仅承载右侧低干扰编辑入口；不占磁贴格、不遮挡磁贴。
+        LinearLayout header = new LinearLayout(c);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        header.setPadding(Ui.px(12), Ui.px(2), Ui.px(6), 0);
+        header.addView(buildEditButton(c),
+                new LinearLayout.LayoutParams(Ui.px(EDIT_HIT_DP), Ui.px(EDIT_HIT_DP)));
+        outer.addView(header, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(HEADER_DP)));
 
         root = new LinearLayout(c);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(Ui.px(12), Ui.px(10), Ui.px(10), Ui.px(10));
-        body.addView(root, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f));
+        root.setPadding(Ui.px(10), Ui.px(2), Ui.px(10), Ui.px(10));
+        outer.addView(root, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
 
         visibleIds = loadVisible();
-        body.addView(buildEditButton(c),
-                new LinearLayout.LayoutParams(Ui.px(EDIT_HIT_DP), Ui.px(EDIT_HIT_DP)));
 
         showContent();
         render();
@@ -101,20 +132,29 @@ public class QuickTilesWidget extends WidgetCard {
 
     private View buildEditButton(Context c) {
         FrameLayout edit = new FrameLayout(c);
-        int sz = Ui.touch(EDIT_HIT_DP, 48);
-        edit.setMinimumWidth(sz);
-        edit.setMinimumHeight(sz);
-        edit.setPadding(Ui.px(8), Ui.px(8), Ui.px(8), Ui.px(8));
+        int hit = Ui.touch(EDIT_HIT_DP, 48); // 命中区 ≥48dp；见 {@link #EDIT_HIT_DP} 取舍说明
+        edit.setMinimumWidth(hit);
+        edit.setMinimumHeight(hit);
+        // 低干扰：无灰色块底、不与磁贴同尺寸；仅轻涟漪 + 缩放反馈，语义图标「铅笔」
         edit.setBackground(Design.ripple(
-                Design.roundRect(Theme.chipBgStrong(), Ui.px(18)), Ui.px(18), 0x33FFFFFF));
+                new android.graphics.drawable.ColorDrawable(0x00000000), Ui.px(24), 0x22FFFFFF));
         IconView iv = new IconView(c);
-        iv.icon(Icons.EDIT).stroke(1.8f).color(Theme.inkSecondary()).iconScale(0.46f);
+        editIcon = iv;
+        iv.icon(Icons.EDIT).stroke(1.8f).color(editing ? Theme.accent() : Theme.inkTertiary())
+                .iconScale(0.62f);
         edit.addView(iv, new FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                Ui.px(EDIT_ICON_DP), Ui.px(EDIT_ICON_DP), Gravity.CENTER));
         edit.setContentDescription("编辑组件：自定义显示的功能按钮");
         edit.setOnClickListener(v -> openEditDialog());
         Design.press(edit, 0.9f);
         return edit;
+    }
+
+    /** 桌面编辑态：铅笔着色为强调色；不破坏既有长按全局编辑（仍由 {@link WidgetCard} 处理）。 */
+    @Override public void setEditDrag(boolean editing, EditDragCallback cb) {
+        super.setEditDrag(editing, cb);
+        this.editing = editing;
+        if (editIcon != null) editIcon.color(editing ? Theme.accent() : Theme.inkTertiary());
     }
 
     /** 自定义要显示的功能按钮（勾选/取消 + 全部隐藏 + 恢复默认；保存后立即生效并持久化）。 */
@@ -335,11 +375,9 @@ public class QuickTilesWidget extends WidgetCard {
 
         root.addView(center, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1f));
-        // 让出已独立占位的编辑键列，空态图标不被遮挡
-        root.setPadding(Ui.px(12), Ui.px(10), Ui.px(10), Ui.px(10));
     }
 
-    /** 有按钮态：保持原有 2 列网格视觉，仅图标放大 + 间距微调；不溢出、不裁切。 */
+    /** 有按钮态：4 磁贴占满 2×2 完整网格；编辑入口已移到标题行，不占磁贴格；不溢出、不裁切。 */
     private void renderGrid(Context c, List<Tile> vis) {
         int n = vis.size();
         int cols = n == 1 ? 1 : 2;
@@ -378,10 +416,11 @@ public class QuickTilesWidget extends WidgetCard {
         FrameLayout cell = new FrameLayout(c);
         int masterIdx = masterIndex(tile.id);
 
+        // PRODUCT-8：磁贴内部改为「图标在上 + 名称在下」，名称占整格宽，单行不折行、不省略。
         LinearLayout inner = new LinearLayout(c);
-        inner.setOrientation(LinearLayout.HORIZONTAL);
-        inner.setGravity(Gravity.CENTER_VERTICAL);
-        inner.setPadding(Ui.px(10), 0, Ui.px(8), 0);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setGravity(Gravity.CENTER);
+        inner.setPadding(Ui.px(4), Ui.px(4), Ui.px(4), Ui.px(4));
         cell.addView(inner, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
@@ -391,12 +430,14 @@ public class QuickTilesWidget extends WidgetCard {
         inner.addView(iv, new LinearLayout.LayoutParams(iconPx, iconPx));
 
         TextView t = new TextView(c);
-        Design.label(t, 16f, Theme.inkSecondary());
-        t.setMaxLines(1);
-        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setPadding(Ui.px(6), 0, 0, 0);
-        // weight=1 + END ellipsize：标签不溢出磁贴、不被裁切
-        inner.addView(t, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        Design.label(t, TILE_LABEL_SP, Theme.inkSecondary());
+        t.setMaxLines(1);                                   // 不折行
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END); // 极端文案兜底，不撑破磁贴；常态不触发
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, Ui.px(2), 0, 0);
+        inner.addView(t, new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         boolean on = isOn(tile, masterIdx);
         cell.setBackground(Design.ripple(Design.roundRect(
@@ -404,11 +445,8 @@ public class QuickTilesWidget extends WidgetCard {
                 Ui.px(14), 0x22FFFFFF));
         iv.color(on ? Theme.accent() : Theme.inkSecondary());
         t.setTextColor(on ? Theme.accent() : Theme.inkSecondary());
-        if ("seat_heat_d".equals(tile.id) && DataHub.get().hvac.seatHeatDriver > 0) {
-            t.setText("座椅加热 " + DataHub.get().hvac.seatHeatDriver);
-        } else {
-            t.setText(tile.label);
-        }
+        // 名称恒定，开启态由强调色体现；不再追加后缀，保证「座椅加热」不折行不省略（PRODUCT-8）
+        t.setText(tile.label);
         // 车机触控友好：整磁贴可点（磁贴尺寸随网格拉伸，不溢出）
         cell.setMinimumWidth(Ui.px(72));
         cell.setMinimumHeight(Ui.px(72));
