@@ -136,6 +136,8 @@ public class QuickTilesWidget extends WidgetCard {
     /** 编辑铅笔视图（TouchDelegate 目标）。 */
     private View editView;
     private IconView editIcon;
+    /** 眉标（主题切换时需要单独重着色：标题带只在构造时创建，不随 render() 重建）。 */
+    private TextView eyebrow;
     private boolean editing;
     private List<String> visibleIds;
 
@@ -156,7 +158,7 @@ public class QuickTilesWidget extends WidgetCard {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(0, 0, 0, 0);
 
-        TextView eyebrow = new TextView(c);
+        eyebrow = new TextView(c);
         eyebrow.setText("快捷控制");
         // 对比度修正：12sp inkSecondary 在深色卡片上实测偏灰，提到 ink（深 #F3F6FB / 浅 #0C1320）
         Design.label(eyebrow, 13f, Theme.ink());
@@ -769,5 +771,10 @@ public class QuickTilesWidget extends WidgetCard {
 
     @Override protected void onWidgetEvent(int id, Object data) { render(); }
 
-    @Override public void onThemeChanged() { render(); }
+    @Override public void onThemeChanged() {
+        // D3：标题带不在 render() 里重建，切主题时必须同步重着色，否则浅色下白字白底（≈1:1）
+        if (eyebrow != null) eyebrow.setTextColor(Theme.ink());
+        if (editIcon != null) editIcon.color(editing ? Theme.accent() : Theme.ink());
+        render();
+    }
 }
