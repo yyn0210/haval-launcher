@@ -131,14 +131,21 @@ public class QuickTilesWidget extends WidgetCard {
     private static final String PREFS_PREFIX = "quick_tiles.visible.";
 
     private final LinearLayout root;
+    /** 卡片内容根（TouchDelegate 挂在这里，坐标=卡片坐标）。 */
+    private final LinearLayout outer;
+    /** 编辑铅笔视图（TouchDelegate 目标）。 */
+    private View editView;
     private IconView editIcon;
     private boolean editing;
     private List<String> visibleIds;
 
+    /** 铅笔扩展热区宽度（视觉仍 40，热区 72；向标题带左侧/上方扩，不压磁贴）。 */
+    private static final float EDIT_HIT_EXPANDED = 72f;
+
     public QuickTilesWidget(Context c, LauncherDb.Favorite fav) {
         super(c, fav);
 
-        LinearLayout outer = new LinearLayout(c);
+        outer = new LinearLayout(c);
         outer.setOrientation(LinearLayout.VERTICAL);
         outer.setPadding(Ui.px(OUTER_L), Ui.px(OUTER_T), Ui.px(OUTER_R), Ui.px(OUTER_B));
         content.addView(outer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -151,8 +158,9 @@ public class QuickTilesWidget extends WidgetCard {
 
         TextView eyebrow = new TextView(c);
         eyebrow.setText("快捷控制");
-        Design.label(eyebrow, 12f, Theme.inkSecondary());
-        eyebrow.setLetterSpacing(0.08f);
+        // 对比度修正：12sp inkSecondary 在深色卡片上实测偏灰，提到 ink（深 #F3F6FB / 浅 #0C1320）
+        Design.label(eyebrow, 13f, Theme.ink());
+        eyebrow.setLetterSpacing(0.06f);
         eyebrow.setSingleLine(true);
         header.addView(eyebrow, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
 
@@ -185,22 +193,46 @@ public class QuickTilesWidget extends WidgetCard {
         // 低干扰：无灰底，仅轻涟漪 + 缩放；图标 18dp 次级色，桌面编辑态转强调色。
         edit.setBackground(Design.ripple(new ColorDrawable(0x00000000), Ui.px(20), 0x22FFFFFF));
         editIcon = new IconView(c);
-        editIcon.icon(Icons.EDIT).stroke(1.9f)
-                .color(editing ? Theme.accent() : Theme.inkSecondary())
+        // 对比度修正：inkSecondary 细线在深色下实测仅 ~2.6:1，提到 ink（>10:1）
+        editIcon.icon(Icons.EDIT).stroke(2.0f)
+                .color(editing ? Theme.accent() : Theme.ink())
                 .iconScale(0.72f);
         edit.addView(editIcon, new FrameLayout.LayoutParams(
                 Ui.px(EDIT_ICON_DP), Ui.px(EDIT_ICON_DP), Gravity.CENTER));
         edit.setContentDescription("自定义快捷开关：选择要显示的功能按钮");
         edit.setOnClickListener(v -> openEditDialog());
         Design.press(edit, 0.9f);
+        editView = edit;
         return edit;
+    }
+
+    /**
+     * 铅笔命中区扩展（不改变视觉 40×40，不改磁贴 129×50）：
+     * TouchDelegate 挂在内容根上，rect 以卡片左上为原点，向标题带左侧 + 卡片顶部扩到
+     * 72×53（底边停在面板上沿 53px，绝不进入磁贴），即视觉右侧 40×40 之外再多 32×13 的
+     * 左侧/上方空间；点击落在扩展区也能打开编辑对话框。
+     */
+    @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        installEditTouchDelegate(w);
+    }
+
+    private void installEditTouchDelegate(int cardW) {
+        if (editView == null || cardW <= 0) return;
+        int right = cardW - Ui.px(OUTER_R);
+        int left = Math.max(0, right - Ui.px(EDIT_HIT_EXPANDED));
+        int top = 0;
+        // 面板上沿 = 顶边距 + 标题带 + 间隔 + 面板内边距(3)；回到面板上沿为止，不进磁贴
+        int bottom = Ui.px(OUTER_T + HEADER_H + HEADER_GAP + 3f);
+        outer.setTouchDelegate(new android.view.TouchDelegate(
+                new android.graphics.Rect(left, top, right, bottom), editView));
     }
 
     /** 桌面编辑态：铅笔着色强调色，与全局编辑语义一致（不破坏长按全局编辑）。 */
     @Override public void setEditDrag(boolean editing, EditDragCallback cb) {
         super.setEditDrag(editing, cb);
         this.editing = editing;
-        if (editIcon != null) editIcon.color(editing ? Theme.accent() : Theme.inkSecondary());
+        if (editIcon != null) editIcon.color(editing ? Theme.accent() : Theme.ink());
     }
 
     // ---------------- 编辑对话框 ----------------
@@ -231,12 +263,25 @@ public class QuickTilesWidget extends WidgetCard {
 
         ScrollView scroll = new ScrollView(c);
         scroll.setVerticalScrollBarEnabled(true);
+        // 常显滚动条（不淡出）+ 滚动暗示：10 项在 620 高的对话框里必然要滚
+        scroll.setScrollbarFadingEnabled(false);
         scroll.setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
         LinearLayout list = new LinearLayout(c);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list, new LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         box.addView(scroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 滚动暗示：未滚到底时显示一条「共 10 项 · 向下滑动查看其余」的底部小条，滚到底自动隐藏
+        final TextView moreHint = new TextView(c);
+        Design.label(moreHint, 12f, Theme.inkSecondary());
+        moreHint.setGravity(Gravity.CENTER);
+        moreHint.setPadding(Ui.px(8), Ui.px(4), Ui.px(8), Ui.px(4));
+        moreHint.setBackground(Design.roundRect(Theme.surfaceTop(Theme.LEVEL_PANEL), Ui.px(10)));
+        LinearLayout.LayoutParams mhlp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        mhlp.topMargin = Ui.px(6);
+        box.addView(moreHint, mhlp);
 
         String currentGroup = null;
         for (int i = 0; i < ALL_TILES.length; i++) {
@@ -314,6 +359,14 @@ public class QuickTilesWidget extends WidgetCard {
             }
         }
         updateSub(sub, state);
+
+        final Runnable refreshMore = () -> {
+            boolean below = scroll.canScrollVertically(1);
+            moreHint.setVisibility(below ? View.VISIBLE : View.GONE);
+            moreHint.setText("共 " + ALL_TILES.length + " 项 · 向下滑动查看其余");
+        };
+        scroll.setOnScrollChangeListener((v, sx, sy, osx, osy) -> refreshMore.run());
+        scroll.post(refreshMore);
 
         // ---- 底部操作区：全部隐藏 / 恢复默认 / 取消 / 保存 ----
         LinearLayout actions = new LinearLayout(c);
