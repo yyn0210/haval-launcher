@@ -17,8 +17,6 @@ public final class VoiceConfig {
     public static final String DEFAULT_BASE = "https://api.siliconflow.cn/v1";
     /** 契约 v1.0：L1 整句识别走 XingChenASR-V3.2-Ultra（非流式 /audio/transcriptions）。 */
     public static final String DEFAULT_ASR_MODEL = "XingChenAGI/XingChenASR-V3.2-Ultra";
-    /** 旧默认模型：仅用于一次性迁移，避免老装机升级后仍停在 SenseVoice。 */
-    private static final String LEGACY_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall";
     public static final String DEFAULT_LLM_MODEL = "Qwen/Qwen2.5-7B-Instruct";
 
     /** 语义 JSON 组装模式：both=slots 嵌套 + 顶层平铺（默认，兼容两种解析实现）。 */
@@ -57,16 +55,11 @@ public final class VoiceConfig {
     // ---------------- 后端 ----------------
     public String asrBase() { return clean(sp.getString("asr_base", DEFAULT_BASE)); }
     public String llmBase() { return clean(sp.getString("llm_base", DEFAULT_BASE)); }
-    public String asrModel() {
-        String v = clean(sp.getString("asr_model", DEFAULT_ASR_MODEL));
-        // 一次性迁移：只有仍停在旧默认值时才改写；用户显式选过的模型不动（迁移标记置位后不再改写）
-        if (LEGACY_ASR_MODEL.equals(v) && !sp.getBoolean("asr_model_migrated_v3_2", false)) {
-            sp.edit().putString("asr_model", DEFAULT_ASR_MODEL)
-                    .putBoolean("asr_model_migrated_v3_2", true).apply();
-            return DEFAULT_ASR_MODEL;
-        }
-        return v;
-    }
+    /**
+     * 识别模型只读不迁移：未设置过（SP 里没有 asr_model）时直接用新默认值；
+     * 用户显式选过的值原样保留。旧模型提示见 {@link #legacyAsrModelInUse()}。
+     */
+    public String asrModel() { return clean(sp.getString("asr_model", DEFAULT_ASR_MODEL)); }
     public String llmModel() { return clean(sp.getString("llm_model", DEFAULT_LLM_MODEL)); }
     public String key() { return sp.getString("api_key", ""); }
 
@@ -81,6 +74,22 @@ public final class VoiceConfig {
     /** 识别链路是否具备最小配置（base + model + key），缺失时本地直接给出可读提示。 */
     public boolean asrConfigured() {
         return hasKey() && !asrBase().isEmpty() && !asrModel().isEmpty();
+    }
+
+    // ---------------- 旧识别模型提示 ----------------
+    /** 仍在使用旧版 SenseVoice（老装机显式选择过，或早期配置残留）。 */
+    public boolean legacyAsrModelInUse() {
+        String m = asrModel();
+        return m.toLowerCase(java.util.Locale.US).contains("sensevoice");
+    }
+
+    /** 用户是否已经点过"不再提示"。 */
+    public boolean asrModelNoticeDismissed() {
+        return sp.getBoolean("asr_model_notice_dismissed", false);
+    }
+
+    public void dismissAsrModelNotice() {
+        sp.edit().putBoolean("asr_model_notice_dismissed", true).apply();
     }
 
     /** 界面显示用：sk-****abcd，永不回显完整 key。 */

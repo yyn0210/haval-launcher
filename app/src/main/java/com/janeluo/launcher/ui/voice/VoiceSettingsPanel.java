@@ -102,8 +102,24 @@ public final class VoiceSettingsPanel extends ScrollView {
         }));
         valueRow(backend, "识别模型", cfg.asrModel(), v -> input("识别模型", cfg.asrModel(), text -> {
             cfg.setAsrModel(text);
-            render();
+            build(); // 模型变化可能让「旧识别模型」提示出现/消失，重建行
         }));
+        if (cfg.legacyAsrModelInUse() && !cfg.asrModelNoticeDismissed()) {
+            // 非阻断提示：只是一行，点开才有动作；「不再提示」后永久隐藏
+            SettingsRows.action(ctx, backend, "旧识别模型",
+                    "检测到仍在使用 SenseVoice，建议切换（不影响当前使用）",
+                    "去切换", v -> GlassDialog.menu(ctx, "旧识别模型",
+                            new String[]{"切换到 XingChenASR-V3.2-Ultra", "不再提示"}, -1, which -> {
+                                if (which == 0) {
+                                    cfg.setAsrModel(VoiceConfig.DEFAULT_ASR_MODEL);
+                                    VoiceProbe.log("设置", "识别模型切换到 " + VoiceConfig.DEFAULT_ASR_MODEL);
+                                } else {
+                                    cfg.dismissAsrModelNotice();
+                                    VoiceProbe.log("设置", "旧识别模型提示已关闭");
+                                }
+                                build();
+                            }));
+        }
         valueRow(backend, "对话端点", cfg.llmBase(), v -> input("对话端点 baseUrl", cfg.llmBase(), text -> {
             cfg.setLlmBase(text);
             render();
