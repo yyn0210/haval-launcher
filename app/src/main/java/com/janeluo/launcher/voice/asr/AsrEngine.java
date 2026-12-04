@@ -4,7 +4,17 @@ package com.janeluo.launcher.voice.asr;
 public interface AsrEngine {
     interface Callback {
         void onResult(String text);
+
+        /**
+         * 兜底回调：旧实现只关心字符串时仍然可用。
+         * 新实现（{@link CloudAsrEngine}）优先走 {@link #onFailure(AsrFailure)}。
+         */
         void onError(String message);
+
+        /** 结构化失败：错误码 → 车机提示的映射由调用方按 kind 决定。 */
+        default void onFailure(AsrFailure failure) {
+            onError(failure == null ? "识别失败" : failure.userMessage());
+        }
     }
 
     /** 引擎名（诊断用）。 */

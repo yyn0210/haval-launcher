@@ -11,7 +11,9 @@ import com.janeluo.launcher.data.EventCenter;
 import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.ui.HomeActivity;
+import com.janeluo.launcher.voice.asr.AsrCircuitBreaker;
 import com.janeluo.launcher.voice.asr.AsrEngine;
+import com.janeluo.launcher.voice.asr.AsrFailure;
 import com.janeluo.launcher.voice.asr.CloudAsrEngine;
 import com.janeluo.launcher.voice.asr.MockAsrEngine;
 import com.janeluo.launcher.voice.asr.MockRealtimeAsrEngine;
@@ -102,6 +104,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private long streamSeq;
     /** 本轮是否已经把流式文本喂给 TTS（决定 finishTurn 是否要重置重播）。 */
     private volatile boolean ttsStreamed;
+    /** 云端 ASR 熔断器：连续网络类失败后跳过云端，避免每轮都等满 2.5s。 */
+    private final AsrCircuitBreaker asrBreaker = new AsrCircuitBreaker();
+    /** 流式字幕失败时保留的 partial，用于本地快表降级接管车控指令。 */
+    private volatile String degradedPartial = "";
 
     // ---------------- 连续对话（Spec §9 / A16） ----------------
     /** 追加聆听窗口：播报结束后保留 10s，期间说话直接进入同一会话。 */
@@ -249,6 +255,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (!started) return;
         started = false;
         cancelStreaming();
+        cloudAsr.cancel();
         if (hardKeyProbe != null) hardKeyProbe.stop();
         if (stockWake != null) stockWake.stop();
         if (stockSource != null) stockSource.stop();
@@ -506,6 +513,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         cancelOnFinish = false;
         textOverride = false;
         ttsStreamed = false;
+        degradedPartial = "";
         followUpCount = 0;
         followUpWindow = false;
         followUpEligible = false;
@@ -545,6 +553,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             state.partialText = "";
             state.followUp = followUp;
             state.followUpMs = followUp ? FOLLOW_UP_MS : 0L;
+            degradedPartial = "";
             StreamTurn t = openStreaming();
             // 流式首字到达前也先给「识别中」占位；首个 partial 到达时清除
             state.hint = "识别中…";
@@ -584,7 +593,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         setStage(VoiceState.THINKING);
         mockAsr.recognize(null, new AsrEngine.Callback() {
             @Override public void onResult(String text) { handleText(text.trim()); }
-            @Override public void onError(String message) { asrFallback(message); }
+            @Override public void onError(String message) {
+                asrFallback(AsrFailure.of(AsrFailure.Kind.NETWORK, message));
+            }
         });
     }
 
@@ -715,8 +726,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
         try { t.engine.cancel(); } catch (Throwable ignored) {}
         recorder.setPcmStreaming(false);
         state.partialText = "";
+        // 流式失败但已经出了 partial：留给整句失败时的本地降级（快表接管车控）
+        synchronized (t.partial) { degradedPartial = t.partial.toString().trim(); }
         VoiceProbe.log("实时识别", "来源=batch reason=" + (t.fallbackReason == null || t.fallbackReason.isEmpty()
-                ? "unavailable" : t.fallbackReason));
+                ? "unavailable" : t.fallbackReason)
+                + (degradedPartial.isEmpty() ? "" : " partial=" + degradedPartial.length() + "字"));
         Runnable f = t.fallback;
         if (f != null) f.run();
         else endSession();
@@ -808,8 +822,22 @@ public final class VoiceAssistant implements WakeManager.Listener {
         setStage(VoiceState.THINKING);
         final AsrEngine engine = cfg.demo() ? mockAsr : cloudAsr;
         VoiceProbe.log("会话", "识别引擎=" + engine.name() + " 时长=" + durationMs + "ms");
+        if (!cfg.demo()) {
+            if (!cfg.asrConfigured()) {
+                asrFallback(AsrFailure.of(AsrFailure.Kind.UNCONFIGURED));
+                return;
+            }
+            if (asrBreaker.isOpen()) {
+                VoiceProbe.log("ASR", "熔断中（连续 " + asrBreaker.consecutiveFailures()
+                        + " 次网络类失败），跳过云端，走本地降级");
+                asrFallback(AsrFailure.of(AsrFailure.Kind.NETWORK, "circuit-open"));
+                return;
+            }
+        }
+        final long sid = sessionId;
         engine.recognize(wav, new AsrEngine.Callback() {
             @Override public void onResult(String text) {
+                if (sid != sessionId) return;
                 if (text == null || text.trim().isEmpty()) {
                     if (asrRetry == 0) {
                         asrRetry++;
@@ -819,18 +847,36 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     }
                     return;
                 }
+                asrBreaker.onSuccess();
                 handleText(text.trim());
             }
 
             @Override public void onError(String message) {
-                VoiceProbe.log("ASR", "失败: " + message);
-                asrFallback(message);
+                if (sid != sessionId) return;
+                VoiceProbe.log("ASR", "失败(无分类): " + message);
+                asrFallback(AsrFailure.of(AsrFailure.Kind.NETWORK, message));
+            }
+
+            @Override public void onFailure(AsrFailure f) {
+                if (sid != sessionId || f == null) return;
+                if (f.kind() == AsrFailure.Kind.CANCELLED) return;
+                VoiceProbe.log("ASR", "失败 " + f + " -> 提示: " + f.userMessage());
+                asrFallback(f);
             }
         });
     }
 
-    /** 识别不可用：演示模式直接给预设回答，否则如实说明。 */
-    private void asrFallback(String reason) {
+    /**
+     * 识别失败后的降级阶梯（契约 §7）：
+     *  1) 有流式 partial → 本地快表先接管车控指令；
+     *  2) 演示模式 → 预设回答；
+     *  3) 配置类错误 → 对症提示（不重试、不刷屏）；
+     *  4) 网络/服务类 → 按错误码映射的车机提示，熔断器已开始计时。
+     */
+    private void asrFallback(final AsrFailure failure) {
+        final AsrFailure f = failure == null
+                ? AsrFailure.of(AsrFailure.Kind.SERVER, "unknown") : failure;
+
         if (cfg.demo()) {
             String preset = MockAsrEngine.preset();
             if (!preset.isEmpty()) {
@@ -838,12 +884,69 @@ public final class VoiceAssistant implements WakeManager.Listener {
                 return;
             }
         }
-        String hint = reason == null || reason.isEmpty() ? "识别失败" : reason;
-        if (hint.contains("未配置")) {
-            sayError("还没配置识别服务，可以在设置里填写接口和密钥，或打开演示模式");
-        } else {
-            sayError("网络或识别服务不稳定，再说一次试试");
+
+        boolean opened = asrBreaker.onFailure(f);
+        if (opened) {
+            VoiceProbe.log("ASR", "熔断打开：连续 " + asrBreaker.consecutiveFailures()
+                    + " 次失败，60s 内不再请求云端");
         }
+
+        final String partial = degradedPartial;
+        degradedPartial = "";
+        if (!partial.isEmpty()) {
+            worker.execute(() -> {
+                String fast = null;
+                try {
+                    fast = fastPath.handle(partial);
+                } catch (Throwable t) {
+                    VoiceProbe.log("ASR", "降级快表异常: " + t);
+                }
+                if (fast != null) {
+                    VoiceProbe.log("ASR", "降级=本地快表 接管: " + partial);
+                    lastUserText = partial;
+                    state.userText = partial;
+                    state.hint = "";
+                    finishTurn(partial, fast);
+                } else {
+                    main.post(() -> showAsrError(f));
+                }
+            });
+            return;
+        }
+        showAsrError(f);
+    }
+
+    /** 错误态展示：按 kind 给出可读原因；网络类额外告知原车语音仍可用。 */
+    private void showAsrError(AsrFailure f) {
+        switch (f.kind()) {
+            case UNCONFIGURED:
+                sayError("还没配置识别服务，可以在设置里填写接口和密钥，或打开演示模式");
+                return;
+            case AUTH:
+                sayError("语音服务未配置，请在设置里检查密钥");
+                return;
+            case NETWORK:
+                sayError(cfg.asrConfigured() ? "当前没有网络，请用原车语音" : "识别服务未配置");
+                return;
+            case EMPTY:
+            case TOO_SHORT:
+                if (asrRetry == 0) {
+                    asrRetry++;
+                    say("没听清，请再说一遍", true, VoiceAssistant.this::startListening);
+                    return;
+                }
+                sayError("没听清，再说一次");
+                return;
+            default:
+                putHintAndRetry(f);
+        }
+    }
+
+    private void putHintAndRetry(AsrFailure f) {
+        String msg = f.userMessage();
+        if (msg == null || msg.isEmpty()) msg = "刚才没听清";
+        VoiceProbe.log("ASR", "错误提示: " + msg + " / " + f.kind());
+        sayError(msg);
     }
 
     /** 文本 → 快表 → （必要时）LLM。 */

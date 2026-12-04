@@ -6,7 +6,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 极简 HTTP 工具：只用 HttpURLConnection（零三方依赖），覆盖两种调用形态。
@@ -22,12 +26,38 @@ public final class HttpLite {
         boolean onLine(String line);
     }
 
-    public static String postMultipart(String url, Map<String, String> headers,
-                                       String boundary, String[] fieldNames, String[] fieldValues,
-                                       String fileField, String fileName, String fileContentType,
-                                       byte[] fileData, int connectTimeoutMs, int readTimeoutMs)
+    /** 不抛 4xx/5xx 的原始响应：状态码、正文与响应头，供上层做错误码分类。 */
+    public static final class Result {
+        public final int code;
+        public final String body;
+        private final Map<String, String> headers;
+
+        Result(int code, String body, Map<String, String> headers) {
+            this.code = code;
+            this.body = body == null ? "" : body;
+            this.headers = headers;
+        }
+
+        /** 头名不区分大小写；不存在返回空串。 */
+        public String header(String name) {
+            if (name == null) return "";
+            String v = headers.get(name.toLowerCase(Locale.US));
+            return v == null ? "" : v;
+        }
+    }
+
+    /**
+     * multipart 上传原始响应：4xx/5xx 不抛异常（由调用方分类），
+     * 通过 {@code live} 暴露在途连接，便于其它线程 {@code disconnect()} 取消（单飞）。
+     */
+    public static Result postMultipartRaw(String url, Map<String, String> headers,
+                                          String boundary, String[] fieldNames, String[] fieldValues,
+                                          String fileField, String fileName, String fileContentType,
+                                          byte[] fileData, int connectTimeoutMs, int readTimeoutMs,
+                                          AtomicReference<HttpURLConnection> live)
             throws IOException {
         HttpURLConnection conn = open(url, "POST", headers, connectTimeoutMs, readTimeoutMs);
+        if (live != null) live.set(conn);
         try {
             conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
             conn.setDoOutput(true);
@@ -52,11 +82,24 @@ public final class HttpLite {
             }
             int code = conn.getResponseCode();
             String text = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-            if (code >= 400) throw new IOException("HTTP " + code + ": " + trim(text));
-            return text;
+            Map<String, String> respHeaders = collectHeaders(conn);
+            return new Result(code, text, respHeaders);
         } finally {
+            if (live != null) live.compareAndSet(conn, null);
             conn.disconnect();
         }
+    }
+
+    public static String postMultipart(String url, Map<String, String> headers,
+                                       String boundary, String[] fieldNames, String[] fieldValues,
+                                       String fileField, String fileName, String fileContentType,
+                                       byte[] fileData, int connectTimeoutMs, int readTimeoutMs)
+            throws IOException {
+        Result r = postMultipartRaw(url, headers, boundary, fieldNames, fieldValues,
+                fileField, fileName, fileContentType, fileData,
+                connectTimeoutMs, readTimeoutMs, null);
+        if (r.code >= 400) throw new IOException("HTTP " + r.code + ": " + trim(r.body));
+        return r.body;
     }
 
     public static String postJson(String url, Map<String, String> headers, String json,
@@ -142,6 +185,18 @@ public final class HttpLite {
         int n;
         while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
         return new String(bos.toByteArray(), "UTF-8");
+    }
+
+    /** 响应头 → 小写名 → 首个值（只保留诊断需要的 header）。 */
+    private static Map<String, String> collectHeaders(HttpURLConnection conn) {
+        Map<String, String> out = new TreeMap<>();
+        try {
+            for (Map.Entry<String, List<String>> e : conn.getHeaderFields().entrySet()) {
+                if (e.getKey() == null || e.getValue() == null || e.getValue().isEmpty()) continue;
+                out.put(e.getKey().toLowerCase(Locale.US), e.getValue().get(0));
+            }
+        } catch (Throwable ignored) { }
+        return out;
     }
 
     private static String trim(String s) {
