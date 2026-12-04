@@ -17,6 +17,8 @@ public final class VoiceConfig {
     public static final String DEFAULT_BASE = "https://api.siliconflow.cn/v1";
     /** 契约 v1.0：L1 整句识别走 XingChenASR-V3.2-Ultra（非流式 /audio/transcriptions）。 */
     public static final String DEFAULT_ASR_MODEL = "XingChenAGI/XingChenASR-V3.2-Ultra";
+    /** 旧默认模型：仅用于一次性迁移，避免老装机升级后仍停在 SenseVoice。 */
+    private static final String LEGACY_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall";
     public static final String DEFAULT_LLM_MODEL = "Qwen/Qwen2.5-7B-Instruct";
 
     /** 语义 JSON 组装模式：both=slots 嵌套 + 顶层平铺（默认，兼容两种解析实现）。 */
@@ -55,7 +57,16 @@ public final class VoiceConfig {
     // ---------------- 后端 ----------------
     public String asrBase() { return clean(sp.getString("asr_base", DEFAULT_BASE)); }
     public String llmBase() { return clean(sp.getString("llm_base", DEFAULT_BASE)); }
-    public String asrModel() { return clean(sp.getString("asr_model", DEFAULT_ASR_MODEL)); }
+    public String asrModel() {
+        String v = clean(sp.getString("asr_model", DEFAULT_ASR_MODEL));
+        // 一次性迁移：只有仍停在旧默认值时才改写；用户显式选过的模型不动（迁移标记置位后不再改写）
+        if (LEGACY_ASR_MODEL.equals(v) && !sp.getBoolean("asr_model_migrated_v3_2", false)) {
+            sp.edit().putString("asr_model", DEFAULT_ASR_MODEL)
+                    .putBoolean("asr_model_migrated_v3_2", true).apply();
+            return DEFAULT_ASR_MODEL;
+        }
+        return v;
+    }
     public String llmModel() { return clean(sp.getString("llm_model", DEFAULT_LLM_MODEL)); }
     public String key() { return sp.getString("api_key", ""); }
 
