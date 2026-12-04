@@ -8,6 +8,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
@@ -29,14 +30,14 @@ public final class VoiceChips extends LinearLayout {
         for (int i = 0; i < items.length; i++) {
             TextView chip = new TextView(c);
             chip.setText(items[i]);
-            Design.body(chip, 18f, VoicePalette.chipText());
+            Design.body(chip, VoiceTokens.T_LABEL, Theme.voiceTextPrimary());
             chip.setGravity(Gravity.CENTER);
             chip.setSingleLine(true);
-            chip.setPadding(Ui.px(16), 0, Ui.px(16), 0);
+            chip.setPadding(Ui.px(24), 0, Ui.px(24), 0);
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(VoicePalette.chipBg());
-            bg.setCornerRadius(Ui.px(22));
-            bg.setStroke(VoicePalette.stroke(), VoicePalette.chipStroke());
+            bg.setColor(Theme.isDark() ? 0x1AFFFFFF : 0x0D000000);
+            bg.setCornerRadius(Ui.px(VoiceTokens.CHIP_RADIUS));
+            bg.setStroke(Math.max(1, Ui.px(1)), Theme.voiceCardBorder());
             chip.setBackground(bg);
             chip.setClickable(true);
             final int index = i;
@@ -46,8 +47,8 @@ public final class VoiceChips extends LinearLayout {
                 l.onChip(items[index]);
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LayoutParams.WRAP_CONTENT, Ui.px(40));
-            if (i > 0) lp.leftMargin = Ui.px(8);
+                    LayoutParams.WRAP_CONTENT, Ui.px(VoiceTokens.CHIP_H));
+            if (i > 0) lp.leftMargin = Ui.px(VoiceTokens.CHIP_GAP);
             addView(chip, lp);
         }
     }

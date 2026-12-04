@@ -20,6 +20,7 @@ import com.janeluo.launcher.util.Ui;
 public final class VoiceIconButton extends View {
     public static final int CLOSE = 1;
     public static final int SPINNER = 2;
+    public static final int EXPAND = 3;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arc = new RectF();
@@ -34,6 +35,9 @@ public final class VoiceIconButton extends View {
         setMinimumWidth(sizePx);
         setMinimumHeight(sizePx);
         if (type == CLOSE) {
+            setClickable(true);
+            setBackground(null);
+        } else if (type == EXPAND) {
             setClickable(true);
             setBackground(null);
         }
@@ -61,6 +65,17 @@ public final class VoiceIconButton extends View {
             paint.setColor(dark ? 0xD9FFFFFF : 0x99000000);
             c.drawLine(8.5f, 8.5f, 15.5f, 15.5f, paint);
             c.drawLine(15.5f, 8.5f, 8.5f, 15.5f, paint);
+        } else if (type == EXPAND) {
+            // 展开：右上/左下两个外扩箭头
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.7f);
+            paint.setColor(com.janeluo.launcher.util.Theme.isDark() ? 0xD9FFFFFF : 0x99000000);
+            c.drawLine(14f, 10f, 19f, 5f, paint);
+            c.drawLine(15f, 5f, 19f, 5f, paint);
+            c.drawLine(19f, 5f, 19f, 9f, paint);
+            c.drawLine(10f, 14f, 5f, 19f, paint);
+            c.drawLine(5f, 15f, 5f, 19f, paint);
+            c.drawLine(5f, 19f, 9f, 19f, paint);
         } else {
             float t = (SystemClock.elapsedRealtime() - startMs) / 1000f;
             paint.setStyle(Paint.Style.STROKE);

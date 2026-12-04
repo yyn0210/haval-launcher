@@ -360,6 +360,28 @@ public final class VoiceAssistant implements WakeManager.Listener {
     // ---------------- 对外状态 ----------------
     public VoiceState state() { return state; }
 
+    /**
+     * 形态切换（设计基线 §6）：卡片右上角「展开」、全屏「收起」/BACK
+     * 都走这里，UI 只读 {@link VoiceState#form}。语音指令触发待 ASR/意图链路确认后再接。
+     */
+    public void requestForm(int f) {
+        int next = f == VoiceState.FORM_FULL || f == VoiceState.FORM_CAPSULE
+                || f == VoiceState.FORM_CARD ? f : VoiceState.FORM_CARD;
+        if (state.form == next) return;
+        state.form = next;
+        pushState();
+        VoiceProbe.log("会话", "形态切换 -> " + next);
+    }
+
+    /** 结构化结果字段重置：技能层未返回时结果卡不显示，避免上一轮的卡残留。 */
+    private void clearResult() {
+        state.intentLabel = "";
+        state.resultTitle = "";
+        state.resultSub = "";
+        state.resultIcon = "";
+        state.undoLabel = "";
+    }
+
     public int stage() { return stage; }
 
     public String stageName() { return VoiceState.stageName(stage); }
@@ -456,6 +478,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.followUp = false;
         state.followUpMs = 0L;
         state.capsuleHold = false;
+        state.errorKind = VoiceState.ERR_NONE;
         main.removeCallbacks(followUpTick);
         main.removeCallbacks(capsuleHoldEnd);
         main.removeCallbacks(hideRunnable);
@@ -481,6 +504,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(hideRunnable);
         main.removeCallbacks(followUpTick);
         state.hint = "";
+        state.errorKind = VoiceState.ERR_NONE;
+        clearResult();
+        state.form = VoiceState.FORM_CARD;
         sessionId++;
         state.sessionId = sessionId;
         followUpCount = 0;
@@ -512,6 +538,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.followUp = false;
         state.followUpMs = 0L;
         state.streaming = false;
+        state.form = VoiceState.FORM_CARD;
+        state.errorKind = VoiceState.ERR_NONE;
+        clearResult();
         asrRetry = 0;
         cancelOnFinish = false;
         textOverride = false;
@@ -969,6 +998,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.hint = "";
         state.partialText = "";
         state.capsuleHold = false;
+        state.errorKind = VoiceState.ERR_NONE;
+        clearResult();
         main.removeCallbacks(capsuleHoldEnd);
         pushState();
         VoiceProbe.log("理解", LogPrivacy.textHint("用户", text));
@@ -1349,6 +1380,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.streaming = false;
         state.partialText = "";
         state.answerText = text;
+        state.errorKind = VoiceState.ERR_NONE;
+        clearResult();
         pushState();
         VoiceProbe.log("会话", "提示 " + LogPrivacy.textHint("text", text));
         if (!cfg.ttsEnabled()) {
@@ -1393,6 +1426,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(capsuleHoldEnd);
         cancelStreaming();
         state.hint = msg;
+        state.errorKind = classifyError(msg);
+        clearResult();
         setStage(VoiceState.ERROR);
         pushState();
         VoiceProbe.log("会话", "错误态: " + msg);
@@ -1412,6 +1447,16 @@ public final class VoiceAssistant implements WakeManager.Listener {
         });
         tts.feed(msg);
         tts.finish(msg);
+    }
+
+    /** 错误四分类（设计基线 §7.5）：文案 → kind，供 VoiceErrorBlock 选择恢复路径。 */
+    private static int classifyError(String msg) {
+        if (msg == null) return VoiceState.ERR_SERVICE;
+        if (msg.contains("权限") || msg.contains("授权")) return VoiceState.ERR_PERM;
+        if (msg.contains("网络") || msg.contains("连接") || msg.contains("超时")
+                || msg.contains("离线") || msg.contains("DNS")) return VoiceState.ERR_NET;
+        if (msg.contains("没听清") || msg.contains("识别")) return VoiceState.ERR_ASR;
+        return VoiceState.ERR_SERVICE;
     }
 
     /** 错误态 15s 无人处理则收起，避免一直占着屏幕。 */

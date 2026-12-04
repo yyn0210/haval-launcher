@@ -46,6 +46,11 @@ public final class Design {
     // ---------- 动效（克制：按下/状态/浮层三档） ----------
     public static final int DUR_FAST = 100, DUR_BASE = 160, DUR_SLOW = 220;
 
+    // ---------- 语音助手重设计令牌（2026-12-05 §5.4） ----------
+    // 新令牌与全局 DUR_* 分开命名：语音浮层要按设计基线取值，又不能让桌面其他组件跟着变。
+    public static final int DUR_INSTANT = 80, DUR_V_FAST = 120, DUR_V_BASE = 180,
+            DUR_V_SLOW = 260, DUR_ENTER = 320;
+
     private static Typeface sLight, sRegular, sMedium, sBold;
 
     public static Typeface light() {
@@ -180,6 +185,21 @@ public final class Design {
     public static android.view.animation.Interpolator spring() {
         // 保留方法名兼容旧调用；改为标准缓出，不再回弹。
         return new PathInterpolator(0.2f, 0f, 0f, 1f);
+    }
+
+    /** 语音设计基线 §5.4：默认曲线。 */
+    public static android.view.animation.Interpolator easeStandard() {
+        return new PathInterpolator(0.2f, 0f, 0f, 1f);
+    }
+
+    /** 语音设计基线 §5.4：入场曲线。 */
+    public static android.view.animation.Interpolator easeEnter() {
+        return new PathInterpolator(0.05f, 0.7f, 0.1f, 1f);
+    }
+
+    /** 语音设计基线 §5.4：退场曲线。禁止回弹。 */
+    public static android.view.animation.Interpolator easeExit() {
+        return new PathInterpolator(0.30f, 0f, 0.80f, 0.15f);
     }
 
     /** 圆角 Ripple（水波纹裁剪在圆角内）。 */

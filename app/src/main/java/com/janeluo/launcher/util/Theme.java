@@ -109,6 +109,40 @@ public final class Theme {
 
     public static int accentInk() { return Design.onColor(accent()); }
 
+    // ---------------- 语音语义令牌（2026-12-05 设计基线 §5.1） ----------------
+    // 只从既有「深空座舱」色板派生，不新增品牌色；语义命名供 Voice* 组件统一取色。
+
+    /** 卡片底：暗色为纵向渐变两端，亮色为单色底。 */
+    public static int voiceCardTop() { return isDark() ? 0xFF171E27 : 0xFFFFFFFF; }
+    public static int voiceCardBottom() { return isDark() ? 0xFF0C1015 : 0xFFEEF2F8; }
+
+    /** 全屏 scrim 两端（§6.3 74% → 93%）。 */
+    public static int voiceFullScrimTop() { return 0xBD070A0F; }
+    public static int voiceFullScrimBottom() { return 0xED05070B; }
+
+    /** 声核：中心白 → accent，外沿即 accent。 */
+    public static int voiceCoreCenter() { return isDark() ? 0xEBFFFFFF : 0xF5FFFFFF; }
+    public static int voiceCoreAccent() { return accent(); }
+    public static int voiceRing() { return Design.alpha(accent(), isDark() ? 0x52 : 0x47); }
+    public static int voiceTrack() { return Design.alpha(0xFFFFFF, 0x14); }
+
+    /** 五态颜色。 */
+    public static int voiceListen() { return accent(); }
+    public static int voiceThinkAccent() { return Design.alpha(accent(), 0x99); }
+    public static int voiceThinkCore() { return 0xFF9AA7B8; }
+    public static int voiceSpeakRing() { return isDark() ? 0xFFE8F0FF : 0xFF0B63E8; }
+    public static int voiceError() { return bad(); }
+    public static int voiceWarn() { return warn(); }
+
+    /** 文字：主 / 次 / 三级（对比度沿用 Theme.ink 系列）。 */
+    public static int voiceTextPrimary() { return ink(); }
+    public static int voiceTextSecondary() { return inkSecondary(); }
+    public static int voiceTextTertiary() { return inkTertiary(); }
+
+    public static int voiceHairline() { return isDark() ? 0x33FFFFFF : 0x140C1626; }
+    public static int voiceHighlight() { return isDark() ? 0x2EFFFFFF : 0x2EFFFFFF; }
+    public static int voiceCardBorder() { return isDark() ? 0x1AFFFFFF : 0x120C1626; }
+
     public static int ink() { return isDark() ? 0xFFF3F6FB : 0xFF0C1320; }
     public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF414D60; }
     /**
