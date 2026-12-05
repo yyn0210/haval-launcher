@@ -83,7 +83,7 @@ public final class VoiceFullView extends FrameLayout {
         addView(glow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         status = new TextView(c);
-        Design.type(status, VoiceTokens.T_LABEL, Theme.voiceTextSecondary(), Design.medium(), 0.12f);
+        Design.type(status, VoiceTokens.T_LABEL, Theme.voiceOnDarkSecondary(), Design.medium(), 0.12f);
         status.setGravity(Gravity.CENTER);
         status.setText("正在聆听");
         LayoutParams slp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
@@ -92,13 +92,14 @@ public final class VoiceFullView extends FrameLayout {
         addView(status, slp);
 
         core = new VoiceCoreView(c, VoiceTokens.CORE_FULL);
+        core.setOnDarkSurface(true);
         LayoutParams clp = new LayoutParams(Ui.px(VoiceTokens.CORE_FULL),
                 Ui.px(VoiceTokens.CORE_FULL), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         clp.topMargin = Ui.px(VoiceTokens.CORE_FULL_TOP);
         addView(core, clp);
 
         caption = new TextView(c);
-        Design.type(caption, VoiceTokens.T_DISPLAY, Theme.voiceTextPrimary(), Design.medium(), 0f);
+        Design.type(caption, VoiceTokens.T_DISPLAY, Theme.voiceOnDarkPrimary(), Design.medium(), 0f);
         caption.setGravity(Gravity.CENTER);
         caption.setMaxLines(2);
         caption.setLineSpacing(0f, 1.35f);
@@ -116,7 +117,7 @@ public final class VoiceFullView extends FrameLayout {
         addView(chips, chp);
 
         hint = new TextView(c);
-        Design.body(hint, VoiceTokens.T_META, Theme.voiceTextTertiary());
+        Design.body(hint, VoiceTokens.T_META, Theme.voiceOnDarkTertiary());
         hint.setGravity(Gravity.CENTER);
         hint.setText("按 BACK 或点右上角收起 · 12s 无操作自动收起");
         LayoutParams hlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
@@ -125,6 +126,7 @@ public final class VoiceFullView extends FrameLayout {
         addView(hint, hlp);
 
         close = new VoiceIconButton(c, VoiceIconButton.CLOSE, Ui.px(VoiceTokens.FULL_CLOSE_SIZE));
+        close.setOnDarkSurface(true);
         LayoutParams xlp = new LayoutParams(
                 Ui.touch(VoiceTokens.FULL_CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
                 Ui.touch(VoiceTokens.FULL_CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
@@ -185,7 +187,8 @@ public final class VoiceFullView extends FrameLayout {
         for (int i = 0; i < n; i++) {
             Chip item = items.get(i);
             VoiceActionChip chip = new VoiceActionChip(getContext(), item.label,
-                    i == 0 ? VoiceActionChip.STYLE_PRIMARY : VoiceActionChip.STYLE_SECONDARY);
+                    i == 0 ? VoiceActionChip.STYLE_PRIMARY : VoiceActionChip.STYLE_SECONDARY,
+                    true);
             chip.setOnClickListener(v -> {
                 Design.tick(v);
                 resetIdle();
@@ -215,10 +218,10 @@ public final class VoiceFullView extends FrameLayout {
         // 播报中：已播 100% / 未播 52%（§7.4）
         if (captionProgress >= 0 && captionProgress <= captionText.length()) {
             android.text.SpannableString sp = new android.text.SpannableString(captionText);
-            sp.setSpan(new android.text.style.ForegroundColorSpan(Theme.voiceTextPrimary()),
+            sp.setSpan(new android.text.style.ForegroundColorSpan(Theme.voiceOnDarkPrimary()),
                     0, captionProgress, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             sp.setSpan(new android.text.style.ForegroundColorSpan(
-                            Design.alpha(Theme.voiceTextSecondary(), 0x85)),
+                            Design.alpha(Theme.voiceOnDarkSecondary(), 0x85)),
                     captionProgress, captionText.length(),
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             caption.setText(sp);
@@ -321,7 +324,7 @@ public final class VoiceFullView extends FrameLayout {
             super.onSizeChanged(w, h, ow, oh);
             float r = Math.max(1f, Ui.px(320f));
             shader = new RadialGradient(w / 2f, h * 0.40f, r,
-                    Design.alpha(Theme.accent(), 0x1A), 0x00000000, Shader.TileMode.CLAMP);
+                    Design.alpha(Theme.voiceOnDarkAccent(), 0x1A), 0x00000000, Shader.TileMode.CLAMP);
         }
 
         @Override protected void onDraw(Canvas c) {

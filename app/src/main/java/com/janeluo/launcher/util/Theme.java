@@ -143,6 +143,13 @@ public final class Theme {
     public static int voiceHighlight() { return isDark() ? 0x2EFFFFFF : 0x2EFFFFFF; }
     public static int voiceCardBorder() { return isDark() ? 0x1AFFFFFF : 0x120C1626; }
 
+    // ---- 固定深色表面（全屏 scrim / 胶囊）的前景：不随明暗主题翻转 ----
+    public static int voiceOnDarkPrimary() { return 0xFFF3F6FB; }
+    public static int voiceOnDarkSecondary() { return 0xFFA8B5C8; }
+    public static int voiceOnDarkTertiary() { return 0xFF8A97AB; }
+    public static int voiceOnDarkAccent() { return 0xFF5CA8FF; }
+    public static int voiceOnDarkSpeakRing() { return 0xFFE8F0FF; }
+
     public static int ink() { return isDark() ? 0xFFF3F6FB : 0xFF0C1320; }
     public static int inkSecondary() { return isDark() ? 0xFFA8B5C8 : 0xFF414D60; }
     /**

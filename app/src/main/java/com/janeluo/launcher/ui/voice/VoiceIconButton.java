@@ -26,6 +26,7 @@ public final class VoiceIconButton extends View {
     private final int type;
     /** 视觉尺寸（不含扩展热区）；关闭/展开为 52，spinner 为 14。 */
     private final int visualPx;
+    private boolean darkSurface;
     private long startMs = SystemClock.elapsedRealtime();
 
     public VoiceIconButton(Context c, int type, int sizePx) {
@@ -45,6 +46,13 @@ public final class VoiceIconButton extends View {
         }
     }
 
+    /** 固定深色表面上使用亮色图标，不随主题翻转。 */
+    public void setOnDarkSurface(boolean on) {
+        if (darkSurface == on) return;
+        darkSurface = on;
+        invalidate();
+    }
+
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         // 允许父布局用 56 热区包住 52 视觉：这里服从 EXACTLY，不再锁死成视觉尺寸
         setMeasuredDimension(resolveSize(getSuggestedMinimumWidth(), widthMeasureSpec),
@@ -61,8 +69,8 @@ public final class VoiceIconButton extends View {
         c.translate((w - visual) / 2f, (h - visual) / 2f);
         c.scale(s, s);
         if (type == CLOSE) {
-            // 半透明圆形底 + 细 X：与参考图左上角的关闭钮一致（深浅主题各自配色）
-            boolean dark = com.janeluo.launcher.util.Theme.isDark();
+            // 半透明圆形底 + 细 X：深色表面固定用亮色
+            boolean dark = darkSurface || com.janeluo.launcher.util.Theme.isDark();
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(dark ? 0x2EFFFFFF : 0x12000000);
             c.drawCircle(12, 12, 11.5f, paint);
@@ -75,7 +83,8 @@ public final class VoiceIconButton extends View {
             // 展开：右上/左下两个外扩箭头
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.7f);
-            paint.setColor(com.janeluo.launcher.util.Theme.isDark() ? 0xD9FFFFFF : 0x99000000);
+            paint.setColor(darkSurface || com.janeluo.launcher.util.Theme.isDark()
+                    ? 0xD9FFFFFF : 0x99000000);
             c.drawLine(14f, 10f, 19f, 5f, paint);
             c.drawLine(15f, 5f, 19f, 5f, paint);
             c.drawLine(19f, 5f, 19f, 9f, paint);

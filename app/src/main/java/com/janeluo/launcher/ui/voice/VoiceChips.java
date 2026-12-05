@@ -27,7 +27,9 @@ public final class VoiceChips extends LinearLayout {
         setOrientation(HORIZONTAL);
         setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         String[] items = SuggestionProvider.initial();
-        for (int i = 0; i < items.length; i++) {
+        // 设计基线：空态建议芯片硬性 ≤3
+        int count = Math.min(3, items.length);
+        for (int i = 0; i < count; i++) {
             TextView chip = new TextView(c);
             chip.setText(items[i]);
             Design.body(chip, VoiceTokens.T_LABEL, Theme.voiceTextPrimary());

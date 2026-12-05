@@ -45,6 +45,7 @@ public final class VoiceCoreView extends View {
     private int sizeDesign;
     private int stage = VoiceState.IDLE;
     private int motionTier = T0;
+    private boolean darkSurface;
     private float level;
     private float amp;
     private long stageStart = SystemClock.elapsedRealtime();
@@ -92,6 +93,16 @@ public final class VoiceCoreView extends View {
     public void setMotionTier(int tier) {
         if (motionTier == tier) return;
         motionTier = tier;
+        invalidate();
+    }
+
+    /** 固定深色表面（全屏 scrim / 胶囊）上使用固定亮色，不随主题翻转。 */
+    public void setOnDarkSurface(boolean on) {
+        if (darkSurface == on) return;
+        darkSurface = on;
+        if (orb != null && !orb.isRecycled()) orb.recycle();
+        orb = null;
+        orbKey = Integer.MIN_VALUE;
         invalidate();
     }
 
@@ -219,7 +230,7 @@ public final class VoiceCoreView extends View {
         switch (stage) {
             case VoiceState.LISTENING: {
                 r += amp * Ui.px(6f);
-                ringPaint.setColor(Theme.voiceRing());
+                ringPaint.setColor(ringTint());
                 drawSegments(c, cx, cy, r, 3, 28f, t * 360f / 8f);
                 break;
             }
@@ -231,7 +242,8 @@ public final class VoiceCoreView extends View {
             case VoiceState.SPEAKING: {
                 float env = motionTier >= T1 ? 1f
                         : 0.4f + 0.6f * (float) Math.abs(Math.sin(t * 4.4f));
-                ringPaint.setColor(Theme.voiceSpeakRing());
+                ringPaint.setColor(darkSurface
+                        ? Theme.voiceOnDarkSpeakRing() : Theme.voiceSpeakRing());
                 drawSegments(c, cx, cy, r, 4, 18f, 0f, 62f * env);
                 break;
             }
@@ -241,7 +253,7 @@ public final class VoiceCoreView extends View {
                 break;
             }
             default: { // IDLE / WAKING 收尾
-                ringPaint.setColor(Theme.voiceRing());
+                ringPaint.setColor(ringTint());
                 drawSegments(c, cx, cy, r, 3, 28f, 0f);
                 break;
             }
@@ -277,7 +289,8 @@ public final class VoiceCoreView extends View {
         float r = base * 0.42f;
         float a = (t / 2.4f) * 360f;
         float d = Math.max(Ui.px(6f), 4f);
-        dotPaint.setColor(Theme.voiceThinkAccent());
+        dotPaint.setColor(darkSurface
+                ? Design.alpha(Theme.voiceOnDarkAccent(), 0x99) : Theme.voiceThinkAccent());
         for (int i = 0; i < 2; i++) {
             double rad = Math.toRadians(a + i * 180f);
             c.drawCircle(cx + (float) Math.cos(rad) * r,
@@ -285,11 +298,19 @@ public final class VoiceCoreView extends View {
         }
     }
 
+    private int ringTint() {
+        return darkSurface
+                ? Design.alpha(Theme.voiceOnDarkAccent(), 0x52)
+                : Theme.voiceRing();
+    }
+
     private int ringColor(int alpha) {
         switch (stage) {
-            case VoiceState.SPEAKING: return Theme.voiceSpeakRing();
+            case VoiceState.SPEAKING:
+                return darkSurface ? Theme.voiceOnDarkSpeakRing() : Theme.voiceSpeakRing();
             case VoiceState.ERROR: return Theme.voiceError();
-            default: return Design.alpha(Theme.voiceListen(), alpha);
+            default: return Design.alpha(
+                    darkSurface ? Theme.voiceOnDarkAccent() : Theme.voiceListen(), alpha);
         }
     }
 
@@ -297,7 +318,8 @@ public final class VoiceCoreView extends View {
 
     private Bitmap orbBitmap() {
         int key = (sizeDesign << 8) | (stage == VoiceState.THINKING ? 2
-                : stage == VoiceState.SPEAKING ? 3 : 1) | (Theme.isDark() ? 0x80 : 0);
+                : stage == VoiceState.SPEAKING ? 3 : 1) | (Theme.isDark() ? 0x80 : 0)
+                | (darkSurface ? 0x40 : 0);
         if (orb != null && !orb.isRecycled() && key == orbKey) return orb;
         if (orb != null && !orb.isRecycled()) orb.recycle(); // 换 key 时显式回收旧图
 
@@ -311,7 +333,8 @@ public final class VoiceCoreView extends View {
         if (sizeDesign >= 48) {
             float hr = s * 0.5f;
             RadialGradient halo = new RadialGradient(cx, cy, Math.max(1f, hr),
-                    Design.alpha(Theme.voiceCoreAccent(), 0x30), 0x00000000, Shader.TileMode.CLAMP);
+                    Design.alpha(darkSurface ? Theme.voiceOnDarkAccent() : Theme.voiceCoreAccent(), 0x30),
+                    0x00000000, Shader.TileMode.CLAMP);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setShader(halo);
             c.drawCircle(cx, cy, hr, p);
@@ -322,7 +345,7 @@ public final class VoiceCoreView extends View {
         int center = Theme.voiceCoreCenter();
         int edge = stage == VoiceState.THINKING
                 ? Design.alpha(Theme.voiceThinkCore(), 0x99)
-                : Design.alpha(Theme.voiceCoreAccent(), 0x6B);
+                : Design.alpha(darkSurface ? Theme.voiceOnDarkAccent() : Theme.voiceCoreAccent(), 0x6B);
         int[] colors = {center, edge, edge & 0x00FFFFFF};
         float[] stops = {0f, 0.58f, 1f};
         RadialGradient core = new RadialGradient(cx, cy, Math.max(1f, cr),
@@ -360,6 +383,7 @@ public final class VoiceCoreView extends View {
     public void announceStage() {
         String status;
         switch (stage) {
+            case VoiceState.WAKING: status = "在呢"; break;
             case VoiceState.LISTENING: status = "正在聆听"; break;
             case VoiceState.THINKING: status = "正在理解"; break;
             case VoiceState.SPEAKING: status = "正在回答"; break;

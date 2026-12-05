@@ -43,11 +43,12 @@ public final class VoiceCapsuleView extends FrameLayout {
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         core = new VoiceCoreView(c, VoiceTokens.CORE_CAPSULE);
+        core.setOnDarkSurface(true);
         row.addView(core, new LinearLayout.LayoutParams(
                 Ui.px(VoiceTokens.CORE_CAPSULE), Ui.px(VoiceTokens.CORE_CAPSULE)));
 
         label = new TextView(c);
-        Design.type(label, VoiceTokens.T_LABEL, Theme.voiceTextPrimary(), Design.medium(), 0.02f);
+        Design.type(label, VoiceTokens.T_LABEL, Theme.voiceOnDarkPrimary(), Design.medium(), 0.02f);
         label.setText("你可以继续说话");
         label.setSingleLine(true);
         label.setMaxWidth(Ui.px(300));

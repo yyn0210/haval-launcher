@@ -234,15 +234,12 @@ public final class VoicePanelView extends FrameLayout {
         bg.setColor(Theme.isDark() ? 0x14FFFFFF : 0x0A000000);
         bg.setCornerRadius(Ui.px(16));
         row.setBackground(bg);
-        row.addView(new VoiceIconButton(c, VoiceIconButton.SPINNER, Ui.px(14)),
-                new LinearLayout.LayoutParams(Ui.px(14), Ui.px(14)));
         TextView label = new TextView(c);
         label.setText("AI 生成中");
         Design.body(label, VoiceTokens.T_META, Theme.voiceTextSecondary());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = Ui.px(7);
-        row.addView(label, lp);
+        row.addView(label, new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        // 无转圈：THINKING 由声核轨道点表达，这里只留纯文案
         return row;
     }
 

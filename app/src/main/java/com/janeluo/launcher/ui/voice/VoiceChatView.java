@@ -96,7 +96,7 @@ public final class VoiceChatView extends ScrollView {
             for (String t : s.turns) sb.append(t == null ? "" : t).append('\u0001');
         }
         sb.append('\u0002').append(s.userText == null ? "" : s.userText);
-        sb.append('\u0003').append(s.stage == VoiceState.ERROR ? (s.hint == null ? "" : s.hint) : "");
+        sb.append('\u0003').append("");
         // 生成中/播报中与"回答从无到有"都会改变结构：必须重建，否则流式首字没有承载的 TextView
         sb.append('\u0004').append(s.stage == VoiceState.THINKING || s.stage == VoiceState.SPEAKING ? "1" : "0");
         sb.append('\u0005').append(s.answerText == null || s.answerText.isEmpty() ? "0" : "1");
@@ -154,13 +154,7 @@ public final class VoiceChatView extends ScrollView {
             livePartial = s.partialText;
         }
 
-        if (s.stage == VoiceState.ERROR && !TextUtils.isEmpty(s.hint)) {
-            TextView err = new TextView(getContext());
-            err.setText(s.hint);
-            Design.body(err, VoiceTokens.T_SUB, Theme.voiceError());
-            err.setLineSpacing(0, 1.3f);
-            column.addView(err, lp(0, 6, 0, 0));
-        }
+        // 错误文案统一由 VoiceErrorBlock 呈现，聊天区不再重复
     }
 
     private void applyLiveText() {
