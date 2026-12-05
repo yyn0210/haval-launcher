@@ -65,6 +65,8 @@ public final class VoiceRecorder {
     private int channels = 1;
     /** 录音代际闸门：cancel 换代丢弃，stopForSubmit 不换代正常提交。 */
     private final RecorderGate gate = new RecorderGate();
+    /** 焦点归属：只允许当前代释放自己申请的 record focus。 */
+    private final FocusOwnership focusOwner = new FocusOwnership();
 
     private static final int NO_SPEECH_TIMEOUT_MS = 6000;
     private static final int PREROLL_MS = 300;
@@ -115,6 +117,7 @@ public final class VoiceRecorder {
             return;
         }
         // 焦点申请走后台：车机 AudioService 可能同步阻塞数秒，不能卡住主线程/录音起点
+        focusOwner.acquire(gen);
         focus.requestRecordFocusAsync();
         running = true;
         thread = new Thread(() -> loop(gen), "voice-recorder");
@@ -122,9 +125,11 @@ public final class VoiceRecorder {
         thread.start();
     }
 
-    /** 取消本轮：换代丢弃，旧 onFinished/onFailure 一律作废。 */
+    /** 取消本轮：换代丢弃，旧 onFinished/onFailure 一律作废；释放本代 focus（幂等）。 */
     public void cancel() {
+        final int old = gate.current();
         gate.cancel();
+        releaseFocusFor(old);
         running = false;
     }
 
@@ -167,10 +172,8 @@ public final class VoiceRecorder {
         AudioRecord record = createRecord();
         if (record == null) {
             VoiceProbe.log("录音", "AudioRecord 创建失败");
-            if (gate.accepts(gen)) {
-                running = false;
-                focus.releaseRecordFocus();
-            }
+            if (gate.accepts(gen)) running = false;
+            releaseFocusFor(gen);
             postFailure(gen, RecorderFailure.MIC_UNAVAILABLE);
             return;
         }
@@ -193,10 +196,8 @@ public final class VoiceRecorder {
         } catch (Throwable t) {
             VoiceProbe.log("录音", "startRecording 失败: " + t);
             try { record.release(); } catch (Throwable ignored) {}
-            if (gate.accepts(gen)) {
-                running = false;
-                focus.releaseRecordFocus();
-            }
+            if (gate.accepts(gen)) running = false;
+            releaseFocusFor(gen);
             postFailure(gen, RecorderFailure.START_FAILED);
             return;
         }
@@ -308,6 +309,7 @@ public final class VoiceRecorder {
         byte[] data = pcm.toByteArray();
         if (!gate.accepts(gen)) {
             VoiceProbe.log("录音", "旧代录音结束，丢弃回调 gen=" + gen);
+            releaseFocusFor(gen); // 只释放自己的焦点，不碰新会话
             return;
         }
         running = false;
@@ -332,9 +334,19 @@ public final class VoiceRecorder {
         return out;
     }
 
+    /** 只释放属于该代的 record focus；重复调用/代际不符都是 no-op。 */
+    private void releaseFocusFor(int gen) {
+        if (focusOwner.releaseIfOwned(gen)) {
+            focus.releaseRecordFocus();
+        }
+    }
+
     private void finish(int gen, byte[] wav, int durationMs, boolean hadSpeech) {
-        if (!gate.accepts(gen)) return; // 旧代：不释放 focus、不回调
-        focus.releaseRecordFocus();
+        if (!gate.accepts(gen)) {
+            releaseFocusFor(gen); // 旧代：只释放自己的焦点、不回调
+            return;
+        }
+        releaseFocusFor(gen);
         final Listener l = listener;
         if (l != null) {
             main.post(() -> {
