@@ -12,16 +12,22 @@ import android.os.Looper;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayDeque;
 
 /**
- * 录音器：16kHz / 16bit / 单声道 + 能量 VAD。
+ * 录音器：16kHz / 16bit / 单声道 PCM16LE + 能量/过零率 VAD（ASR 契约 v1.0 §3/§9）。
  *
- * 端点规则（与 Spec 一致）：
- *  - 起录 6s 内无人声 → 结束并回调"没听清"；
- *  - 检测到人声后 800ms 静音结束；
- *  - 单次最长 15s 强制结束。
+ * 采集：
+ *  - AudioRecord 优先请求立体声，拿到后由本类下混为单声道（不依赖服务端）；
+ *  - 20ms 一片，录音前请求原车 record focus，结束归还；
+ *  - 不重采样、不升 24k。
  *
- * 采集在独立线程，回调都在主线程；对外只暴露 PCM 与 WAV 两种形态。
+ * VAD：
+ *  - 300ms 预滚，起点连续 2 帧确认（防爆音），端点静音 800ms，最长 15s 强制端点；
+ *  - 只有确认人声之后的音频才写入 WAV，避免把 6s 静音上传给 ASR。
+ *
+ * 回调都在主线程；{@link Listener#onListeningStarted()} 在首帧写入成功后触发，
+ * 供状态机执行 WAKING → LISTENING。
  */
 public final class VoiceRecorder {
     public static final int SAMPLE_RATE = 16000;
@@ -33,6 +39,9 @@ public final class VoiceRecorder {
         void onSpeechDetected();
         void onFinished(byte[] wav, int durationMs, boolean hadSpeech);
         void onError(String message);
+
+        /** 首帧 PCM 已成功写入（状态机 WAKING → LISTENING 的切点）。 */
+        default void onListeningStarted() { }
 
         /**
          * 录音中的 PCM16 小端分片（16k/单声道），仅 setPcmStreaming(true) 时回调。
@@ -49,10 +58,19 @@ public final class VoiceRecorder {
     private AudioRecord record;
     private Thread thread;
     private Listener listener;
+    private int channels = 1;
 
     private static final int NO_SPEECH_TIMEOUT_MS = 6000;
+    private static final int PREROLL_MS = 300;
+    private static final int PREROLL_FRAMES = PREROLL_MS / FRAME_MS;
+    private static final int ONSET_FRAMES = 2;
     private static final int SILENCE_ENDPOINT_MS = 800;
     private static final int MAX_RECORD_MS = 15000;
+    /** 过零率上限：浊音/人声通常低于 0.35，宽带噪声更高。 */
+    private static final float ZCR_MAX = 0.35f;
+    /** 录音线程兜底上限，避免异常情况下无限占用麦克风。 */
+    private static final int HARD_CAP_MS = 30000;
+
     /** 本次录音的"无人声"超时（连续对话的追加聆听用 10s）。 */
     private int noSpeechTimeoutMs = NO_SPEECH_TIMEOUT_MS;
     /** 是否把 PCM 分片转发给流式识别（实时字幕）。 */
@@ -102,34 +120,52 @@ public final class VoiceRecorder {
         running = false;
     }
 
+    /** 优先立体声，失败回落单声道；返回 null 表示设备不可用。 */
+    private AudioRecord createRecord() {
+        int[] masks = {AudioFormat.CHANNEL_IN_STEREO, AudioFormat.CHANNEL_IN_MONO};
+        int[] counts = {2, 1};
+        for (int i = 0; i < masks.length; i++) {
+            int ch = counts[i];
+            try {
+                int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, masks[i],
+                        AudioFormat.ENCODING_PCM_16BIT);
+                if (min <= 0) continue;
+                AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        SAMPLE_RATE, masks[i], AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(min, FRAME_SAMPLES * 2 * ch * 4));
+                if (r.getState() == AudioRecord.STATE_INITIALIZED) {
+                    channels = ch;
+                    if (ch == 2) VoiceProbe.log("录音", "输入为立体声，下混为单声道");
+                    return r;
+                }
+                try { r.release(); } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                VoiceProbe.log("录音", (ch == 2 ? "立体声" : "单声道") + " AudioRecord 不可用: " + t);
+            }
+        }
+        return null;
+    }
+
     private void loop() {
-        int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (minBuf <= 0) minBuf = FRAME_SAMPLES * 2 * 4;
-        try {
-            record = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minBuf, FRAME_SAMPLES * 2 * 4));
-        } catch (Throwable t) {
-            VoiceProbe.log("录音", "AudioRecord 创建失败: " + t);
+        record = createRecord();
+        if (record == null) {
+            VoiceProbe.log("录音", "AudioRecord 创建失败");
             finish(null, 0, false);
             postError("无法打开麦克风");
             return;
         }
-        if (record.getState() != AudioRecord.STATE_INITIALIZED) {
-            VoiceProbe.log("录音", "AudioRecord 未初始化（被占用？）");
-            try { record.release(); } catch (Throwable ignored) {}
-            record = null;
-            finish(null, 0, false);
-            postError("麦克风不可用");
-            return;
-        }
 
         ByteArrayOutputStream pcm = new ByteArrayOutputStream(MAX_RECORD_MS * 32);
-        short[] buf = new short[FRAME_SAMPLES];
+        short[] buf = new short[FRAME_SAMPLES * Math.max(1, channels)];
+        short[] mono = new short[FRAME_SAMPLES];
+        ArrayDeque<byte[]> preRoll = new ArrayDeque<>();
         long startMs = System.currentTimeMillis();
+        long speechStartMs = 0L;
         long lastVoiceMs = 0L;
         boolean hadSpeech = false;
+        boolean listeningStarted = false;
+        boolean truncated = false;
+        int onset = 0;
         double noiseFloor = 300.0;
 
         try {
@@ -142,7 +178,7 @@ public final class VoiceRecorder {
             postError("无法开始录音");
             return;
         }
-        VoiceProbe.log("录音", "开始");
+        VoiceProbe.log("录音", "开始 channels=" + channels);
 
         while (running) {
             int n = 0;
@@ -153,38 +189,66 @@ public final class VoiceRecorder {
                 break;
             }
             if (n <= 0) continue;
+            int frames = n / channels;
+            if (frames <= 0) continue;
 
-            double sum = 0;
-            for (int i = 0; i < n; i++) sum += (double) buf[i] * buf[i];
-            double rms = Math.sqrt(sum / n);
+            // 下混：立体声取左右平均；单声道直接拷贝
+            if (channels == 2) {
+                for (int i = 0; i < frames; i++) {
+                    mono[i] = (short) ((buf[i * 2] + buf[i * 2 + 1]) / 2);
+                }
+            } else {
+                System.arraycopy(buf, 0, mono, 0, frames);
+            }
+
             long now = System.currentTimeMillis();
             long elapsed = now - startMs;
 
-            // 前端自适应：静音期跟踪噪声底，人声判定阈值 = max(600, 底噪×3)
-            boolean loud = rms > Math.max(600.0, noiseFloor * 3.0);
-            if (!loud && !hadSpeech) {
-                noiseFloor = noiseFloor * 0.95 + rms * 0.05;
-            }
-            if (loud) {
-                if (!hadSpeech) {
-                    hadSpeech = true;
-                    postSpeech();
-                    VoiceProbe.log("录音", "检测到人声 @" + elapsed + "ms rms=" + (int) rms);
-                }
-                lastVoiceMs = now;
+            if (!listeningStarted) {
+                listeningStarted = true;
+                postListeningStarted();
             }
 
-            byte[] chunk = new byte[n * 2];
-            for (int i = 0; i < n; i++) {
-                chunk[i * 2] = (byte) (buf[i] & 0xFF);
-                chunk[i * 2 + 1] = (byte) ((buf[i] >> 8) & 0xFF);
+            double sum = 0;
+            int crossings = 0;
+            int prev = mono[0];
+            for (int i = 0; i < frames; i++) {
+                int v = mono[i];
+                sum += (double) v * v;
+                if ((v >= 0) != (prev >= 0) && v != 0) crossings++;
+                prev = v;
             }
-            pcm.write(chunk, 0, chunk.length);
-            if (pcmStreaming) {
-                final Listener l = listener;
-                if (l != null) {
-                    try { l.onPcm(chunk, chunk.length); } catch (Throwable ignored) {}
+            double rms = Math.sqrt(sum / frames);
+            float zcr = frames > 1 ? crossings / (float) (frames - 1) : 0f;
+
+            // 自适应噪声底 + 能量/过零率双条件；能量特别高时忽略过零率（爆破音）
+            double threshold = Math.max(500.0, noiseFloor * 2.6);
+            boolean voice = rms > threshold && (zcr < ZCR_MAX || rms > threshold * 2.2);
+            if (!voice && !hadSpeech) noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+
+            byte[] chunk = pcm16le(mono, frames);
+            if (!hadSpeech) {
+                preRoll.addLast(chunk);
+                while (preRoll.size() > PREROLL_FRAMES) preRoll.pollFirst();
+                onset = voice ? onset + 1 : 0;
+                if (onset >= ONSET_FRAMES) {
+                    hadSpeech = true;
+                    speechStartMs = now;
+                    lastVoiceMs = now;
+                    postSpeech();
+                    VoiceProbe.log("录音", "人声起点 @" + elapsed + "ms rms=" + (int) rms
+                            + " zcr=" + String.format("%.2f", zcr)
+                            + " 预滚=" + preRoll.size() * FRAME_MS + "ms");
+                    for (byte[] c : preRoll) {
+                        pcm.write(c, 0, c.length);
+                        feedStreaming(c);
+                    }
+                    preRoll.clear();
                 }
+            } else {
+                pcm.write(chunk, 0, chunk.length);
+                feedStreaming(chunk);
+                if (voice) lastVoiceMs = now;
             }
 
             final float level = (float) Math.min(1.0, rms / 6000.0);
@@ -201,8 +265,14 @@ public final class VoiceRecorder {
                 VoiceProbe.log("录音", "静音 800ms，端点结束");
                 break;
             }
-            if (elapsed > MAX_RECORD_MS) {
-                VoiceProbe.log("录音", "达到 15s 上限，强制结束");
+            if (hadSpeech && now - speechStartMs > MAX_RECORD_MS) {
+                truncated = true;
+                VoiceProbe.log("录音", "达到 15s 上限，强制端点（truncated）");
+                break;
+            }
+            if (elapsed > HARD_CAP_MS) {
+                truncated = true;
+                VoiceProbe.log("录音", "硬上限 30s，强制结束");
                 break;
             }
         }
@@ -212,9 +282,27 @@ public final class VoiceRecorder {
         try { record.release(); } catch (Throwable ignored) {}
         record = null;
         int durationMs = (int) (System.currentTimeMillis() - startMs);
+        if (truncated) VoiceProbe.log("录音", "truncated=true duration=" + durationMs + "ms");
         byte[] data = pcm.toByteArray();
         VoiceProbe.log("录音", "结束 " + durationMs + "ms bytes=" + data.length + " speech=" + hadSpeech);
         finish(data.length == 0 ? null : wav(data), durationMs, hadSpeech);
+    }
+
+    private void feedStreaming(byte[] chunk) {
+        if (!pcmStreaming) return;
+        final Listener l = listener;
+        if (l != null) {
+            try { l.onPcm(chunk, chunk.length); } catch (Throwable ignored) {}
+        }
+    }
+
+    private static byte[] pcm16le(short[] samples, int frames) {
+        byte[] out = new byte[frames * 2];
+        for (int i = 0; i < frames; i++) {
+            out[i * 2] = (byte) (samples[i] & 0xFF);
+            out[i * 2 + 1] = (byte) ((samples[i] >> 8) & 0xFF);
+        }
+        return out;
     }
 
     private void finish(byte[] wav, int durationMs, boolean hadSpeech) {
@@ -233,6 +321,11 @@ public final class VoiceRecorder {
     private void postSpeech() {
         final Listener l = listener;
         if (l != null) main.post(l::onSpeechDetected);
+    }
+
+    private void postListeningStarted() {
+        final Listener l = listener;
+        if (l != null) main.post(l::onListeningStarted);
     }
 
     /** PCM16 → 44 字节头 WAV（16k/mono/16bit）。 */

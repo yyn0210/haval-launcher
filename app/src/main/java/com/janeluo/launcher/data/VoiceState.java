@@ -67,6 +67,14 @@ public final class VoiceState {
     /** 撤销动作文案（如「恢复 22°」）；为空则不显示撤销。 */
     public volatile String undoLabel = "";
 
+    // ---- TTS 逐句高亮（契约 §9，2026-12-05 第二阶段） ----
+    /** 当前正在播报的句子（TtsPlayer 切句后的单句）。 */
+    public volatile String speakSentence = "";
+    /** 当前句已播到的字符下标（0..length）；<0 表示尚无进度。 */
+    public volatile int speakCharIndex = -1;
+    /** 是否已拿到真实句内进度（false=按估算推进）。 */
+    public volatile boolean speakProgressReal = false;
+
     public static String stageName(int s) {
         switch (s) {
             case WAKING: return "waking";
@@ -100,6 +108,9 @@ public final class VoiceState {
         v.resultSub = resultSub;
         v.resultIcon = resultIcon;
         v.undoLabel = undoLabel;
+        v.speakSentence = speakSentence;
+        v.speakCharIndex = speakCharIndex;
+        v.speakProgressReal = speakProgressReal;
         return v;
     }
 }

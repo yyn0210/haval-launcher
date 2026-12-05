@@ -121,6 +121,20 @@ public final class VoiceConfig {
     public boolean suggestions() { return sp.getBoolean("suggestions", true); }
     public void setSuggestions(boolean v) { sp.edit().putBoolean("suggestions", v).apply(); }
 
+    // ---------------- 动效（设计基线 §10.1） ----------------
+    /** 0=完整 / 1=精简 / 2=关闭。默认完整。 */
+    public int motionTier() {
+        int v = sp.getInt("motion_tier", 0);
+        return v < 0 || v > 2 ? 0 : v;
+    }
+    public void setMotionTier(int v) {
+        sp.edit().putInt("motion_tier", Math.max(0, Math.min(2, v))).apply();
+    }
+
+    /** 允许按掉帧自动降级（只降不升回用户手选档位）。默认开启。 */
+    public boolean autoMotion() { return sp.getBoolean("auto_motion", true); }
+    public void setAutoMotion(boolean v) { sp.edit().putBoolean("auto_motion", v).apply(); }
+
     // ---------------- 实时字幕（流式 ASR） ----------------
     /** 实时字幕总开关；关闭时聆听仍走整句识别。 */
     public boolean realtimeEnabled() { return sp.getBoolean("realtime_enabled", true); }

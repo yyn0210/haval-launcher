@@ -25,6 +25,11 @@ import java.util.List;
 public final class TtsPlayer {
     public interface Listener {
         void onSpeakStart(String sentence);
+        /**
+         * 句内播放进度（契约 §9 前端扩展）：charIndex 为当前句已播到的字符下标。
+         * 优先来自系统 TTS 的 onRangeStart；不支持时用时长估算兜底。
+         */
+        default void onSentenceProgress(String sentence, int charIndex) { }
         void onAllDone();
         /** 全部引擎不可用（调用方应只显示文字）。 */
         void onUnavailable(String reason);
@@ -120,6 +125,7 @@ public final class TtsPlayer {
     public void stop() {
         stopped = true;
         queue.clear();
+        stopProgress();
         for (TtsEngine e : engines) e.stop();
         speaking = false;
         focus.releaseTtsFocus();
@@ -132,6 +138,7 @@ public final class TtsPlayer {
         degraded = false;
         consumed = 0;
         queue.clear();
+        stopProgress();
     }
 
     // ---------------- 内部 ----------------
@@ -183,6 +190,7 @@ public final class TtsPlayer {
         Listener l = listener;
         if (l != null) l.onSpeakStart(sentence);
         VoiceProbe.log("TTS", "播报 " + LogPrivacy.textHint("sentence", sentence));
+        startProgress(sentence);
 
         speakWith(candidates, 0, sentence);
     }
@@ -204,6 +212,7 @@ public final class TtsPlayer {
                 main.post(() -> {
                     if (stopped) return;
                     speaking = false;
+                    stopProgress();
                     focus.releaseTtsFocus();
                     if (queue.isEmpty()) notifyDone();
                     else pump();
@@ -216,6 +225,10 @@ public final class TtsPlayer {
                     speakWith(candidates, index + 1, sentence);
                 });
             }
+
+            @Override public void onRange(int charStart, int charEnd) {
+                main.post(() -> onRealRange(charStart));
+            }
         });
     }
 
@@ -223,6 +236,57 @@ public final class TtsPlayer {
         List<TtsEngine> out = new ArrayList<>();
         for (TtsEngine e : engines) if (e.ready()) out.add(e);
         return out;
+    }
+
+    // ---------------- 句内进度（契约 §9：TTS 逐句高亮） ----------------
+
+    private String progressSentence = "";
+    private long progressStartMs;
+    private int progressChar = -1;
+    private boolean progressReal;
+
+    private final Runnable progressTick = new Runnable() {
+        @Override public void run() {
+            if (!speaking || progressReal || progressSentence.isEmpty()) return;
+            long elapsed = SystemClock.elapsedRealtime() - progressStartMs;
+            // 中文约 5.2 字/秒（rate=1）；只是兜底估算，支持 onRangeStart 的引擎会覆盖它
+            float msPerChar = 190f / Math.max(0.6f, rate);
+            int idx = Math.min(progressSentence.length(), (int) (elapsed / msPerChar));
+            emitProgress(idx);
+            if (idx < progressSentence.length()) main.postDelayed(this, 90L);
+        }
+    };
+
+    private void startProgress(String sentence) {
+        main.removeCallbacks(progressTick);
+        progressSentence = sentence == null ? "" : sentence;
+        progressStartMs = SystemClock.elapsedRealtime();
+        progressChar = -1;
+        progressReal = false;
+        emitProgress(0);
+        if (!progressSentence.isEmpty()) main.postDelayed(progressTick, 90L);
+    }
+
+    private void onRealRange(int charStart) {
+        if (!speaking || progressSentence.isEmpty()) return;
+        progressReal = true;
+        main.removeCallbacks(progressTick);
+        emitProgress(Math.max(0, Math.min(progressSentence.length(), charStart)));
+    }
+
+    private void emitProgress(int index) {
+        if (index == progressChar) return;
+        progressChar = index;
+        Listener l = listener;
+        if (l == null || progressSentence.isEmpty()) return;
+        l.onSentenceProgress(progressSentence, index);
+    }
+
+    private void stopProgress() {
+        main.removeCallbacks(progressTick);
+        progressSentence = "";
+        progressChar = -1;
+        progressReal = false;
     }
 
     private void notifyDone() {

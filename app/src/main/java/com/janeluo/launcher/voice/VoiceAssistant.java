@@ -110,6 +110,27 @@ public final class VoiceAssistant implements WakeManager.Listener {
     /** 流式字幕失败时保留的 partial，用于本地快表降级接管车控指令。 */
     private volatile String degradedPartial = "";
 
+    // ---------------- ASR 状态机切点（契约 §5 / §9） ----------------
+    /** 识别请求序号：新请求/打断时自增，旧回调一律丢弃。 */
+    private int asrSeq;
+    /** 识别中至少停留 420ms 才进 THINKING；<400ms 返回则直接跳过中间态。 */
+    private static final long THINKING_DELAY_MS = 420L;
+    /** 超过 2.5s 的识别给"网络慢"提示，但请求继续跑完。 */
+    private static final long SLOW_ASR_HINT_MS = 2500L;
+
+    private final Runnable thinkingRunnable = () -> {
+        if (stage == VoiceState.LISTENING) {
+            state.hint = "识别中…";
+            setStage(VoiceState.THINKING);
+        }
+    };
+
+    private final Runnable slowAsrHint = () -> {
+        if (stage != VoiceState.THINKING) return;
+        state.hint = "网络慢，正在重试…";
+        pushState();
+    };
+
     // ---------------- 连续对话（Spec §9 / A16） ----------------
     /** 追加聆听窗口：播报结束后保留 10s，期间说话直接进入同一会话。 */
     private static final long FOLLOW_UP_MS = 10000L;
@@ -409,20 +430,25 @@ public final class VoiceAssistant implements WakeManager.Listener {
             return;
         }
         if (s == VoiceState.LISTENING) {
-            // 聆听中再按一次：结束本次会话（不识别）
-            VoiceProbe.log("唤醒", "聆听中，结束本次会话");
-            cancelOnFinish = true;
+            // 契约 §9：手动结束也走 LISTENING → THINKING（识别已说的话），
+            // 真正的取消走关闭按钮 / BACK / dismiss。
+            VoiceProbe.log("唤醒", "手动结束聆听，提交识别");
             recorder.stop();
             return;
         }
         if (s == VoiceState.SPEAKING) {
             VoiceProbe.log("唤醒", "播报中，打断并重新聆听");
             tts.stop();
+            state.speakSentence = "";
+            state.speakCharIndex = -1;
+            invalidateAsr();
+            if (cloudAsr != null) cloudAsr.cancel();
         }
         if (s == VoiceState.THINKING || s == VoiceState.WAKING) {
             VoiceProbe.log("唤醒", "处理中，取消上一轮");
             if (activeLlm != null) activeLlm.cancel();
-            cloudAsr.cancel();
+            invalidateAsr();
+            if (cloudAsr != null) cloudAsr.cancel();
             if (recorder.isRunning()) { cancelOnFinish = true; recorder.stop(); }
         }
         startSession();
@@ -484,9 +510,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(hideRunnable);
         cancelStreaming();
         if (activeLlm != null) activeLlm.cancel();
-        cloudAsr.cancel();
+        invalidateAsr();
+        if (cloudAsr != null) cloudAsr.cancel();
         if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
         tts.stop();
+        state.speakSentence = "";
+        state.speakCharIndex = -1;
         PlatformClient.get().abandonFocus();
         setStage(VoiceState.IDLE);
         setVisible(false);
@@ -553,6 +582,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(followUpTick);
         main.removeCallbacks(capsuleHoldEnd);
         main.removeCallbacks(hideRunnable);
+        clearAsrTimers();
+        invalidateAsr();
+        if (cloudAsr != null) cloudAsr.cancel();
+        state.speakSentence = "";
+        state.speakCharIndex = -1;
+        state.speakProgressReal = false;
         cancelStreaming();
         tts.reset();
         VoiceProbe.markSessionStart();
@@ -561,7 +596,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
         if (!VoiceRecorder.hasPermission(app)) {
             VoiceProbe.log("录音", "无麦克风权限");
-            sayError("需要麦克风权限，请在设置里授权后再试");
+            sayError("需要麦克风权限，请在设置里授权后再试", VoiceState.ERR_PERM);
             return;
         }
         worker.execute(() -> {
@@ -587,11 +622,13 @@ public final class VoiceAssistant implements WakeManager.Listener {
             state.followUpMs = followUp ? FOLLOW_UP_MS : 0L;
             degradedPartial = "";
             StreamTurn t = openStreaming();
-            // 流式首字到达前也先给「识别中」占位；首个 partial 到达时清除
-            state.hint = "识别中…";
-            setStage(VoiceState.LISTENING);
+            state.hint = "";
+            // 初次唤醒停在 WAKING，等录音首帧写入后由 onListeningStarted 切 LISTENING；
+            // 追加聆听/重试时麦克风已热，直接进 LISTENING。
+            if (followUp || stage == VoiceState.LISTENING) setStage(VoiceState.LISTENING);
             VoiceProbe.log("会话", (followUp ? "追加聆听 #" + followUpCount : "开始聆听") + " / 会话 " + sessionId);
             if (cfg.demo()) {
+                setStage(VoiceState.LISTENING);
                 if (followUp) {
                     // 演示模式没有麦克风：窗口保留，由建议词/调试文本继续同一会话，
                     // 不自动产出预设文本（否则会无限自我对话）
@@ -784,6 +821,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
             EventCenter.sendEvent(EventConstant.VOICE_LEVEL, level);
         }
 
+        @Override public void onListeningStarted() {
+            // 契约 §9：录音首帧写入成功才从 WAKING 切 LISTENING
+            if (stage == VoiceState.WAKING) {
+                setStage(VoiceState.LISTENING);
+                VoiceProbe.log("会话", "录音首帧已写入，WAKING -> LISTENING");
+            }
+        }
+
         @Override public void onSpeechDetected() {
             // 追加窗口内一旦开口，窗口使命结束，继续走正常识别/回答
             if (followUpWindow) {
@@ -804,6 +849,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         }
 
         @Override public void onFinished(byte[] wav, int durationMs, boolean hadSpeech) {
+            final long endpointAt = SystemClock.elapsedRealtime();
             state.level = 0f;
             EventCenter.sendEvent(EventConstant.VOICE_LEVEL, 0f);
             if (textOverride) {
@@ -836,27 +882,44 @@ public final class VoiceAssistant implements WakeManager.Listener {
             followUpWindow = false;
             state.followUp = false;
             main.removeCallbacks(followUpTick);
+            // 契约 §9：端点后 200ms 内发 L1 请求。流式 partial 只保留给降级快表，
+            // 不阻塞整句上传，也不与最终文本打架。
             final StreamTurn t = streamTurn;
             if (t != null) {
-                awaitStreamFinal(t, () -> recognize(wav, durationMs));
-            } else {
-                recognize(wav, durationMs);
+                synchronized (t.partial) {
+                    degradedPartial = t.partial.toString().trim();
+                }
+                cancelStreaming();
             }
+            beginRecognition(wav, durationMs, endpointAt);
         }
 
         @Override public void onError(String message) {
             VoiceProbe.log("录音", "错误: " + message);
-            sayError(message);
+            sayError(message, recorderErrorKind(message));
         }
     };
 
-    private void recognize(byte[] wav, int durationMs) {
-        setStage(VoiceState.THINKING);
+    /** VAD 端点：先挂起 420ms 再进 THINKING；<400ms 出结果时跳过这个中间态。 */
+    private void beginRecognition(byte[] wav, int durationMs, long endpointAt) {
+        final int seq = ++asrSeq;
+        main.removeCallbacks(thinkingRunnable);
+        main.removeCallbacks(slowAsrHint);
+        main.postDelayed(thinkingRunnable, THINKING_DELAY_MS);
+        main.postDelayed(() -> {
+            if (seq != asrSeq) return;
+            slowAsrHint.run();
+        }, SLOW_ASR_HINT_MS);
+        VoiceProbe.log("ASR", "端点->请求 " + (SystemClock.elapsedRealtime() - endpointAt) + "ms");
+        recognize(wav, durationMs, seq);
+    }
+
+    private void recognize(byte[] wav, int durationMs, final int seq) {
         final AsrEngine engine = cfg.demo() ? mockAsr : cloudAsr;
         VoiceProbe.log("会话", "识别引擎=" + engine.name() + " 时长=" + durationMs + "ms");
         if (!cfg.demo()) {
             if (!cfg.asrConfigured()) {
-                asrFallback(AsrFailure.of(AsrFailure.Kind.UNCONFIGURED));
+                failRecognition(seq, AsrFailure.of(AsrFailure.Kind.UNCONFIGURED));
                 return;
             }
             if (asrBreaker.isOpen()) {
@@ -864,14 +927,16 @@ public final class VoiceAssistant implements WakeManager.Listener {
                 AsrFailure recent = asrBreaker.lastFailure();
                 VoiceProbe.log("ASR", "熔断中，跳过云端 last="
                         + (recent == null ? "-" : recent.kind().name()));
-                asrFallback(recent == null ? AsrFailure.of(AsrFailure.Kind.NETWORK) : recent, false);
+                failRecognition(seq,
+                        recent == null ? AsrFailure.of(AsrFailure.Kind.NETWORK) : recent, false);
                 return;
             }
         }
         final long sid = sessionId;
         engine.recognize(wav, new AsrEngine.Callback() {
             @Override public void onResult(String text) {
-                if (sid != sessionId) return;
+                if (seq != asrSeq || sid != sessionId) return;
+                clearAsrTimers();
                 if (text == null || text.trim().isEmpty()) {
                     if (asrRetry == 0) {
                         asrRetry++;
@@ -886,20 +951,39 @@ public final class VoiceAssistant implements WakeManager.Listener {
             }
 
             @Override public void onError(String message) {
-                if (sid != sessionId) return;
+                if (seq != asrSeq || sid != sessionId) return;
                 VoiceProbe.log("ASR", "失败(无分类): " + message);
-                asrFallback(AsrFailure.of(AsrFailure.Kind.NETWORK, message));
+                failRecognition(seq, AsrFailure.of(AsrFailure.Kind.NETWORK, message));
             }
 
             @Override public void onFailure(AsrFailure f) {
-                if (sid != sessionId || f == null) return;
+                if (seq != asrSeq || sid != sessionId || f == null) return;
                 if (f.kind() == AsrFailure.Kind.CANCELLED) return;
                 VoiceProbe.log("ASR", "失败 " + LogPrivacy.failure(f) + " -> 提示: " + f.userMessage());
-                asrFallback(f);
+                failRecognition(seq, f);
             }
         });
     }
 
+    private void failRecognition(int seq, AsrFailure f) {
+        failRecognition(seq, f, true);
+    }
+
+    private void failRecognition(int seq, AsrFailure f, boolean feedBreaker) {
+        if (seq != asrSeq) return;
+        clearAsrTimers();
+        asrFallback(f, feedBreaker);
+    }
+
+    private void clearAsrTimers() {
+        main.removeCallbacks(thinkingRunnable);
+        main.removeCallbacks(slowAsrHint);
+    }
+
+    private void invalidateAsr() {
+        asrSeq++;
+        clearAsrTimers();
+    }
     /**
      * 识别失败后的降级阶梯（契约 §7）：
      *  1) 有流式 partial → 本地快表先接管车控指令；
@@ -965,10 +1049,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private void showAsrError(AsrFailure f) {
         switch (f.kind()) {
             case UNCONFIGURED:
-                sayError("识别服务未配置");
+                sayError("识别服务未配置", VoiceState.ERR_SERVICE);
                 return;
             case AUTH:
-                sayError("语音服务未配置");
+                sayError("语音服务未配置", VoiceState.ERR_SERVICE);
                 return;
             case EMPTY:
             case TOO_SHORT:
@@ -977,7 +1061,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     say("没听清，请再说一遍", true, VoiceAssistant.this::startListening);
                     return;
                 }
-                sayError("没听清，再说一次");
+                sayError("没听清，再说一次", VoiceState.ERR_ASR);
                 return;
             default:
                 putHintAndRetry(f);
@@ -988,7 +1072,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         String msg = f.userMessage();
         if (msg == null || msg.isEmpty()) msg = "刚才没听清";
         VoiceProbe.log("ASR", "错误提示: " + msg + " / " + f.kind());
-        sayError(msg);
+        sayError(msg, failureKind(f));
     }
 
     /** 文本 → 快表 → （必要时）LLM。 */
@@ -1110,9 +1194,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
                         return;
                     }
                     if (message.contains("网络") || message.contains("HTTP") || message.contains("超时")) {
-                        sayError("网络不可用，先试试开空调、切歌这类操作");
+                        sayError("网络不可用，先试试开空调、切歌这类操作", VoiceState.ERR_NET);
                     } else {
-                        sayError("刚才没处理成功，再说一次试试");
+                        sayError("刚才没处理成功，再说一次试试", VoiceState.ERR_SERVICE);
                     }
                 });
             }
@@ -1235,18 +1319,41 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     private final TtsPlayer.Listener ttsListener = new TtsPlayer.Listener() {
         @Override public void onSpeakStart(String sentence) {
+            state.speakSentence = sentence == null ? "" : sentence;
+            state.speakCharIndex = 0;
+            state.speakProgressReal = false;
             if (stage != VoiceState.SPEAKING) setStage(VoiceState.SPEAKING);
+            else pushState();
         }
 
-        @Override public void onAllDone() { ackAndEnd(); }
+        @Override public void onSentenceProgress(String sentence, int charIndex) {
+            if (speakingElsewhere()) return;
+            if (!sentence.equals(state.speakSentence)) state.speakSentence = sentence;
+            state.speakCharIndex = Math.max(0, charIndex);
+            pushState();
+        }
+
+        @Override public void onAllDone() {
+            state.speakSentence = "";
+            state.speakCharIndex = -1;
+            state.speakProgressReal = false;
+            ackAndEnd();
+        }
 
         @Override public void onUnavailable(String reason) {
             VoiceProbe.log("TTS", "降级纯文字: " + reason);
+            state.speakSentence = "";
+            state.speakCharIndex = -1;
             state.hint = "语音播报不可用，已改为文字显示";
             pushState();
             ackAndEnd();
         }
     };
+
+    /** 错误提示语也走 TTS，但不应该覆盖正文的逐句高亮。 */
+    private boolean speakingElsewhere() {
+        return stage != VoiceState.SPEAKING && stage != VoiceState.IDLE;
+    }
 
     /** 回答结束：连续对话开启时进入 10s 追加聆听，否则回 IDLE 并在 4s 后收起。 */
     private void ackAndEnd() {
@@ -1415,6 +1522,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
      * 卡片保留「再说一次」，播报结束后不自动收起、不进入追加聆听。
      */
     private void sayError(String text) {
+        sayError(text, VoiceState.ERR_SERVICE);
+    }
+
+    private void sayError(String text, int errorKind) {
         final String msg = text == null || text.trim().isEmpty() ? "刚才没处理成功" : text.trim();
         followUpEligible = false;
         followUpWindow = false;
@@ -1426,11 +1537,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(capsuleHoldEnd);
         cancelStreaming();
         state.hint = msg;
-        state.errorKind = classifyError(msg);
+        state.errorKind = errorKind == VoiceState.ERR_NONE
+                ? VoiceState.ERR_SERVICE : errorKind;
         clearResult();
         setStage(VoiceState.ERROR);
         pushState();
-        VoiceProbe.log("会话", "错误态: " + msg);
+        VoiceProbe.log("会话", "错误态(" + state.errorKind + "): " + msg);
         dismissErrorLater();
         if (!cfg.ttsEnabled()) return;
         tts.reset();
@@ -1449,14 +1561,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
         tts.finish(msg);
     }
 
-    /** 错误四分类（设计基线 §7.5）：文案 → kind，供 VoiceErrorBlock 选择恢复路径。 */
-    private static int classifyError(String msg) {
-        if (msg == null) return VoiceState.ERR_SERVICE;
-        if (msg.contains("权限") || msg.contains("授权")) return VoiceState.ERR_PERM;
-        if (msg.contains("网络") || msg.contains("连接") || msg.contains("超时")
-                || msg.contains("离线") || msg.contains("DNS")) return VoiceState.ERR_NET;
-        if (msg.contains("没听清") || msg.contains("识别")) return VoiceState.ERR_ASR;
-        return VoiceState.ERR_SERVICE;
+    /** AsrFailure → 车机错误四分类（§7.5）。不靠文案猜。 */
+    private static int failureKind(AsrFailure f) {
+        return com.janeluo.launcher.ui.voice.VoiceErrorKind.of(f);
+    }
+
+    /** 录音器错误是本地的：权限问题 vs 麦克风/设备问题。 */
+    private static int recorderErrorKind(String message) {
+        return com.janeluo.launcher.ui.voice.VoiceErrorKind.recorder(message);
     }
 
     /** 错误态 15s 无人处理则收起，避免一直占着屏幕。 */
@@ -1470,7 +1582,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     private void dismissErrorLater() {
         main.removeCallbacks(errorHide);
-        main.postDelayed(errorHide, 15000L);
+        // 设计基线 §7.5：错误块停留 5s，给驾驶员读完 + 点恢复动作
+        main.postDelayed(errorHide, 5000L);
     }
 
     /** 错误态「再说一次」：留在同一会话里重新聆听。 */

@@ -101,6 +101,8 @@ public final class VoiceCapsuleView extends FrameLayout {
 
     public void setLevel(float level) { core.setLevel(level); }
 
+    public void setMotionTier(int tier) { core.setMotionTier(tier); }
+
     /**
      * 连续对话倒计时：suffix 显示「· 3s 后退出」，底部进度线从右往左收缩。
      * @param remainingMs 剩余毫秒；<=0 或 total<=0 时隐藏。

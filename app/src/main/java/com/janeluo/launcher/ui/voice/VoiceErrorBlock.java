@@ -145,18 +145,7 @@ public final class VoiceErrorBlock extends FrameLayout {
 
     public void hide() { setVisibility(GONE); }
 
-    /** 无结构化 errorKind 时的文本兜底分类（旧调用路径）。 */
-    public static int classify(String hint) {
-        if (hint == null) return VoiceState.ERR_SERVICE;
-        String h = hint;
-        if (h.contains("权限") || h.contains("授权")) return VoiceState.ERR_PERM;
-        if (h.contains("网络") || h.contains("连接") || h.contains("超时")
-                || h.contains("离线")) return VoiceState.ERR_NET;
-        if (h.contains("没听清") || h.contains("识别")) return VoiceState.ERR_ASR;
-        return VoiceState.ERR_SERVICE;
-    }
-
-    // ---------------- 四类图标 ----------------
+    // ---------------- 四类图标（分类由 VoiceState.errorKind 显式给出） ----------------
 
     @SuppressLint("ViewConstructor")
     private static final class GlyphView extends View {

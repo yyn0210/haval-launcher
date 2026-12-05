@@ -1,0 +1,35 @@
+package com.janeluo.launcher.ui.voice;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * 设计基线 §6 的几何契约：没有设备时至少锁住「卡片右对齐、固定尺寸、触控高度」，
+ * 防止后续改动把三形态位置/尺寸带偏。真正的像素级视觉回归仍需真机/模拟器。
+ */
+public class VoiceTokensTest {
+
+    @Test public void cardIsFixedAndRightAligned() {
+        assertEquals(720, VoiceTokens.CARD_W);
+        assertEquals(512, VoiceTokens.CARD_H);
+        assertEquals(1152, VoiceTokens.CARD_X);
+        assertEquals(1920 - 48 - 720, VoiceTokens.CARD_X);
+        assertEquals(104, VoiceTokens.CARD_Y);
+    }
+
+    @Test public void touchTargetsMeetDrivingMinimum() {
+        assertTrue(VoiceTokens.CHIP_H >= 56);
+        assertEquals(52, VoiceTokens.CAPSULE_H);
+        assertEquals(52, VoiceTokens.CLOSE_SIZE);
+        assertEquals(52, VoiceTokens.EXPAND_SIZE);
+    }
+
+    @Test public void coreSizesMatchDesign() {
+        assertEquals(28, VoiceTokens.CORE_CAPSULE);
+        assertEquals(36, VoiceTokens.CORE_HEADER);
+        assertEquals(168, VoiceTokens.CORE_FULL);
+        assertEquals(656, VoiceTokens.CONTENT_W);
+    }
+}

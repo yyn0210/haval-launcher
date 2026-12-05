@@ -141,6 +141,10 @@ public final class VoiceFullView extends FrameLayout {
 
     public VoiceCoreView coreView() { return core; }
 
+    public void setMotionTier(int tier) {
+        core.setMotionTier(tier);
+    }
+
     public void setStage(int stage) {
         if (getVisibility() != VISIBLE) {
             core.setStage(stage);
@@ -158,7 +162,13 @@ public final class VoiceFullView extends FrameLayout {
     public void setLevel(float level) { core.setLevel(level); }
 
     public void setCaption(String text) {
+        setCaption(text, -1);
+    }
+
+    /** @param progress 当前句已播字符下标；-1 表示无逐字进度（整句同色）。 */
+    public void setCaption(String text, int progress) {
         captionText = text == null ? "" : text;
+        captionProgress = progress;
         applyCaption();
     }
 
@@ -183,6 +193,7 @@ public final class VoiceFullView extends FrameLayout {
     }
 
     private String captionText = "";
+    private int captionProgress = -1;
 
     private void applyCaption() {
         if (captionText.isEmpty()) {
@@ -190,11 +201,24 @@ public final class VoiceFullView extends FrameLayout {
             return;
         }
         if (caretRunning) {
+            // 聆听中：实时识别文本 + 闪烁光标
             String shown = captionText + (caretOn ? "▍" : " ");
             if (!shown.equals(caption.getText().toString())) caption.setText(shown);
-        } else {
-            if (!captionText.equals(caption.getText().toString())) caption.setText(captionText);
+            return;
         }
+        // 播报中：已播 100% / 未播 52%（§7.4）
+        if (captionProgress >= 0 && captionProgress <= captionText.length()) {
+            android.text.SpannableString sp = new android.text.SpannableString(captionText);
+            sp.setSpan(new android.text.style.ForegroundColorSpan(Theme.voiceTextPrimary()),
+                    0, captionProgress, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sp.setSpan(new android.text.style.ForegroundColorSpan(
+                            Design.alpha(Theme.voiceTextSecondary(), 0x85)),
+                    captionProgress, captionText.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            caption.setText(sp);
+            return;
+        }
+        if (!captionText.equals(caption.getText().toString())) caption.setText(captionText);
     }
 
     private void startCaret() {

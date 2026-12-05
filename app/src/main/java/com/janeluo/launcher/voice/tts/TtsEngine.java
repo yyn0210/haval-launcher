@@ -7,6 +7,13 @@ public interface TtsEngine {
     interface Callback {
         void onDone();
         void onError(String message);
+
+        /**
+         * 句内播放进度（可选）：charStart 为当前句中的字符下标。
+         * 只有支持 {@code UtteranceProgressListener#onRangeStart} 的引擎会回调；
+         * 其它引擎由 {@link TtsPlayer} 用估算进度兜底。
+         */
+        default void onRange(int charStart, int charEnd) { }
     }
 
     /** 引擎名（诊断显示）。 */

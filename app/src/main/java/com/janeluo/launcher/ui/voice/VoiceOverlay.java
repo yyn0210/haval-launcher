@@ -13,6 +13,7 @@ import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.util.Design;
 import com.janeluo.launcher.util.Ui;
 import com.janeluo.launcher.voice.VoiceAssistant;
+import com.janeluo.launcher.voice.VoiceConfig;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,8 +38,19 @@ public final class VoiceOverlay extends FrameLayout {
     private int lastStage = Integer.MIN_VALUE;
     private int lastChipStage = Integer.MIN_VALUE;
 
+    // ---- 动效三档（设计基线 §10.1） ----
+    private final VoiceConfig cfg;
+    private final int baseTier;
+    private int motionTier;
+    private boolean monitorOn;
+    private long lastFrameNs, windowStartNs, lastDowngradeMs;
+    private int windowFrames, windowDropped, badWindows;
+
     public VoiceOverlay(Context c) {
         super(c);
+        cfg = new VoiceConfig(c);
+        baseTier = cfg.motionTier();
+        motionTier = baseTier;
         setBackgroundColor(Color.TRANSPARENT);
         setFocusableInTouchMode(true);
         setClickable(true);
@@ -70,6 +82,7 @@ public final class VoiceOverlay extends FrameLayout {
         addView(full, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         full.setVisibility(GONE);
 
+        applyMotionTier();
         setAlpha(0f);
         setVisibility(GONE);
     }
@@ -96,12 +109,18 @@ public final class VoiceOverlay extends FrameLayout {
         String caption;
         if (s.stage == VoiceState.LISTENING) {
             caption = s.partialText == null ? "" : s.partialText;
+            full.setCaption(caption, -1);
+        } else if (s.stage == VoiceState.SPEAKING) {
+            String sentence = s.speakSentence == null || s.speakSentence.isEmpty()
+                    ? (s.answerText == null ? "" : s.answerText) : s.speakSentence;
+            full.setCaption(sentence, s.speakCharIndex);
         } else if (s.stage == VoiceState.ERROR) {
             caption = s.hint == null ? "" : s.hint;
+            full.setCaption(caption, -1);
         } else {
             caption = s.answerText == null ? "" : s.answerText;
+            full.setCaption(caption, -1);
         }
-        full.setCaption(caption);
 
         if (form == VoiceState.FORM_FULL && s.stage != lastChipStage) {
             lastChipStage = s.stage;
@@ -269,6 +288,95 @@ public final class VoiceOverlay extends FrameLayout {
     }
 
     private long lastAnnounceMs;
+
+    // ---------------- 动效三档 + 自动迟滞降级（§10.1） ----------------
+
+    public void setMotionTier(int tier) {
+        motionTier = Math.max(0, Math.min(2, tier));
+        applyMotionTier();
+    }
+
+    private void applyMotionTier() {
+        capsule.setMotionTier(motionTier);
+        panel.setMotionTier(motionTier);
+        full.setMotionTier(motionTier);
+    }
+
+    private final android.view.Choreographer.FrameCallback frameCallback =
+            new android.view.Choreographer.FrameCallback() {
+                @Override public void doFrame(long frameNs) {
+                    if (!monitorOn) return;
+                    if (lastFrameNs > 0L) {
+                        // 60Hz 下 >24ms 视为丢了一帧
+                        if (frameNs - lastFrameNs > 24_000_000L) windowDropped++;
+                        windowFrames++;
+                    }
+                    lastFrameNs = frameNs;
+                    if (windowStartNs == 0L) windowStartNs = frameNs;
+                    if (frameNs - windowStartNs >= 2_000_000_000L) {
+                        evaluateWindow(frameNs);
+                        windowStartNs = frameNs;
+                        windowFrames = 0;
+                        windowDropped = 0;
+                    }
+                    if (monitorOn) android.view.Choreographer.getInstance().postFrameCallback(this);
+                }
+            };
+
+    /** 连续 2 个 2s 窗口掉帧率 >15% 才降一档；稳定 10 分钟回升一档。 */
+    private void evaluateWindow(long nowNs) {
+        if (windowFrames < 10) return;
+        float drop = windowDropped / (float) windowFrames;
+        if (drop > 0.15f) {
+            badWindows++;
+        } else {
+            badWindows = 0;
+        }
+        if (badWindows >= 2 && motionTier < 2) {
+            motionTier++;
+            badWindows = 0;
+            lastDowngradeMs = nowNs;
+            applyMotionTier();
+            com.janeluo.launcher.voice.VoiceProbe.log("动效",
+                    "掉帧率 " + Math.round(drop * 100) + "%，降档到 T" + motionTier);
+        } else if (motionTier > baseTier
+                && nowNs - lastDowngradeMs > 600_000_000_000L) {
+            motionTier--;
+            lastDowngradeMs = nowNs;
+            applyMotionTier();
+            com.janeluo.launcher.voice.VoiceProbe.log("动效", "稳定 10min，升档到 T" + motionTier);
+        }
+    }
+
+    private void startMonitor() {
+        if (monitorOn || !cfg.autoMotion() || baseTier >= 2) return;
+        monitorOn = true;
+        lastFrameNs = 0L;
+        windowStartNs = 0L;
+        windowFrames = 0;
+        windowDropped = 0;
+        badWindows = 0;
+        android.view.Choreographer.getInstance().postFrameCallback(frameCallback);
+    }
+
+    private void stopMonitor() {
+        monitorOn = false;
+        android.view.Choreographer.getInstance().removeFrameCallback(frameCallback);
+        if (motionTier != baseTier) {
+            motionTier = baseTier;
+            applyMotionTier();
+        }
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        startMonitor();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        stopMonitor();
+        super.onDetachedFromWindow();
+    }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {

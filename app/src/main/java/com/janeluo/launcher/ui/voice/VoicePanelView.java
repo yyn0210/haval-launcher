@@ -242,6 +242,10 @@ public final class VoicePanelView extends FrameLayout {
 
     public void setOnExpandRequested(Runnable r) { onExpand = r; }
 
+    public void setMotionTier(int tier) {
+        core.setMotionTier(tier);
+    }
+
     public void render(VoiceState s) {
         if (s.sessionId != lastSessionId) {
             lastSessionId = s.sessionId;
@@ -262,8 +266,7 @@ public final class VoicePanelView extends FrameLayout {
 
         boolean error = s.stage == VoiceState.ERROR;
         if (error) {
-            int kind = s.errorKind != VoiceState.ERR_NONE ? s.errorKind
-                    : VoiceErrorBlock.classify(s.hint);
+            int kind = s.errorKind != VoiceState.ERR_NONE ? s.errorKind : VoiceState.ERR_SERVICE;
             lastErrorKind = kind;
             errorBlock.setKind(kind, s.hint);
             resultCard.setVisibility(GONE);

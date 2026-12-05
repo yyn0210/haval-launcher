@@ -63,6 +63,15 @@ public class SystemTtsEngine implements TtsEngine {
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onStart(String utteranceId) { }
 
+                @Override public void onRangeStart(String utteranceId, int start, int end, int frame) {
+                    Callback cb;
+                    synchronized (SystemTtsEngine.this) {
+                        if (pendingId == null || !pendingId.equals(utteranceId)) return;
+                        cb = pendingCb;
+                    }
+                    if (cb != null) cb.onRange(start, end);
+                }
+
                 @Override public void onDone(String utteranceId) { main.post(() -> finish(utteranceId, null)); }
 
                 @Override public void onError(String utteranceId) {

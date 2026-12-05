@@ -169,6 +169,19 @@ public final class VoiceSettingsPanel extends ScrollView {
             VoiceProbe.log("设置", "建议词=" + on);
         });
 
+        LinearLayout motion = SettingsRows.section(ctx, column, "动效");
+        SettingsRows.segments(ctx, motion, "动效档位", "低端 SoC 掉帧时自动降级", 
+                new String[]{"完整", "精简", "关闭"}, new int[]{0, 1, 2},
+                cfg.motionTier(), value -> {
+                    cfg.setMotionTier(value);
+                    VoiceProbe.log("设置", "动效档位=" + value);
+                });
+        SettingsRows.toggle(ctx, motion, "自动降级", "连续掉帧时自动降一档（默认开）",
+                cfg.autoMotion(), on -> {
+                    cfg.setAutoMotion(on);
+                    VoiceProbe.log("设置", "自动降级=" + on);
+                });
+
         LinearLayout debug = SettingsRows.section(ctx, column, "调试");
         SettingsRows.toggle(ctx, debug, "演示 / 自检模式", "不接后端也能跑通链路", cfg.demo(),
                 on -> VoiceAssistant.get().setDemoMode(on));
