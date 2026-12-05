@@ -1297,7 +1297,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
             messages = ContextBuilder.messages(userText, history, DataHub.get().carAvailable());
         } catch (Throwable t) {
             VoiceProbe.log("LLM", "构造消息失败: " + t);
-            finishTurn(userText, "刚才没组织好语言，再说一次试试");
+            if (llmCurrent(turn, sid)) {
+                finishTurn(userText, "刚才没组织好语言，再说一次试试");
+            }
             return;
         }
         final String tools = round == 0 ? skills.toolsJson() : null;
@@ -1343,14 +1345,18 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     if (!llmCurrent(turn, sid)) return;
                     VoiceProbe.log("LLM", "失败: " + message);
                     String[] out = {null};
-                    if (ChatSkills.localAnswer(userText, out)) {
+                    boolean hit = ChatSkills.localAnswer(userText, out);
+                    if (!llmCurrent(turn, sid)) return; // 本地兜底也算旧回答，不许进新会话
+                    if (hit) {
                         finishTurn(userText, out[0]);
                         return;
                     }
                     if (message.contains("网络") || message.contains("HTTP") || message.contains("超时")) {
-                        sayError("网络不可用，先试试开空调、切歌这类操作", VoiceState.ERR_NET);
+                        sayError("网络不可用，先试试开空调、切歌这类操作",
+                                VoiceState.ERR_NET, turn, sid);
                     } else {
-                        sayError("刚才没处理成功，再说一次试试", VoiceState.ERR_SERVICE);
+                        sayError("刚才没处理成功，再说一次试试",
+                                VoiceState.ERR_SERVICE, turn, sid);
                     }
                 });
             }
@@ -1704,10 +1710,16 @@ public final class VoiceAssistant implements WakeManager.Listener {
      * 卡片保留「再说一次」，播报结束后不自动收起、不进入追加聆听。
      */
     private void sayError(String text) {
-        sayError(text, VoiceState.ERR_SERVICE);
+        sayError(text, VoiceState.ERR_SERVICE, llmSeq, sessionId);
     }
 
     private void sayError(String text, int errorKind) {
+        sayError(text, errorKind, llmSeq, sessionId);
+    }
+
+    /** @param turn/sid 错误来源的轮次；过期则不展示错也不安装临时 listener。 */
+    private void sayError(String text, int errorKind, int turn, long sid) {
+        if (!llmCurrent(turn, sid)) return;
         final String msg = text == null || text.trim().isEmpty() ? "刚才没处理成功" : text.trim();
         followUpEligible = false;
         followUpWindow = false;
@@ -1727,6 +1739,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         VoiceProbe.log("会话", "错误态(" + state.errorKind + "): " + msg);
         dismissErrorLater();
         if (!cfg.ttsEnabled()) return;
+        if (!llmCurrent(turn, sid)) return; // 到装 listener 前再确认一次
         tts.reset();
         tts.setListener(new TtsPlayer.Listener() {
             @Override public void onSpeakStart(String sentence) { }
