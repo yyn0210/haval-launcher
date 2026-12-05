@@ -1,12 +1,9 @@
 package com.janeluo.launcher.ui.voice;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -17,16 +14,12 @@ import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * 顶部聆听胶囊（设计基线 §6.1）：声核 28 + 5 字内状态标签 + 可选倒计时。
- *
- * 高度 44→52，视觉从「5 根柱子」换成声核：形状即状态，跨应用常驻时也能
- * 2 秒内读出「在听 / 在想 / 在说 / 出错」。底部 2px 进度线表示连续对话剩余时间。
+ * 顶部聆听胶囊（设计基线 §6.1）：声核 28 + 5 字内状态标签。
+ * 胶囊只做状态指示；连续对话倒计时已移到卡片头部（§6.2）。
  */
 public final class VoiceCapsuleView extends FrameLayout {
     private final VoiceCoreView core;
     private final TextView label;
-    private final TextView suffix;
-    private final ProgressLine progress;
 
     public VoiceCapsuleView(Context c) {
         super(c);
@@ -64,20 +57,6 @@ public final class VoiceCapsuleView extends FrameLayout {
         lp.leftMargin = Ui.px(12);
         row.addView(label, lp);
 
-        suffix = new TextView(c);
-        Design.body(suffix, VoiceTokens.T_META, Theme.voiceTextSecondary());
-        suffix.setSingleLine(true);
-        suffix.setVisibility(GONE);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sp.leftMargin = Ui.px(8);
-        row.addView(suffix, sp);
-
-        progress = new ProgressLine(c);
-        LayoutParams plp = new LayoutParams(LayoutParams.MATCH_PARENT, Ui.px(2),
-                Gravity.BOTTOM);
-        addView(progress, plp);
-
         setAccessibilityPaneTitle("语音助手状态");
     }
 
@@ -103,20 +82,6 @@ public final class VoiceCapsuleView extends FrameLayout {
 
     public void setMotionTier(int tier) { core.setMotionTier(tier); }
 
-    /**
-     * 连续对话倒计时：suffix 显示「· 3s 后退出」，底部进度线从右往左收缩。
-     * @param remainingMs 剩余毫秒；<=0 或 total<=0 时隐藏。
-     */
-    public void setCountdown(long remainingMs, long totalMs) {
-        boolean on = remainingMs > 0 && totalMs > 0;
-        suffix.setVisibility(on ? VISIBLE : GONE);
-        if (on) {
-            long sec = Math.max(1L, (remainingMs + 999L) / 1000L);
-            suffix.setText("· " + sec + "s 后退出");
-        }
-        progress.setFraction(on ? Math.max(0f, Math.min(1f, remainingMs / (float) totalMs)) : 0f);
-    }
-
     /** 胶囊文案（与状态机一一对应；IDLE 保留期为可点重开）。 */
     public static String textFor(VoiceState s) {
         switch (s.stage) {
@@ -132,30 +97,6 @@ public final class VoiceCapsuleView extends FrameLayout {
                 return "没听清";
             default:
                 return s.capsuleHold ? "点此继续" : "语音助手";
-        }
-    }
-
-    private static final class ProgressLine extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float fraction;
-
-        ProgressLine(Context c) {
-            super(c);
-            paint.setColor(Design.alpha(Theme.accent(), 0x99));
-        }
-
-        void setFraction(float f) {
-            f = Math.max(0f, Math.min(1f, f));
-            if (Math.abs(f - fraction) < 0.001f) return;
-            fraction = f;
-            invalidate();
-        }
-
-        @Override protected void onDraw(Canvas c) {
-            super.onDraw(c);
-            if (fraction <= 0f) return;
-            float w = getWidth() * fraction;
-            c.drawRect(getWidth() - w, 0, getWidth(), getHeight(), paint);
         }
     }
 }

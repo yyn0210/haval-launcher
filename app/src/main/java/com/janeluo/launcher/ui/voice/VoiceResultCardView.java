@@ -74,7 +74,8 @@ public final class VoiceResultCardView extends FrameLayout {
         undo = new TextView(c);
         Design.type(undo, VoiceTokens.T_LABEL, Theme.accent(), Design.medium(), 0.02f);
         undo.setGravity(Gravity.END | Gravity.BOTTOM);
-        undo.setMinHeight(Ui.touch(56, 48));
+        undo.setMinHeight(Ui.touch(56, 56));
+        undo.setMinWidth(Ui.touch(56, 56));
         undo.setPadding(Ui.px(12), 0, 0, 0);
         undo.setOnClickListener(v -> {
             Design.tick(v);

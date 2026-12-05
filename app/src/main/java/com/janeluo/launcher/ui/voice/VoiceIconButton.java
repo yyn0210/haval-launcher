@@ -8,7 +8,6 @@ import android.graphics.RectF;
 import android.os.SystemClock;
 import android.view.View;
 
-import com.janeluo.launcher.util.Ui;
 
 /**
  * 卡内矢量图标（Spec §9）：关闭按钮与"AI 生成中"的转圈。
@@ -25,11 +24,14 @@ public final class VoiceIconButton extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arc = new RectF();
     private final int type;
+    /** 视觉尺寸（不含扩展热区）；关闭/展开为 52，spinner 为 14。 */
+    private final int visualPx;
     private long startMs = SystemClock.elapsedRealtime();
 
     public VoiceIconButton(Context c, int type, int sizePx) {
         super(c);
         this.type = type;
+        this.visualPx = sizePx;
         setLayerType(LAYER_TYPE_HARDWARE, null);
         paint.setStrokeCap(Paint.Cap.ROUND);
         setMinimumWidth(sizePx);
@@ -44,15 +46,19 @@ public final class VoiceIconButton extends View {
     }
 
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        setMeasuredDimension(getSuggestedMinimumWidth(), getSuggestedMinimumHeight());
+        // 允许父布局用 56 热区包住 52 视觉：这里服从 EXACTLY，不再锁死成视觉尺寸
+        setMeasuredDimension(resolveSize(getSuggestedMinimumWidth(), widthMeasureSpec),
+                resolveSize(getSuggestedMinimumHeight(), heightMeasureSpec));
     }
 
     @Override protected void onDraw(Canvas c) {
         super.onDraw(c);
         float w = getWidth();
         float h = getHeight();
-        float s = Math.min(w, h) / 24f;
+        float visual = Math.min(visualPx, Math.min(w, h));
+        float s = visual / 24f;
         c.save();
+        c.translate((w - visual) / 2f, (h - visual) / 2f);
         c.scale(s, s);
         if (type == CLOSE) {
             // 半透明圆形底 + 细 X：与参考图左上角的关闭钮一致（深浅主题各自配色）

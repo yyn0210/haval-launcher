@@ -263,7 +263,13 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     int f = "full".equalsIgnoreCase(form) ? VoiceState.FORM_FULL
                             : "capsule".equalsIgnoreCase(form) ? VoiceState.FORM_CAPSULE
                             : VoiceState.FORM_CARD;
-                    debugShowForm(f);
+                    String stage = intent.getStringExtra("stage");
+                    int st = "waking".equalsIgnoreCase(stage) ? VoiceState.WAKING
+                            : "listening".equalsIgnoreCase(stage) ? VoiceState.LISTENING
+                            : "thinking".equalsIgnoreCase(stage) ? VoiceState.THINKING
+                            : "speaking".equalsIgnoreCase(stage) ? VoiceState.SPEAKING
+                            : "error".equalsIgnoreCase(stage) ? VoiceState.ERROR : -1;
+                    debugShowForm(f, st);
                     return;
                 }
                 String iconType = intent.getStringExtra("icon_type");
@@ -423,12 +429,24 @@ public final class VoiceAssistant implements WakeManager.Listener {
      *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form card
      *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form full
      *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form capsule
+     *   am broadcast ... --es form card --es stage waking|listening|thinking|speaking|error
      */
     public void debugShowForm(int form) {
+        debugShowForm(form, -1);
+    }
+
+    public void debugShowForm(int form, int forcedStage) {
+        if (!BuildConfig.DEBUG) {
+            VoiceProbe.log("调试", "非 debug 构建，忽略形态预览");
+            return;
+        }
         if (cfg == null) return;
         final int f = form == VoiceState.FORM_CAPSULE || form == VoiceState.FORM_FULL
                 ? form : VoiceState.FORM_CARD;
-        VoiceProbe.log("调试", "形态预览 form=" + f);
+        final int stage = forcedStage >= VoiceState.WAKING && forcedStage <= VoiceState.ERROR
+                ? forcedStage
+                : (f == VoiceState.FORM_CAPSULE ? VoiceState.LISTENING : VoiceState.SPEAKING);
+        VoiceProbe.log("调试", "形态预览 form=" + f + " stage=" + stage);
         interruptErrorDwell();
         main.removeCallbacks(hideRunnable);
         main.removeCallbacks(capsuleHoldEnd);
@@ -448,18 +466,20 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.capsuleHold = false;
         state.followUp = false;
         state.followUpMs = 0L;
-        state.errorKind = VoiceState.ERR_NONE;
-        state.hint = "";
+        state.errorKind = stage == VoiceState.ERROR ? VoiceState.ERR_NET : VoiceState.ERR_NONE;
+        state.hint = stage == VoiceState.THINKING ? "识别中…"
+                : stage == VoiceState.ERROR ? "当前没有网络" : "";
         clearResult();
         state.userText = "我有点热";
-        state.answerText = "已经把主驾空调调到二十度，风量三档。";
-        state.partialText = f == VoiceState.FORM_CAPSULE ? "打开空调" : "";
-        state.speakSentence = f == VoiceState.FORM_CAPSULE ? "" : state.answerText;
-        state.speakCharIndex = f == VoiceState.FORM_CAPSULE ? -1 : 9;
+        state.answerText = stage == VoiceState.SPEAKING
+                ? "已经把主驾空调调到二十度，风量三档。" : "";
+        state.partialText = stage == VoiceState.LISTENING ? "打开空调" : "";
+        state.speakSentence = stage == VoiceState.SPEAKING ? state.answerText : "";
+        state.speakCharIndex = stage == VoiceState.SPEAKING ? 9 : -1;
         state.level = 0.42f;
 
         setVisible(true);
-        setStage(f == VoiceState.FORM_CAPSULE ? VoiceState.LISTENING : VoiceState.SPEAKING);
+        setStage(stage);
     }
 
     public int stage() { return stage; }
@@ -1640,6 +1660,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (stage != VoiceState.ERROR) return;
         if (!errorDwell.shouldDismiss(SystemClock.elapsedRealtime())) return;
         errorDwell.cancel();
+        // 界面收起时音频不能继续：错误提示可能还在播
+        tts.stop();
+        state.speakSentence = "";
+        state.speakCharIndex = -1;
         state.capsuleHold = false;
         setStage(VoiceState.IDLE);
         setVisible(false);

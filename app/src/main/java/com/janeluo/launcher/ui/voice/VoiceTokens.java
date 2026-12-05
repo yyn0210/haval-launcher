@@ -48,6 +48,8 @@ final class VoiceTokens {
     static final int HEADER_H = 76;
     static final int CLOSE_SIZE = 52;
     static final int EXPAND_SIZE = 52;
+    /** 关键动作最小热区（§11.1）：视觉 52，触摸 56。 */
+    static final int TOUCH_MIN = 56;
     static final int CONTENT_W = CARD_W - PAD_X * 2; // 656
 
     // ---- 动作芯片（§6.2 / §8） ----

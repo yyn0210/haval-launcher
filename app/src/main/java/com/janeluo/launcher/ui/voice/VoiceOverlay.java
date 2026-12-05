@@ -101,7 +101,6 @@ public final class VoiceOverlay extends FrameLayout {
     public void render(VoiceState s) {
         panel.render(s);
         capsule.setState(s.stage, VoiceCapsuleView.textFor(s));
-        capsule.setCountdown(s.followUp ? s.followUpMs : 0L, 10000L);
         capsule.setLevel(s.level);
 
         full.setStage(s.stage);

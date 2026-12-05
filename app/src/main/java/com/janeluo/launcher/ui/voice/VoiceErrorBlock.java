@@ -69,7 +69,7 @@ public final class VoiceErrorBlock extends FrameLayout {
         secondary = action(c);
         actions.addView(primary);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, Ui.touch(48, 48));
+                LayoutParams.WRAP_CONTENT, Ui.touch(56, 56));
         slp.leftMargin = Ui.px(12);
         actions.addView(secondary, slp);
 
@@ -89,7 +89,7 @@ public final class VoiceErrorBlock extends FrameLayout {
         TextView tv = new TextView(c);
         Design.type(tv, VoiceTokens.T_LABEL, Theme.accent(), Design.medium(), 0.02f);
         tv.setGravity(Gravity.CENTER);
-        tv.setMinHeight(Ui.touch(48, 48));
+        tv.setMinHeight(Ui.touch(56, 56));
         tv.setPadding(Ui.px(20), 0, Ui.px(20), 0);
         tv.setClickable(true);
         return tv;

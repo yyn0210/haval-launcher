@@ -30,6 +30,7 @@ import com.janeluo.launcher.voice.VoiceProbe;
 public final class VoicePanelView extends FrameLayout {
     private final VoiceCoreView core;
     private final TextView title;
+    private final TextView countdown;
     private final VoiceIconButton close;
     private final VoiceIconButton expand;
     private final VoiceChatView chat;
@@ -78,10 +79,24 @@ public final class VoicePanelView extends FrameLayout {
         title.setGravity(Gravity.CENTER_VERTICAL);
         addView(title, tlp);
 
+        // 连续对话倒计时从胶囊移到卡片头部（§6.2 / QA 反馈）
+        countdown = new TextView(c);
+        Design.body(countdown, VoiceTokens.T_META, Theme.voiceTextSecondary());
+        countdown.setSingleLine(true);
+        countdown.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        countdown.setVisibility(GONE);
+        LayoutParams cdlp = new LayoutParams(LayoutParams.WRAP_CONTENT, Ui.px(VoiceTokens.TOUCH_MIN),
+                Gravity.TOP | Gravity.END);
+        cdlp.rightMargin = Ui.px(20 + VoiceTokens.TOUCH_MIN + 8 + VoiceTokens.TOUCH_MIN + 8);
+        cdlp.topMargin = Ui.px(16);
+        addView(countdown, cdlp);
+
         expand = new VoiceIconButton(c, VoiceIconButton.EXPAND, Ui.px(VoiceTokens.EXPAND_SIZE));
-        LayoutParams elp = new LayoutParams(Ui.px(VoiceTokens.EXPAND_SIZE),
-                Ui.px(VoiceTokens.EXPAND_SIZE), Gravity.TOP | Gravity.END);
-        elp.rightMargin = Ui.px(20 + VoiceTokens.CLOSE_SIZE + 8);
+        LayoutParams elp = new LayoutParams(
+                Ui.touch(VoiceTokens.EXPAND_SIZE, VoiceTokens.TOUCH_MIN),
+                Ui.touch(VoiceTokens.EXPAND_SIZE, VoiceTokens.TOUCH_MIN),
+                Gravity.TOP | Gravity.END);
+        elp.rightMargin = Ui.px(20 + VoiceTokens.TOUCH_MIN + 8);
         elp.topMargin = Ui.px(16);
         addView(expand, elp);
         expand.setOnClickListener(v -> {
@@ -91,8 +106,10 @@ public final class VoicePanelView extends FrameLayout {
         expand.setContentDescription("展开全屏");
 
         close = new VoiceIconButton(c, VoiceIconButton.CLOSE, Ui.px(VoiceTokens.CLOSE_SIZE));
-        LayoutParams xlp = new LayoutParams(Ui.px(VoiceTokens.CLOSE_SIZE),
-                Ui.px(VoiceTokens.CLOSE_SIZE), Gravity.TOP | Gravity.END);
+        LayoutParams xlp = new LayoutParams(
+                Ui.touch(VoiceTokens.CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
+                Ui.touch(VoiceTokens.CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
+                Gravity.TOP | Gravity.END);
         xlp.rightMargin = Ui.px(20);
         xlp.topMargin = Ui.px(16);
         addView(close, xlp);
@@ -261,6 +278,13 @@ public final class VoicePanelView extends FrameLayout {
         String t = s.intentLabel == null || s.intentLabel.trim().isEmpty()
                 ? "语音助手" : s.intentLabel.trim();
         if (!t.equals(title.getText().toString())) title.setText(t);
+
+        boolean showCountdown = s.followUp && s.followUpMs > 0L;
+        countdown.setVisibility(showCountdown ? VISIBLE : GONE);
+        if (showCountdown) {
+            long sec = Math.max(1L, (s.followUpMs + 999L) / 1000L);
+            countdown.setText("· " + sec + "s 后退出");
+        }
 
         chat.render(s);
 

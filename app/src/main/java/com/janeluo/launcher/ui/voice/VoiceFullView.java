@@ -118,15 +118,17 @@ public final class VoiceFullView extends FrameLayout {
         hint = new TextView(c);
         Design.body(hint, VoiceTokens.T_META, Theme.voiceTextTertiary());
         hint.setGravity(Gravity.CENTER);
-        hint.setText("说「取消」退出 · 按语音键打断");
+        hint.setText("按 BACK 或点右上角收起 · 12s 无操作自动收起");
         LayoutParams hlp = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         hlp.topMargin = Ui.px(VoiceTokens.FULL_HINT_TOP);
         addView(hint, hlp);
 
         close = new VoiceIconButton(c, VoiceIconButton.CLOSE, Ui.px(VoiceTokens.FULL_CLOSE_SIZE));
-        LayoutParams xlp = new LayoutParams(Ui.px(VoiceTokens.FULL_CLOSE_SIZE),
-                Ui.px(VoiceTokens.FULL_CLOSE_SIZE), Gravity.TOP | Gravity.START);
+        LayoutParams xlp = new LayoutParams(
+                Ui.touch(VoiceTokens.FULL_CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
+                Ui.touch(VoiceTokens.FULL_CLOSE_SIZE, VoiceTokens.TOUCH_MIN),
+                Gravity.TOP | Gravity.START);
         xlp.leftMargin = Ui.px(VoiceTokens.FULL_CLOSE_X);
         xlp.topMargin = Ui.px(VoiceTokens.FULL_CLOSE_Y);
         addView(close, xlp);
