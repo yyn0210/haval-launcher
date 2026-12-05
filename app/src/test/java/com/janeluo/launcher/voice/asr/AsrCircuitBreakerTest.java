@@ -75,6 +75,30 @@ public class AsrCircuitBreakerTest {
         assertEquals(0, b.consecutiveFailures());
     }
 
+    @Test public void unauthorizedProbeClosesBreakerToo() {
+        long[] now = {0L};
+        AsrCircuitBreaker b = new AsrCircuitBreaker(1, COOLDOWN, () -> now[0]);
+        b.onFailure(AsrFailure.of(AsrFailure.Kind.TIMEOUT));
+
+        now[0] = COOLDOWN;
+        assertFalse(b.isOpen()); // 放行探针
+        assertFalse("401 属于确定性失败，应走同一分支转 CLOSED",
+                b.onFailure(AsrFailure.fromHttp(401, "", "")));
+        assertFalse(b.isOpen());
+    }
+
+    @Test public void emptyTranscriptProbeClosesBreakerToo() {
+        long[] now = {0L};
+        AsrCircuitBreaker b = new AsrCircuitBreaker(1, COOLDOWN, () -> now[0]);
+        b.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));
+
+        now[0] = COOLDOWN;
+        assertFalse(b.isOpen());
+        assertFalse("空识别属于确定性失败，应转 CLOSED",
+                b.onFailure(AsrFailure.of(AsrFailure.Kind.EMPTY)));
+        assertFalse(b.isOpen());
+    }
+
     @Test public void failedProbeReopensImmediately() {        long[] now = {0L};
         AsrCircuitBreaker b = new AsrCircuitBreaker(1, COOLDOWN, () -> now[0]);
         b.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));

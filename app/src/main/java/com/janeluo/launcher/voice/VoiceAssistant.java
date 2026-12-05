@@ -202,7 +202,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             tts.init(app);
         });
         registerDockReceiver();
-        VoiceProbe.log("启动", "唤醒通道已注册，唤醒词=" + wakeWordSettings.currentWord());
+        VoiceProbe.log("启动", "唤醒通道已注册 " + LogPrivacy.textHint("wakeWord", wakeWordSettings.currentWord()));
     }
 
     /**

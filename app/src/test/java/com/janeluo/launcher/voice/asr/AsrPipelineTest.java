@@ -3,7 +3,13 @@ package com.janeluo.launcher.voice.asr;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -206,7 +212,9 @@ public class AsrPipelineTest {
         assertTrue("墙钟应在预算附近结束，实际 " + wallMs + "ms", wallMs < 4000L);
         assertEquals(1, cb.failures.size());
         assertEquals(AsrFailure.Kind.TIMEOUT, cb.failures.get(0).kind());
-        assertTrue("看门狗必须调用 abort", aborts.get() >= 1);
+        long until = System.currentTimeMillis() + 1000L;
+        while (aborts.get() == 0 && System.currentTimeMillis() < until) Thread.sleep(10L);
+        assertTrue("看门狗必须调用 abort（异步 thread 也允许）", aborts.get() >= 1);
     }
 
     @Test public void traceIdIsLoggedButNotAudio() {
@@ -427,6 +435,63 @@ public class AsrPipelineTest {
         assertEquals(2, h.state.calls.get());
         assertEquals(AsrFailure.Kind.NETWORK, cb.failures.get(0).kind());
         assertEquals("没有网络，请用原车语音", cb.failures.get(0).userMessage());
+    }
+
+    /** P1：慢速滴流（每 150ms 一个字节）不会被 read timeout 打断，必须由墙钟看门狗掐断。 */
+    @Test public void watchdogCutsSlowDripSocket() throws Exception {
+        final ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        Thread serverThread = new Thread(() -> {
+            try (Socket socket = server.accept()) {
+                InputStream in = socket.getInputStream();
+                int p3 = -1, p2 = -1, p1 = -1, c;
+                while ((c = in.read()) >= 0) {
+                    if (p3 == '\r' && p2 == '\n' && p1 == '\r' && c == '\n') break;
+                    p3 = p2;
+                    p2 = p1;
+                    p1 = c;
+                }
+                OutputStream out = socket.getOutputStream();
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        + "Content-Length: 40\r\nConnection: close\r\n\r\n")
+                        .getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                for (int i = 0; i < 60; i++) {
+                    Thread.sleep(150L);
+                    out.write(' ');
+                    out.flush();
+                }
+            } catch (Throwable ignored) {
+                // 客户端 abort 后写失败是预期
+            }
+        }, "drip-server");
+        serverThread.setDaemon(true);
+        serverThread.start();
+
+        try {
+            final String url = "http://127.0.0.1:" + server.getLocalPort()
+                    + "/v1/audio/transcriptions";
+            AsrPipeline pipeline = new AsrPipeline(
+                    HttpAsrTransport::new,
+                    new AsrPipeline.Endpoint() {
+                        @Override public String url() { return url; }
+                        @Override public String apiKey() { return "sk-test-123456"; }
+                        @Override public String model() { return "m"; }
+                    },
+                    new AsrRetryPolicy(), ms -> { }, Runnable::run, (c, d) -> { },
+                    System::nanoTime, 1300L);
+
+            Recorder cb = new Recorder();
+            long start = System.nanoTime();
+            pipeline.recognize(audio(8000), cb);
+            long wallMs = (System.nanoTime() - start) / 1_000_000L;
+
+            assertEquals(1, cb.failures.size());
+            assertEquals("滴流被掐断应归 TIMEOUT", AsrFailure.Kind.TIMEOUT,
+                    cb.failures.get(0).kind());
+            assertTrue("墙钟应在预算附近结束，实际 " + wallMs + "ms", wallMs < 3000L);
+        } finally {
+            server.close();
+        }
     }
 
     // ---------------- 单飞与取消 ----------------

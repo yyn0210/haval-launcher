@@ -3,6 +3,7 @@ package com.janeluo.launcher.voice.asr;
 import com.janeluo.launcher.voice.net.HttpLite;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -21,6 +22,8 @@ public final class HttpAsrTransport implements AsrTransport {
 
     /** 每次请求新建一个可变 holder，供 abort 跨线程打断。 */
     private final AtomicReference<HttpURLConnection> live = new AtomicReference<>();
+    /** 响应体流同样要能跨线程关闭：只 disconnect 时，阻塞中的 read 未必立刻返回。 */
+    private final AtomicReference<InputStream> liveInput = new AtomicReference<>();
 
     @Override
     public AsrHttpResponse post(String url, String apiKey, String boundary,
@@ -33,13 +36,17 @@ public final class HttpAsrTransport implements AsrTransport {
                 url, headers, boundary,
                 new String[]{"model"}, new String[]{model},
                 "file", "speech.wav", "audio/wav", wav,
-                connectTimeoutMs, readTimeoutMs, live);
+                connectTimeoutMs, readTimeoutMs, live, liveInput);
         return new AsrHttpResponse(raw.code, raw.body,
                 raw.header("x-siliconcloud-trace-id"), parseRetryAfter(raw.header("Retry-After")));
     }
 
     @Override
     public void abort() {
+        InputStream in = liveInput.get();
+        if (in != null) {
+            try { in.close(); } catch (Throwable ignored) { }
+        }
         HttpURLConnection c = live.get();
         if (c != null) {
             try { c.disconnect(); } catch (Throwable ignored) { }

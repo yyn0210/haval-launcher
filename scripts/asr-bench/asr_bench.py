@@ -346,9 +346,6 @@ def write_report(path, args, entries, results, audio_info):
     lines.append("")
     lines.append("| 类别 | 样本 | 关键词命中 | 精确匹配 | 空识别 | p50 | p95 |")
     lines.append("| --- | --- | --- | --- | --- | --- | --- |")
-    lines.append("")
-    lines.append("> 说明：「空识别」「p50/p95」的分母是 **2xx 成功样本**，"
-                 "与「样本」总数不同；失败样本只计入前两列的命中统计。")
     for cat in CATEGORY_ORDER:
         group = [r for r in results if r.entry.category == cat]
         if not group:
@@ -363,6 +360,9 @@ def write_report(path, args, entries, results, audio_info):
             sum(1 for r in group if r.exact), gl,
             sum(1 for r in gok if r.empty), len(gok),
             fmt_ms(percentile(gt, 50)), fmt_ms(percentile(gt, 95))))
+    lines.append("")
+    lines.append("> 说明：「空识别」「p50/p95」的分母是 **2xx 成功样本**，与「样本」总数不同；"
+                 "「关键词命中」「精确匹配」列按全部样本统计（含失败样本）。")
     lines.append("")
     lines.append("## 明细")
     lines.append("")

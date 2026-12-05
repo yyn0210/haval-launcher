@@ -111,7 +111,7 @@ public final class NavigationSkills {
                 for (int i = 0; i < 30 && !done[0]; i++) {
                     try { Thread.sleep(100); } catch (InterruptedException ignored) {}
                 }
-                VoiceProbe.log("导航", "高德 POI JSON sent=" + sent[0] + " "
+                VoiceProbe.log("导航", "高德 POI sent=" + sent[0] + " "
                 + LogPrivacy.textHint("dest", target));
                 if (sent[0]) return "已为你导航到" + target;
             }

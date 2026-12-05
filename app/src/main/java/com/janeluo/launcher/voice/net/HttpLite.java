@@ -54,7 +54,8 @@ public final class HttpLite {
                                           String boundary, String[] fieldNames, String[] fieldValues,
                                           String fileField, String fileName, String fileContentType,
                                           byte[] fileData, int connectTimeoutMs, int readTimeoutMs,
-                                          AtomicReference<HttpURLConnection> live)
+                                          AtomicReference<HttpURLConnection> live,
+                                          AtomicReference<InputStream> liveInput)
             throws IOException {
         HttpURLConnection conn = open(url, "POST", headers, connectTimeoutMs, readTimeoutMs);
         if (live != null) live.set(conn);
@@ -81,7 +82,17 @@ public final class HttpLite {
                 os.flush();
             }
             int code = conn.getResponseCode();
-            String text = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (liveInput != null && in != null) liveInput.set(in);
+            String text;
+            try {
+                text = readAll(in);
+            } finally {
+                if (liveInput != null) liveInput.compareAndSet(in, null);
+                if (in != null) {
+                    try { in.close(); } catch (Throwable ignored) { }
+                }
+            }
             Map<String, String> respHeaders = collectHeaders(conn);
             return new Result(code, text, respHeaders);
         } finally {
@@ -97,7 +108,7 @@ public final class HttpLite {
             throws IOException {
         Result r = postMultipartRaw(url, headers, boundary, fieldNames, fieldValues,
                 fileField, fileName, fileContentType, fileData,
-                connectTimeoutMs, readTimeoutMs, null);
+                connectTimeoutMs, readTimeoutMs, null, null);
         if (r.code >= 400) throw new IOException("HTTP " + r.code + ": " + trim(r.body));
         return r.body;
     }

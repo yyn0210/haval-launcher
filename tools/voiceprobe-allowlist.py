@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""重新生成 VoiceProbe 调用白名单（app/src/test/resources/voiceprobe-allowlist.txt）。
+"""维护 VoiceProbe 调用白名单（app/src/test/resources/voiceprobe-allowlist.txt）。
 
 任何 VoiceProbe.log / VoiceProbe.channel 调用都必须出现在白名单里，否则
 VoiceProbeLogAuditTest 失败。新增调用前请确认参数不含用户原文 / 识别文本 /
-歌名 / 目的地 / 工具参数等隐私内容；确认后用本脚本重新生成并单独评审 diff。
+唤醒词 / 歌名 / 目的地 / 工具参数等隐私内容。
 
 用法（仓库根目录）：
-  python tools/voiceprobe-allowlist.py
+  python tools/voiceprobe-allowlist.py           # 重新生成
+  python tools/voiceprobe-allowlist.py --check   # 只校验，不一致退出 1
 """
 
+import argparse
 import hashlib
 import os
 import re
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN = os.path.join(ROOT, "app", "src", "main", "java")
@@ -84,7 +87,7 @@ def extract(src, start):
     return src[start:j]
 
 
-def main():
+def scan():
     rows = []
     for dirpath, _, files in os.walk(MAIN):
         for fn in files:
@@ -96,14 +99,54 @@ def main():
             for m in PAT.finditer(src):
                 call = extract(src, m.start())
                 norm = re.sub(r"\s+", " ", call).strip()
-                rows.append("%s\t%s\t%s" % (
-                    hashlib.sha1(norm.encode("utf-8")).hexdigest(), rel, norm[:160]))
+                rows.append((hashlib.sha1(norm.encode("utf-8")).hexdigest(), rel, norm[:160]))
     rows.sort()
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(rows) + "\n")
-    print("wrote %s (%d calls)" % (OUT, len(rows)))
+    return rows
+
+
+def load_hashes(path):
+    out = set()
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            out.add(line.split("\t", 1)[0])
+    return out
+
+
+def main():
+    parser = argparse.ArgumentParser(description="维护 VoiceProbe 调用白名单")
+    parser.add_argument("--check", action="store_true", help="只校验，不一致退出 1")
+    args = parser.parse_args()
+
+    rows = scan()
+    if not args.check:
+        os.makedirs(os.path.dirname(OUT), exist_ok=True)
+        with open(OUT, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join("%s\t%s\t%s" % r for r in rows) + "\n")
+        print("wrote %s (%d calls)" % (OUT, len(rows)))
+        return 0
+
+    if not os.path.isfile(OUT):
+        print("缺少白名单: %s" % OUT)
+        return 1
+    allowed = load_hashes(OUT)
+    current = set(r[0] for r in rows)
+    missing = current - allowed
+    stale = allowed - current
+    if missing or stale:
+        print("白名单与源码不一致：新增/修改 %d 条，失效 %d 条" % (len(missing), len(stale)))
+        for h, rel, call in rows:
+            if h in missing:
+                print("  + %s  %s" % (rel, call))
+        for h in sorted(stale):
+            print("  - %s（已不存在）" % h)
+        print("确认新调用不含隐私后运行：python tools/voiceprobe-allowlist.py")
+        return 1
+    print("白名单一致（%d calls）" % len(rows))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

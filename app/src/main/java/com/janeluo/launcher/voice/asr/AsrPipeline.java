@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.LongSupplier;
 
 /**
@@ -48,10 +50,18 @@ public final class AsrPipeline {
     /** 契约 §7：< 1KB 认为录音没起来。 */
     public static final int MIN_AUDIO_BYTES = 1024;
 
-    /** 到点强制 abort 的看门狗：上传阻塞、慢速滴流也能被掐断。 */
-    private static final ScheduledExecutorService WATCHDOG =
-            Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "voice-asr-watchdog");
+    /** 到点必须能放弃请求：单次请求跑在独立线程，`get(timeout)` 到点后 abort 并丢弃。 */
+    private static final ExecutorService REQUEST_RUNNER =
+            Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "voice-asr-request");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** abort 可能因底层 close 阻塞：放到独立线程，不能拖住会话。 */
+    private static final ExecutorService ABORTER =
+            Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "voice-asr-abort");
                 t.setDaemon(true);
                 return t;
             });
@@ -156,17 +166,23 @@ public final class AsrPipeline {
             int readTimeout = (int) readBudget;
 
             AsrHttpResponse response = null;
-            // 墙钟看门狗：到 deadline 直接 abort，覆盖上传阻塞/慢速滴流
-            final AsrTransport wdTransport = transport;
-            long watchdogMs = Math.max(1L, remainingMs(deadlineNs));
-            ScheduledFuture<?> watchdog = WATCHDOG.schedule(() -> {
-                try { wdTransport.abort(); } catch (Throwable ignored) { }
-            }, watchdogMs, TimeUnit.MILLISECONDS);
+            // 墙钟看门狗：请求跑在独立线程，get(deadline) 到点 abort 并放弃，
+            // 上传阻塞 / 慢速滴流都不能拖住主流程。
+            final long waitMs = Math.max(1L, remainingMs(deadlineNs));
+            final int ct = connectTimeout;
+            final int rt = readTimeout;
+            Future<AsrHttpResponse> future = REQUEST_RUNNER.submit(
+                    () -> transport.post(url, key, newBoundary(), model, wav, ct, rt));
+            boolean abandoned = false;
             try {
-                response = transport.post(url, key, newBoundary(), model, wav,
-                        connectTimeout, readTimeout);
+                response = future.get(waitMs, TimeUnit.MILLISECONDS);
                 if (!isCurrent(job)) return;
-                if (response.code >= 200 && response.code < 300) {
+                if (remainingMs(deadlineNs) <= 0L) {
+                    // abort 可能让 read 返回 EOF 而不抛异常：到点后别把截断响应当成功
+                    last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, "watchdog deadline");
+                    log(job, "WATCHDOG 到点中止(响应已回) 尝试=" + attempts
+                            + " 耗时=" + elapsedMs(startNs) + "ms");
+                } else if (response.code >= 200 && response.code < 300) {
                     String text = extractText(response.body);
                     if (!text.isEmpty()) {
                         log(job, "trace=" + dash(response.traceId) + " http=" + response.code
@@ -196,31 +212,48 @@ public final class AsrPipeline {
                             + " vendor=" + dash(providerCode) + " " + last.kind()
                             + " 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
                 }
-            } catch (SocketTimeoutException e) {
-                last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, e.getClass().getSimpleName());
-                log(job, "TIMEOUT 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
-            } catch (InterruptedIOException e) {
-                if (job.cancelled) return;
-                last = AsrFailure.of(AsrFailure.Kind.NETWORK, "interrupted");
-                log(job, "NETWORK(中断) 尝试=" + attempts);
-            } catch (IOException e) {
+            } catch (TimeoutException te) {
+                abandoned = true;
+                future.cancel(true);
+                last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, "watchdog deadline");
+                log(job, "WATCHDOG 到点中止 尝试=" + attempts
+                        + " 耗时=" + elapsedMs(startNs) + "ms");
+            } catch (ExecutionException ee) {
                 if (job.cancelled || !isCurrent(job)) return;
-                if (remainingMs(deadlineNs) <= 0L) {
-                    last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, "watchdog deadline");
-                    log(job, "WATCHDOG 到点中止 尝试=" + attempts
-                            + " 耗时=" + elapsedMs(startNs) + "ms");
+                Throwable cause = ee.getCause() == null ? ee : ee.getCause();
+                if (cause instanceof SocketTimeoutException
+                        || remainingMs(deadlineNs) <= 0L) {
+                    last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, cause.toString());
+                    log(job, "TIMEOUT 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
+                } else if (cause instanceof InterruptedIOException) {
+                    last = AsrFailure.of(AsrFailure.Kind.NETWORK, "interrupted");
+                    log(job, "NETWORK(中断) 尝试=" + attempts);
+                } else if (cause instanceof IOException) {
+                    last = AsrFailure.of(AsrFailure.Kind.NETWORK, cause.toString());
+                    log(job, "NETWORK 尝试=" + attempts + " " + dash(cause.getClass().getSimpleName()));
                 } else {
-                    last = AsrFailure.of(AsrFailure.Kind.NETWORK, e.toString());
-                    log(job, "NETWORK 尝试=" + attempts + " " + dash(e.getClass().getSimpleName()));
+                    last = AsrFailure.of(AsrFailure.Kind.SERVER, cause.toString());
+                    log(job, "SERVER 尝试=" + attempts + " " + dash(cause.getClass().getSimpleName()));
                 }
-            } catch (Throwable t) {
-                if (job.cancelled || !isCurrent(job)) return;
-                last = AsrFailure.of(AsrFailure.Kind.SERVER, t.toString());
-                log(job, "SERVER 尝试=" + attempts + " " + dash(t.getClass().getSimpleName()));
+            } catch (InterruptedException ie) {
+                future.cancel(true);
+                abandoned = true;
+                Thread.currentThread().interrupt();
+                if (!job.cancelled) fail(job, AsrFailure.of(AsrFailure.Kind.NETWORK, "interrupted"));
+                return;
             } finally {
-                watchdog.cancel(false);
                 job.transport = null;
-                try { transport.abort(); } catch (Throwable ignored) { }
+                final AsrTransport t = transport;
+                if (abandoned) {
+                    // 到点/中断：abort 交给独立线程，避免底层 close 阻塞会话
+                    try {
+                        ABORTER.execute(() -> {
+                            try { t.abort(); } catch (Throwable ignored) { }
+                        });
+                    } catch (Throwable ignored) { }
+                } else {
+                    try { transport.abort(); } catch (Throwable ignored) { }
+                }
             }
 
             if (!isCurrent(job)) return;

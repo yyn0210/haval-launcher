@@ -7,6 +7,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -14,6 +15,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -28,7 +31,7 @@ import static org.junit.Assert.assertTrue;
  *
  * 维护：确认新调用不含用户内容后，用
  *   python <repo>/tools/voiceprobe-allowlist.py
- * 重新生成（脚本与解析规则同源），并在评审里单独审视新增条目。
+ * 重新生成（与 `--check` 校验同一份解析规则），并在评审里单独审视新增条目。
  */
 public class VoiceProbeLogAuditTest {
 
@@ -46,8 +49,7 @@ public class VoiceProbeLogAuditTest {
         File root = mainSourceRoot();
         assertTrue("找不到源码目录: " + root.getAbsolutePath(), root.isDirectory());
 
-        List<Call> calls = new ArrayList<>();
-        collect(root, root, calls);
+        List<Call> calls = scan(root);
         assertTrue("扫描到的 VoiceProbe 调用过少，解析器可能失效: " + calls.size(),
                 calls.size() >= MIN_EXPECTED_CALLS);
 
@@ -74,7 +76,47 @@ public class VoiceProbeLogAuditTest {
                 + stale, stale.length() == 0);
     }
 
+    /**
+     * 负向回归：在临时源码树里注入一处“原文进日志”，审计必须把它判为白名单外。
+     * 不依赖人工验证，防止审计器本身退化成空跑。
+     */
+    @Test public void injectedLeakInTempTreeIsCaught() throws Exception {
+        File tmp = Files.createTempDirectory("vp-audit").toFile();
+        try {
+            File pkg = new File(tmp, "com/demo");
+            assertTrue(pkg.mkdirs());
+            String code = "package com.demo;\n"
+                    + "import com.janeluo.launcher.voice.VoiceProbe;\n"
+                    + "public class Leak {\n"
+                    + "  void f(String text) { VoiceProbe.log(\"ASR\", \"leak \" + text); }\n"
+                    + "}\n";
+            Files.write(new File(pkg, "Leak.java").toPath(), code.getBytes(StandardCharsets.UTF_8));
+
+            List<Call> found = scan(tmp);
+            assertEquals("应恰好扫描到一处注入调用", 1, found.size());
+            assertFalse("注入的原文日志必须被判为白名单外",
+                    loadAllowlist().contains(found.get(0).hash));
+        } finally {
+            deleteRecursively(tmp);
+        }
+    }
+
     // ---------------- 扫描 ----------------
+
+    private static List<Call> scan(File root) throws Exception {
+        List<Call> out = new ArrayList<>();
+        collect(root, root, out);
+        return out;
+    }
+
+    private static void deleteRecursively(File f) {
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) deleteRecursively(c);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
 
     private static final class Call {
         final String path;

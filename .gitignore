@@ -40,3 +40,7 @@ Thumbs.db
 /.comet/*
 !/.comet/config.yaml
 # <<< Comet managed project state <<<
+
+# Python
+__pycache__/
+*.pyc

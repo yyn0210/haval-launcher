@@ -5,6 +5,7 @@ import android.content.Context;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.HvacBridge;
 import com.janeluo.launcher.data.HvacState;
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.sds.PlatformClient;
 import com.janeluo.launcher.voice.sds.SemanticBuilder;
@@ -187,7 +188,7 @@ public final class CarControlSkills {
             for (int i = 0; i < 30 && !done[0]; i++) Thread.sleep(100);
             String r = result[0];
             if (r == null) {
-                VoiceProbe.log("技能", "carControl 超时: " + raw);
+                VoiceProbe.log("技能", "carControl 超时 " + LogPrivacy.textHint("args", raw));
                 return op.equals("OPEN") ? ("打开" + slotName + "没有响应") : ("关闭" + slotName + "没有响应");
             }
             return r;

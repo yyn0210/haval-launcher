@@ -41,6 +41,8 @@ public final class VoiceSettingsPanel extends ScrollView {
     private final WakeWordSettings wakeWord;
     private LinearLayout column;
     private final Map<String, SettingsRows.Row> valueRows = new HashMap<>();
+    /** 待执行的滚动恢复监听：快速连续 build() 时只保留最后一个，避免叠加。 */
+    private View.OnLayoutChangeListener pendingScrollRestore;
 
     public VoiceSettingsPanel(Context c) {
         super(c);
@@ -60,6 +62,7 @@ public final class VoiceSettingsPanel extends ScrollView {
 
     private void build() {
         final int y = getScrollY();
+        clearPendingScrollRestore();
         removeAllViews();
         valueRows.clear();
         column = new LinearLayout(ctx);
@@ -212,16 +215,30 @@ public final class VoiceSettingsPanel extends ScrollView {
      */
     private void restoreScrollAfterLayout(final int y) {
         if (y <= 0) return;
+        clearPendingScrollRestore();
         final View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View v, int left, int top, int right, int bottom,
                                                  int oldLeft, int oldTop, int oldRight, int oldBottom) {
-                v.removeOnLayoutChangeListener(this);
+                if (pendingScrollRestore != this) return;
+                clearPendingScrollRestore();
                 int max = Math.max(0, computeVerticalScrollRange() - getHeight());
                 scrollTo(0, Math.min(y, max));
             }
         };
+        pendingScrollRestore = listener;
         addOnLayoutChangeListener(listener);
         requestLayout();
+    }
+
+    private void clearPendingScrollRestore() {
+        View.OnLayoutChangeListener l = pendingScrollRestore;
+        pendingScrollRestore = null;
+        if (l != null) removeOnLayoutChangeListener(l);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        clearPendingScrollRestore();
+        super.onDetachedFromWindow();
     }
 
     /** 开关影响 Dock 语音入口时立刻刷新，避免要重开设置页才看到变化。 */

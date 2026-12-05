@@ -90,7 +90,7 @@ L1 无 partial：**首字可用 = 整句返回**。TTFB 仅用于区分“网络
 | 不重试 | `400` / `401` / `403` / `404` / 空识别 / 本地 <1KB |
 | 退避 | 网络/超时 `300ms + U(0,150)`；过载/5xx `800ms + U(0,150)`；429 `Retry-After + U(0,100)` |
 | 重试预算门槛 | 剩余 − 退避 ≥ **4000ms**，否则不重试（首轮 12s 超时即不再重试） |
-| 墙钟看门狗 | 每次尝试按剩余预算调度 `abort()`；到点即使上传阻塞/慢速滴流也会被掐断，归类 `TIMEOUT` |
+| 墙钟看门狗 | 请求跑在独立线程，`Future.get(deadline)` 到点即放弃并异步 `abort()`；上传阻塞/慢速滴流都不能拖住会话，归类 `TIMEOUT` |
 | 幂等 | POST 无副作用，最多 2 次 |
 
 单飞与释放：同一时刻只有一个识别请求；新请求先 abort 旧连接并丢弃旧回调；取消时断开连接、释放录音与 audio focus；keep-alive 由 `HttpURLConnection` 管理，不建长连接。
@@ -144,7 +144,8 @@ L1 无 partial：**首字可用 = 整句返回**。TTFB 仅用于区分“网络
 - 厂商 `message` 仅 `BuildConfig.DEBUG` 输出。
 - 实现：`voice/LogPrivacy.java`；全仓 `VoiceProbe.log/channel` 调用由
   `VoiceProbeLogAuditTest` 按 SHA-1 白名单审计——新增/修改调用必然失败，
-  需用 `tools/voiceprobe-allowlist.py` 重生成并在评审中单独确认。
+  需用 `tools/voiceprobe-allowlist.py` 重生成并在评审中单独确认；
+  `--check` 可在 CI/本地直接校验一致性，临时源码树注入泄漏有自动化负向用例兜底。
 
 ## 11. 未验证项
 
