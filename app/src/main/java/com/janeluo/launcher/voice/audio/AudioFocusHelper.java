@@ -20,11 +20,15 @@ public final class AudioFocusHelper {
     private AudioManager.OnAudioFocusChangeListener focusListener;
     private volatile boolean recordFocus;
     private boolean ttsFocus;
-    /** record focus 的 pending-grant 代际：cancel 后迟到的 grant 必须立即放弃。 */
-    private final RecordFocusGate recordGate = new RecordFocusGate();
+    /** record focus 的原子状态机：grant 与 cancel 同一把锁，杜绝 check-then-act 窗口。 */
+    private final RecordFocusController recordCtl = new RecordFocusController();
+    private final RecordFocusController.Abandoner recordAbandoner;
 
     public AudioFocusHelper(Context c) {
         am = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+        recordAbandoner = () -> {
+            try { if (am != null) am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
+        };
     }
 
     /** 录音焦点：EXCLUSIVE + TRANSIENT，避免与原车语音同时抓麦。 */
@@ -40,7 +44,7 @@ public final class AudioFocusHelper {
 
     public boolean requestRecordFocus() {
         if (am == null) return false;
-        final int req = recordGate.begin();
+        final int req = recordCtl.begin();
         boolean granted = false;
         try {
             int r = am.requestAudioFocus(focusListener(), AudioManager.STREAM_MUSIC,
@@ -49,27 +53,26 @@ public final class AudioFocusHelper {
         } catch (Throwable t) {
             VoiceProbe.log("音频焦点", "申请录音焦点异常: " + t);
         }
-        // grant 返回时可能已经被 cancel/新请求取代：立刻 abandon，不把焦点留在手里
-        if (!recordGate.grant(req)) {
-            if (granted) {
-                try { am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
+        // grant-生效与 cancel 在同一把锁内完成：不存在「grant 已通过但 cancel 判定无归属」的窗口
+        synchronized (recordCtl) {
+            boolean held = recordCtl.onGrant(req, granted, recordAbandoner);
+            recordFocus = held;
+            if (!held) {
+                if (!recordCtl.isCurrent(req)) {
+                    VoiceProbe.log("音频焦点", "录音焦点请求已失效，grant 后立即放弃");
+                } else {
+                    VoiceProbe.log("音频焦点", "录音焦点未授予（存在争抢风险，继续录音）");
+                }
+                return false;
             }
-            recordFocus = false;
-            VoiceProbe.log("音频焦点", "录音焦点请求已失效，grant 后立即放弃");
-            return false;
         }
-        recordFocus = granted;
-        if (!recordFocus) VoiceProbe.log("音频焦点", "录音焦点未授予（存在争抢风险，继续录音）");
-        return recordFocus;
+        return true;
     }
 
     public void releaseRecordFocus() {
-        recordGate.cancel(); // 先让在途 grant 失效（pending-grant 窗口）
-        if (am == null) return;
-        synchronized (this) {
-            if (!recordFocus) return;
-            try { am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
-            recordFocus = false;
+        synchronized (recordCtl) {
+            recordCtl.release(am == null ? null : recordAbandoner);
+            recordFocus = recordCtl.holds();
         }
     }
 
