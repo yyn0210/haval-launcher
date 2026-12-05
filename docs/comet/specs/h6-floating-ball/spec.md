@@ -29,7 +29,7 @@ Scenario: 球体内容为「大数值 + 小单位」两段：数值用 `Design.n
 ## 4. 四种显示样式
 
 Scenario: 显示样式由设置项决定，默认车速；四选一取值与内容如下，数据无效时不显示 0，显示「—」：
-- 车速：整数 km/h，如 `30` + `km/h`，取自 `DataHub.vehicle.vehicle_speed`（`car.basic.vehicle_speed`）；
+- 车速：整数 km/h，如 `30` + `km/h`，取自 `DataHub.vehicle.vehicle_speed`（`speedValid=false` 时「—」）。数值按灵控球 v9 算法换算：VHAL `0x11600207` 原始 float → `raw<1 ? 0 : round(raw*1.03+1.3)`；`car.basic.vehicle_speed`（0.1km/h 定点）仅在 VHAL 样本超过 10s 不可用时兜底；
 - 车外温度：整数摄氏度带正负号，如 `26` + `℃`，取自 `DataHub.vehicle.outside_temp`（`outsideTempValid=false` 时「—」）；
 - 指南针：大字为方位角整数度数（如 `32°`），小字为八方位汉字（北/东北/东/东南/南/西南/西/西北），取自 `DataHub.offroad.bearing`（`bearingValid=false` 时「—」）；
 - 海拔气压：大字为气压整数（如 `1013`）+ 小字 `hPa`，下方副行小字显示 `海拔 123 m`；气压取自 `offroad.baroHpa`、海拔取自 `offroad.altitude`，单项无效时该行「—」，两项都无效时整体「—」。

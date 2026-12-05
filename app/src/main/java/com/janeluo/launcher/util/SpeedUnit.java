@@ -1,17 +1,28 @@
 package com.janeluo.launcher.util;
 
 /**
- * 车速量纲换算（2026-11-28，实车 30 多显示 300 多）。
+ * 车速量纲换算（2026-12-05 按灵控球 v9 实测算法重写）。
  *
- * 两条真实通路单位不同：
- * - adapter 的 {@code car.basic.vehicle_speed} 是 0.1km/h 定点值（30.5 → "305"）；
- * - VHAL 0x11600207 原值可能是 km/h 或 0.1km/h（按 CarPropertyConfig 判定）。
- * 这里统一换算为 km/h 并夹取到本车上限，避免驾驶锁/悬浮球/卡片拿到 10 倍值。
- * 纯 Java 实现，便于用 javac/java 直接验证。
+ * <p>灵控球悬浮球的车速取自 {@code VehicleActor.getSpeed()}：
+ * {@code speedWithQnx(getFloatProperty(0x11600207, 0))}，即
+ * {@code raw < 1 ? 0 : round(raw * 1.03 + 1.3)}，不除以 10、也不按
+ * CarPropertyConfig.max 猜量纲。反编译位置：
+ * {@code com/gwm/dynamiclauncher/model/vehicle/VehicleActor.smali}
+ * （getSpeed / cmdSpeedChange）与
+ * {@code com/gwm/dynamiclauncher/utils/VehicleConverUtilExtKt.smali}（speedWithQnx）。
+ *
+ * <p>adapter 的 {@code car.basic.vehicle_speed} 是另一条总线，实车为 0.1km/h
+ * 定点值（30.5 → "305"）；它只在 Aptiv VHAL 车速不可用时兜底。
+ *
+ * <p>纯 Java 实现，便于用 javac/java 或 JVM 单测直接验证。
  */
 public final class SpeedUnit {
     /** 本车最高车速（km/h），超出按上限显示，避免异常信号打进 UI。 */
     public static final int MAX_KMH = 240;
+
+    /** 灵控球 v9 {@code speedWithQnx} 的换算系数与零点补偿。 */
+    public static final float QNX_SCALE = 1.03f;
+    public static final float QNX_OFFSET = 1.3f;
 
     /** adapter 车速（0.1km/h 定点字符串）→ km/h。 */
     public static int adapterKmh(String value) {
@@ -24,17 +35,14 @@ public final class SpeedUnit {
     }
 
     /**
-     * VHAL 原始车速 → km/h。
+     * VHAL 车速（0x11600207 原始 float）→ km/h，逐位对齐灵控球 v9：
+     * 原始值小于 1 视为 0（静止/无效），否则 {@code round(raw * 1.03 + 1.3)}。
      *
-     * @param raw       原始 float
-     * @param unitScale 0.1=原始值为 0.1km/h；其他按 km/h 处理
+     * @param raw VHAL {@code PERF_VEHICLE_SPEED} 原始 float（km/h 量纲）
      */
-    public static int vhalKmh(float raw, float unitScale) {
-        if (raw <= 0f) return 0;
-        int kmh = unitScale < 1f
-                ? Math.round(raw * unitScale)
-                : Math.round(raw * 1.02929f + 1.3f);
-        return clamp(kmh);
+    public static int vhalKmh(float raw) {
+        if (raw < 1f) return 0;
+        return clamp(Math.round(raw * QNX_SCALE + QNX_OFFSET));
     }
 
     private static int clamp(int v) {
