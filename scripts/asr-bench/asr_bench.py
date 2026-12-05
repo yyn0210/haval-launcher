@@ -3,11 +3,11 @@
 """ASR L1 基准（XingChenASR-V3.2-Ultra）。
 
 一条命令跑完 10 条录音，输出：
-  - 整句延迟 p50 / p95（契约 §5：p50 ≤ 1200ms、p95 ≤ 2000ms）
-  - 首字可用时间（L1 非流式，等于整句返回时刻；同时记录 TTFB 供对照）
+  - 整句延迟 p50 / p95（契约 v1.1 §5：p50 ≤ 1200ms、p95 ≤ 2000ms）
+  - 首字可用时间（L1 非流式，等于整句返回 = total；TTFB 单列，仅作网络对照）
   - 空识别率
   - 空调 / 车窗 / 导航 / 点歌 四类车控词的关键词命中率与精确匹配率
-  - 一份 markdown 报告
+  - 一份 markdown 报告（默认落仓库根 docs/analysis/）
 
 用法（PowerShell）：
   $env:SILICONFLOW_API_KEY = "sk-..."
@@ -17,17 +17,15 @@
   python scripts/asr-bench/asr_bench.py --dry-run
 
 只依赖 Python 标准库。录音规格：16kHz / 16bit / 单声道 WAV；
-其它采样率/声道会在本机用 audioop 转换（Python 3.13 起 audioop 移除，届时请先转码）。
+只有确实需要转码时才导入 audioop（Python 3.13 已移除该模块，届时请先自行转码）。
 """
 
 import argparse
-import audioop
 import datetime
 import http.client
 import json
 import math
 import os
-import statistics
 import sys
 import time
 import uuid
@@ -41,6 +39,9 @@ CATEGORY_ORDER = ["空调", "车窗", "导航", "点歌"]
 TARGET_P50_MS = 1200.0
 TARGET_P95_MS = 2000.0
 SAMPLE_RATE = 16000
+EXPECTED_SAMPLES = 10
+MIN_SAMPLE_MS = 1000
+MAX_SAMPLE_MS = 10000
 
 
 class Entry(object):
@@ -62,6 +63,10 @@ class Result(object):
         self.error = ""
         self.trace = ""
         self.converted = ""
+
+    @property
+    def ok(self):
+        return 200 <= self.http < 300 and not self.error
 
     @property
     def empty(self):
@@ -117,8 +122,18 @@ def load_manifest(path):
     return entries
 
 
+def _audioop():
+    """仅在真正需要转码时导入；Python 3.13+ 已移除该模块。"""
+    try:
+        import audioop  # noqa: F401
+        return audioop
+    except ImportError:
+        raise IOError("录音需要转码，但当前 Python 已移除 audioop（3.13+）；"
+                      "请先用 ffmpeg 转成 16kHz/16bit/单声道 WAV")
+
+
 def prepare_wav(path):
-    """返回 (wav_bytes, info)。统一成 16k/16bit/单声道。"""
+    """返回 (wav_bytes, info)。统一成 16k/16bit/单声道；合规文件不碰 audioop。"""
     if not os.path.isfile(path):
         raise IOError("录音不存在: %s" % path)
     with wave.open(path, "rb") as w:
@@ -128,6 +143,17 @@ def prepare_wav(path):
         frames = w.readframes(w.getnframes())
     original = "%dHz/%dch/%dbit" % (rate, channels, width * 8)
     converted = []
+
+    need_convert = channels != 1 or width != 2 or rate != SAMPLE_RATE
+    if not need_convert:
+        info = {
+            "original": original,
+            "converted": "",
+            "duration_ms": int(len(frames) * 1000 / (SAMPLE_RATE * 2)),
+        }
+        return io_bytes(frames, SAMPLE_RATE, 2, 1), info
+
+    audioop = _audioop()
     if channels == 2:
         frames = audioop.tomono(frames, width, 0.5, 0.5)
         converted.append("mono")
@@ -136,7 +162,13 @@ def prepare_wav(path):
         raise IOError("不支持的声道数: %d（%s）" % (channels, path))
     if width == 2:
         pass
-    elif width in (1, 3, 4):
+    elif width == 1:
+        # 8-bit WAV 是无符号，lin2lin 按有符号处理会削波，先平移 128
+        frames = audioop.bias(frames, 1, 128)
+        frames = audioop.lin2lin(frames, 1, 2)
+        converted.append("16bit")
+        width = 2
+    elif width in (3, 4):
         frames = audioop.lin2lin(frames, width, 2)
         converted.append("16bit")
         width = 2
@@ -146,13 +178,12 @@ def prepare_wav(path):
         frames, _ = audioop.ratecv(frames, width, 1, rate, SAMPLE_RATE, None)
         converted.append("%d->%dHz" % (rate, SAMPLE_RATE))
         rate = SAMPLE_RATE
-    buf = io_bytes(frames, rate, width, 1)
     info = {
         "original": original,
         "converted": ",".join(converted),
         "duration_ms": int(len(frames) * 1000 / (SAMPLE_RATE * 2)),
     }
-    return buf, info
+    return io_bytes(frames, rate, width, 1), info
 
 
 def io_bytes(frames, rate, width, channels):
@@ -218,7 +249,7 @@ def call_asr(base, model, key, wav, timeout_s):
         data = json.loads(payload)
     except ValueError:
         data = None
-    if code not in (200, 201):
+    if not (200 <= code < 300):
         if isinstance(data, dict):
             error = "HTTP %d code=%s %s" % (code, data.get("code", ""), data.get("message", ""))
         else:
@@ -229,6 +260,8 @@ def call_asr(base, model, key, wav, timeout_s):
             nested = data.get("data")
             if isinstance(nested, dict):
                 text = (nested.get("text") or "").strip()
+        if not text and data.get("code") not in (None, "", 0):
+            error = "HTTP %d code=%s %s" % (code, data.get("code"), data.get("message", ""))
     else:
         error = "响应不是 JSON: " + payload[:120]
     return text, code, ttfb, total, trace, error
@@ -256,9 +289,13 @@ def fmt_pct(v):
     return "-" if v is None else "%.1f%%" % (v * 100.0)
 
 
+def success_results(results):
+    return [r for r in results if r.ok]
+
+
 def write_report(path, args, entries, results, audio_info):
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    ok = [r for r in results if r.http == 200 and not r.error]
+    ok = success_results(results)
     totals = [r.total_ms for r in ok if r.total_ms is not None]
     ttfbs = [r.ttfb_ms for r in ok if r.ttfb_ms is not None]
     p50 = percentile(totals, 50)
@@ -280,7 +317,7 @@ def write_report(path, args, entries, results, audio_info):
                     sum(durations) / 1000.0 if durations else 0.0,
                     (min(durations) / 1000.0) if durations else 0.0,
                     (max(durations) / 1000.0) if durations else 0.0))
-    lines.append("- 请求字段：`model` + `file`（与契约 v1.0 §2 一致，不发 language）")
+    lines.append("- 请求字段：`model` + `file`（契约 v1.1 §2，不发 language）")
     if conversions:
         lines.append("- 本机转码：%s" % "、".join(conversions))
     lines.append("")
@@ -288,17 +325,21 @@ def write_report(path, args, entries, results, audio_info):
     lines.append("")
     lines.append("| 指标 | 实测 | 契约目标 | 判定 |")
     lines.append("| --- | --- | --- | --- |")
-    lines.append("| 成功样本 | %d / %d | - | - |" % (len(ok), len(results)))
-    lines.append("| 整句延迟 p50 | %s ms | ≤ %d ms | %s |"
+    lines.append("| 成功样本（2xx） | %d / %d | - | - |" % (len(ok), len(results)))
+    lines.append("| 首字可用 p50（=整句返回） | %s ms | ≤ %d ms | %s |"
                  % (fmt_ms(p50), TARGET_P50_MS,
                     "-" if p50 is None else ("达标" if p50 <= TARGET_P50_MS else "未达标")))
-    lines.append("| 整句延迟 p95 | %s ms | ≤ %d ms | %s |"
+    lines.append("| 首字可用 p95（=整句返回） | %s ms | ≤ %d ms | %s |"
                  % (fmt_ms(p95), TARGET_P95_MS,
                     "-" if p95 is None else ("达标" if p95 <= TARGET_P95_MS else "未达标")))
-    lines.append("| 首字可用（≈整句返回，TTFB p50） | %s ms | - | - |" % fmt_ms(percentile(ttfbs, 50)))
+    lines.append("| TTFB p50（仅网络对照） | %s ms | - | - |"
+                 % fmt_ms(percentile(ttfbs, 50)))
     lines.append("| 空识别率 | %s | 越低越好 | - |" % fmt_pct(empty_rate))
     lines.append("| 精确匹配率 | %s | 参考 | - |" % fmt_pct(exact_rate))
     lines.append("| 关键词命中率（全部样本） | %s | 参考 | - |" % fmt_pct(keyword_rate))
+    lines.append("")
+    lines.append("> p50/p95 **只统计 2xx 成功样本**；失败/超时不计入延迟分位数，"
+                 "尾部延迟会偏乐观，失败耗时请看明细里对应行（延迟列为 `-`）。")
     lines.append("")
     lines.append("## 四类车控词")
     lines.append("")
@@ -309,7 +350,7 @@ def write_report(path, args, entries, results, audio_info):
         if not group:
             lines.append("| %s | 0 | - | - | - | - | - |" % cat)
             continue
-        gok = [r for r in group if r.http == 200 and not r.error]
+        gok = [r for r in group if r.ok]
         gt = [r.total_ms for r in gok if r.total_ms is not None]
         gl = len(group)
         lines.append("| %s | %d | %d/%d | %d/%d | %d/%d | %s | %s |" % (
@@ -321,30 +362,37 @@ def write_report(path, args, entries, results, audio_info):
     lines.append("")
     lines.append("## 明细")
     lines.append("")
-    lines.append("| # | 文件 | 类别 | 期望 | 识别结果 | 命中 | 首字可用 ms | TTFB ms | HTTP | 备注 |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| # | 文件 | 类别 | 期望 | 识别结果 | 命中 | 首字可用 ms | TTFB ms | HTTP | Trace ID | 备注 |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in results:
         name = os.path.basename(r.entry.path)
         note = r.error or r.converted or ""
-        lines.append("| %d | %s | %s | %s | %s | %s | %s | %s | %d | %s |" % (
+        # 失败行延迟置 -，避免把错误响应的 1ms 当成有效延迟
+        total = r.total_ms if r.ok else None
+        ttfb = r.ttfb_ms if r.ok else None
+        lines.append("| %d | %s | %s | %s | %s | %s | %s | %s | %d | %s | %s |" % (
             r.entry.index, name, r.entry.category,
             r.entry.expected.replace("|", "\\|"),
             (r.text or "（空）").replace("|", "\\|"),
             "✓" if r.keyword_hit else "✗",
-            fmt_ms(r.total_ms), fmt_ms(r.ttfb_ms), r.http, note.replace("|", "\\|")))
+            fmt_ms(total), fmt_ms(ttfb), r.http,
+            (r.trace or "-").replace("|", "\\|"),
+            note.replace("|", "\\|")))
     lines.append("")
     lines.append("## 结论")
     lines.append("")
     verdict = []
     if p50 is not None:
-        verdict.append("p50 %s %s 1200ms" % (fmt_ms(p50), "≤" if p50 <= TARGET_P50_MS else ">"))
+        verdict.append("首字可用 p50 %s %s 1200ms"
+                       % (fmt_ms(p50), "≤" if p50 <= TARGET_P50_MS else ">"))
     if p95 is not None:
-        verdict.append("p95 %s %s 2000ms" % (fmt_ms(p95), "≤" if p95 <= TARGET_P95_MS else ">"))
+        verdict.append("p95 %s %s 2000ms"
+                       % (fmt_ms(p95), "≤" if p95 <= TARGET_P95_MS else ">"))
     if empty_rate is not None:
         verdict.append("空识别 %s" % fmt_pct(empty_rate))
     lines.append("；".join(verdict) if verdict else "无成功样本，无法判定。")
     lines.append("")
-    lines.append("> 说明：L1 为非流式接口，没有 partial；表中「首字可用」即整句返回时刻，"
+    lines.append("> 说明：L1 为非流式接口，没有 partial；「首字可用」即整句返回（total），"
                  "TTFB 是响应头到达时刻，两者差值即 JSON 下载耗时。")
     lines.append("> 报告不含 API Key、不含音频；识别文本属于测试录音内容，分享前请自行确认。")
 
@@ -357,13 +405,14 @@ def write_report(path, args, entries, results, audio_info):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ASR L1 基准（XingChenASR-V3.2-Ultra）")
     here = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.dirname(os.path.dirname(here))
     parser.add_argument("--manifest", default=os.path.join(here, "manifest.tsv"))
     parser.add_argument("--base", default=DEFAULT_BASE)
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--key-env", default=DEFAULT_KEY_ENV)
     parser.add_argument("--timeout", type=float, default=20.0)
     parser.add_argument("--out", default=None,
-                        help="报告路径，默认 docs/analysis/asr-bench-<时间>.md")
+                        help="报告路径，默认 <repo>/docs/analysis/asr-bench-<时间>.md")
     parser.add_argument("--dry-run", action="store_true", help="只校验录音与清单，不联网")
     args = parser.parse_args(argv)
 
@@ -384,6 +433,17 @@ def main(argv=None):
         print("请按 manifest.tsv 命名放好 10 条 16kHz/16bit/单声道 WAV 后重跑。")
         return 3
 
+    warnings = []
+    if len(prepared) != EXPECTED_SAMPLES:
+        warnings.append("清单 %d 条，契约要求 %d 条" % (len(prepared), EXPECTED_SAMPLES))
+    for e, wav, info in prepared:
+        ms = info["duration_ms"]
+        if ms < MIN_SAMPLE_MS or ms > MAX_SAMPLE_MS:
+            warnings.append("%s 时长 %.1fs，建议 1–10s"
+                            % (os.path.basename(e.path), ms / 1000.0))
+    for w in warnings:
+        print("警告：" + w)
+
     if args.dry_run:
         print("清单 OK：%d 条；音频格式均可读。" % len(prepared))
         for e, wav, info in prepared:
@@ -391,7 +451,8 @@ def main(argv=None):
                 e.index, os.path.basename(e.path), e.category,
                 info["original"], "转码 " + info["converted"] if info["converted"] else "原样",
                 "  %.1fs" % (info["duration_ms"] / 1000.0)))
-        print("dry-run 完成，未联网、未写报告。")
+        print("dry-run 完成，未联网、未写报告。%s"
+              % ("（有警告，见上）" if warnings else ""))
         return 0
 
     key = os.environ.get(args.key_env, "").strip()
@@ -404,8 +465,7 @@ def main(argv=None):
     out = args.out
     if not out:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M")
-        out = os.path.join(os.path.dirname(here), "docs", "analysis",
-                           "asr-bench-%s.md" % stamp)
+        out = os.path.join(repo_root, "docs", "analysis", "asr-bench-%s.md" % stamp)
 
     results = []
     audio_info = []
@@ -417,8 +477,12 @@ def main(argv=None):
         try:
             text, code, ttfb, total, trace, error = call_asr(
                 args.base, args.model, key, wav, args.timeout)
-            r.text, r.http, r.ttfb_ms, r.total_ms, r.trace, r.error = \
-                text, code, ttfb, total, trace, error
+            r.text, r.http, r.trace, r.error = text, code, trace, error
+            if r.ok:
+                r.ttfb_ms, r.total_ms = ttfb, total
+            else:
+                # 失败行不给延迟，避免误读
+                r.ttfb_ms, r.total_ms = None, None
         except Exception as ex:  # 网络/超时：如实记失败，不悄悄重试
             r.error = "%s: %s" % (type(ex).__name__, ex)
             r.http = 0
@@ -429,8 +493,8 @@ def main(argv=None):
             r.error if r.error else (r.text[:24] or "（空）")))
 
     p50, p95, empty_rate = write_report(out, args, entries, results, audio_info)
-    ok = sum(1 for r in results if r.http == 200 and not r.error)
-    print("完成：成功 %d/%d，p50 %s ms，p95 %s ms，空识别 %s"
+    ok = len(success_results(results))
+    print("完成：成功 %d/%d，首字可用 p50 %s ms，p95 %s ms，空识别 %s"
           % (ok, len(results), fmt_ms(p50), fmt_ms(p95), fmt_pct(empty_rate)))
     print("报告：%s" % out)
     return 0 if ok == len(results) else 4

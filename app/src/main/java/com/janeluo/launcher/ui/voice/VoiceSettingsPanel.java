@@ -53,15 +53,13 @@ public final class VoiceSettingsPanel extends ScrollView {
         build();
     }
 
-    /** 主题切换后就地重建行（不换实例，保留内容区滚动位置）。 */
+    /** 主题切换/局部重建后就地重建行，保留内容区滚动位置。 */
     public void rebuildForTheme() {
-        final int y = getScrollY();
         build();
-        post(() -> scrollTo(0, Math.min(y,
-                Math.max(0, computeVerticalScrollRange() - getHeight()))));
     }
 
     private void build() {
+        final int y = getScrollY();
         removeAllViews();
         valueRows.clear();
         column = new LinearLayout(ctx);
@@ -204,6 +202,9 @@ public final class VoiceSettingsPanel extends ScrollView {
                             build();
                         }));
         render();
+        // 重建后恢复滚动位置：改模型/点提示不应跳回顶部
+        post(() -> scrollTo(0, Math.min(y,
+                Math.max(0, computeVerticalScrollRange() - getHeight()))));
     }
 
     /** 开关影响 Dock 语音入口时立刻刷新，避免要重开设置页才看到变化。 */
