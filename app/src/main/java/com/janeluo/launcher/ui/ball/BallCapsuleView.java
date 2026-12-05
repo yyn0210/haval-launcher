@@ -340,7 +340,13 @@ public final class BallCapsuleView extends FrameLayout {
 
     public int mode() { return mode; }
 
-    /** 转向图的矢量降级：直行/左转/右转/掉头。 */
+    /**
+     * 转向图的矢量降级：直行/左转/右转/掉头/环岛。
+     *
+     * 掉头（3）与环岛（4）的几何直接取自 {@code NaviWidget.TurnIcon} 的对应分支，
+     * 只把其 {@code u = 0.46 * r} 换成等价的 {@code 0.23 * min(w, h)}，
+     * 保证悬浮球胶囊与桌面导航卡是同一套图形语义，避免两处各画一套后走形。
+     */
     private final class TurnArrowView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
@@ -383,15 +389,28 @@ public final class BallCapsuleView extends FrameLayout {
                     c.drawPath(path, paint);
                     arrow(c, cx + r * 0.7f, cy - r * 0.8f, 0f);
                     break;
-                case 3: // 掉头
-                    path.moveTo(cx + r * 0.2f, cy + r);
-                    path.lineTo(cx + r * 0.2f, cy - r * 0.1f);
-                    path.quadTo(cx + r * 0.2f, cy - r * 0.9f, cx - r * 0.3f, cy - r * 0.9f);
-                    path.quadTo(cx - r * 0.8f, cy - r * 0.9f, cx - r * 0.8f, cy - r * 0.3f);
-                    path.lineTo(cx - r * 0.8f, cy + r * 0.2f);
+                case 3: { // 掉头（几何与 NaviWidget.TurnIcon 同名分支一致）
+                    float u = Math.min(w, h) * 0.23f;
+                    path.moveTo(cx - u * 0.7f, cy + u);
+                    path.lineTo(cx - u * 0.7f, cy - u * 0.3f);
+                    path.cubicTo(cx - u * 0.7f, cy - u * 1.3f, cx + u * 0.7f, cy - u * 1.3f,
+                            cx + u * 0.7f, cy - u * 0.3f);
+                    path.lineTo(cx + u * 0.7f, cy + u * 0.2f);
+                    path.moveTo(cx + u * 0.1f, cy - u * 0.5f);
+                    path.lineTo(cx + u * 0.7f, cy + u * 0.2f);
+                    path.lineTo(cx + u * 1.3f, cy - u * 0.5f);
                     c.drawPath(path, paint);
-                    arrow(c, cx - r * 0.8f, cy + r * 0.2f, (float) (Math.PI / 2));
                     break;
+                }
+                case 4: { // 环岛（几何与 NaviWidget.TurnIcon 同名分支一致）
+                    float u = Math.min(w, h) * 0.23f;
+                    path.addArc(cx - u, cy - u, cx + u, cy + u, 200, 250);
+                    path.moveTo(cx + u * 0.1f, cy - u * 1.1f);
+                    path.lineTo(cx + u * 1.1f, cy - u);
+                    path.lineTo(cx + u * 0.2f, cy - u * 0.35f);
+                    c.drawPath(path, paint);
+                    break;
+                }
                 default: // 直行
                     path.moveTo(cx, cy + r);
                     path.lineTo(cx, cy - r * 0.7f);
