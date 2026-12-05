@@ -5,6 +5,7 @@ import android.content.Context;
 import com.janeluo.launcher.data.AppRepo;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.adapter.AmapJsonClient;
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.sds.PlatformClient;
 import com.janeluo.launcher.voice.sds.SemanticBuilder;
@@ -110,7 +111,8 @@ public final class NavigationSkills {
                 for (int i = 0; i < 30 && !done[0]; i++) {
                     try { Thread.sleep(100); } catch (InterruptedException ignored) {}
                 }
-                VoiceProbe.log("导航", "高德 POI JSON sent=" + sent[0] + " dest=" + target);
+                VoiceProbe.log("导航", "高德 POI JSON sent=" + sent[0] + " "
+                + LogPrivacy.textHint("dest", target));
                 if (sent[0]) return "已为你导航到" + target;
             }
             try {

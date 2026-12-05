@@ -12,6 +12,7 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.SystemClock;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import org.json.JSONArray;
@@ -115,7 +116,7 @@ public final class AiQutingClient {
                 }
             });
             new Messenger(binder).send(msg);
-            VoiceProbe.log("媒体", "爱趣听 semanticSearch: " + query);
+            VoiceProbe.log("媒体", "爱趣听 semanticSearch: " + LogPrivacy.textHint("query", query));
             return true;
         } catch (Throwable t) {
             VoiceProbe.log("媒体", "爱趣听发送失败: " + t);

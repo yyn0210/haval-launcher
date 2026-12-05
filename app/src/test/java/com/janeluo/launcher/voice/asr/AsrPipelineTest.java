@@ -13,7 +13,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class AsrPipelineTest {
@@ -29,6 +28,9 @@ public class AsrPipelineTest {
         final List<String> models = Collections.synchronizedList(new ArrayList<String>());
         final List<String> urls = Collections.synchronizedList(new ArrayList<String>());
         final List<String> keys = Collections.synchronizedList(new ArrayList<String>());
+        final List<Integer> connectTimeouts = Collections.synchronizedList(new ArrayList<Integer>());
+        final List<Integer> readTimeouts = Collections.synchronizedList(new ArrayList<Integer>());
+        final List<Long> sleepMs = Collections.synchronizedList(new ArrayList<Long>());
         final AtomicInteger calls = new AtomicInteger();
         final List<AsrTransport> created = Collections.synchronizedList(new ArrayList<AsrTransport>());
     }
@@ -45,6 +47,8 @@ public class AsrPipelineTest {
             st.models.add(model);
             st.urls.add(url);
             st.keys.add(apiKey);
+            st.connectTimeouts.add(connectTimeoutMs);
+            st.readTimeouts.add(readTimeoutMs);
             if (st.responders.isEmpty()) {
                 return new AsrHttpResponse(200, "{\"text\":\"打开空调\"}", "trace-ok", -1);
             }
@@ -69,17 +73,17 @@ public class AsrPipelineTest {
 
     private static final class Harness {
         final FakeState state = new FakeState();
+        final long[] nowNs = {0L};
         final AsrPipeline pipeline;
         final List<String> logs = Collections.synchronizedList(new ArrayList<String>());
 
-        Harness(String url, String key, String model) {
-            pipeline = build(url, key, model);
+        Harness() {
+            this("https://api.siliconflow.cn/v1/audio/transcriptions",
+                    "sk-test-123456", "XingChenAGI/XingChenASR-V3.2-Ultra");
         }
 
-        Harness() { this("https://api.siliconflow.cn/v1/audio/transcriptions", "sk-test-123456", "XingChenAGI/XingChenASR-V3.2-Ultra"); }
-
-        AsrPipeline build(final String url, final String key, final String model) {
-            return new AsrPipeline(
+        Harness(final String url, final String key, final String model) {
+            pipeline = new AsrPipeline(
                     () -> {
                         FakeTransport t = new FakeTransport(state);
                         state.created.add(t);
@@ -91,9 +95,14 @@ public class AsrPipelineTest {
                         @Override public String model() { return model; }
                     },
                     new AsrRetryPolicy(),
-                    ms -> { }, // 单测不真的睡
+                    ms -> state.sleepMs.add(ms),
                     Runnable::run,
-                    (channel, detail) -> logs.add(channel + "|" + detail));
+                    (channel, detail) -> logs.add(channel + "|" + detail),
+                    () -> nowNs[0]);
+        }
+
+        void advanceMs(long ms) {
+            nowNs[0] += ms * 1_000_000L;
         }
     }
 
@@ -105,7 +114,7 @@ public class AsrPipelineTest {
 
     // ---------------- 成功路径 ----------------
 
-    @Test public void successParsesTextAndSendsOnlyModelAndFile() {
+    @Test public void successParsesTextAndSendsOnlyModel() {
         Harness h = new Harness();
         Recorder cb = new Recorder();
         h.pipeline.recognize(audio(8000), cb);
@@ -117,6 +126,13 @@ public class AsrPipelineTest {
         assertEquals("XingChenAGI/XingChenASR-V3.2-Ultra", h.state.models.get(0));
         assertEquals("sk-test-123456", h.state.keys.get(0));
         assertTrue(h.state.urls.get(0).endsWith("/audio/transcriptions"));
+    }
+
+    @Test public void firstAttemptUsesFullReadBudgetAndBoundedConnect() {
+        Harness h = new Harness();
+        h.pipeline.recognize(audio(8000), new Recorder());
+        assertEquals(Integer.valueOf(12000), h.state.readTimeouts.get(0));
+        assertEquals(Integer.valueOf(3000), h.state.connectTimeouts.get(0));
     }
 
     @Test public void traceIdIsLoggedButNotAudio() {
@@ -138,6 +154,17 @@ public class AsrPipelineTest {
         assertEquals(1, h.state.calls.get());
         assertEquals(AsrFailure.Kind.EMPTY, cb.failures.get(0).kind());
         assertEquals("没听清，再说一次", cb.failures.get(0).userMessage());
+    }
+
+    @Test public void vendorErrorBodyOn200IsNotTreatedAsEmpty() {
+        Harness h = new Harness();
+        h.state.responders.add(i -> new AsrHttpResponse(200,
+                "{\"code\":20012,\"message\":\"invalid audio\",\"data\":\"\"}", "", -1));
+        Recorder cb = new Recorder();
+        h.pipeline.recognize(audio(8000), cb);
+        assertEquals(1, h.state.calls.get());
+        assertEquals(AsrFailure.Kind.BAD_REQUEST, cb.failures.get(0).kind());
+        assertEquals("20012", cb.failures.get(0).providerCode());
     }
 
     // ---------------- 不重试分支 ----------------
@@ -221,7 +248,27 @@ public class AsrPipelineTest {
         h.pipeline.recognize(audio(8000), cb);
         assertEquals(2, h.state.calls.get());
         assertEquals(AsrFailure.Kind.OVERLOADED, cb.failures.get(0).kind());
-        assertEquals("语音服务繁忙，稍后再试", cb.failures.get(0).userMessage());
+        assertEquals("语音服务繁忙", cb.failures.get(0).userMessage());
+    }
+
+    @Test public void serverError500IsRetriedOnceThenSucceeds() {
+        Harness h = new Harness();
+        h.state.responders.add(i -> i == 0
+                ? new AsrHttpResponse(500, "{}", "", -1)
+                : new AsrHttpResponse(200, "{\"text\":\"切歌\"}", "", -1));
+        Recorder cb = new Recorder();
+        h.pipeline.recognize(audio(8000), cb);
+        assertEquals(2, h.state.calls.get());
+        assertEquals("切歌", cb.results.get(0));
+    }
+
+    @Test public void serverError502TwiceGivesUp() {
+        Harness h = new Harness();
+        h.state.responders.add(i -> new AsrHttpResponse(502, "bad gateway", "", -1));
+        Recorder cb = new Recorder();
+        h.pipeline.recognize(audio(8000), cb);
+        assertEquals(2, h.state.calls.get());
+        assertEquals(AsrFailure.Kind.SERVER, cb.failures.get(0).kind());
     }
 
     @Test public void rateLimitWithLongRetryAfterIsNotRetried() {
@@ -244,6 +291,7 @@ public class AsrPipelineTest {
         h.pipeline.recognize(audio(8000), cb);
         assertEquals(2, h.state.calls.get());
         assertEquals("切歌", cb.results.get(0));
+        assertTrue(h.state.sleepMs.get(0) >= 1000L);
     }
 
     @Test public void gatewayTimeoutRetriesThenMapsToTimeout() {
@@ -256,13 +304,34 @@ public class AsrPipelineTest {
         assertEquals("网络慢，再说一次", cb.failures.get(0).userMessage());
     }
 
-    @Test public void socketTimeoutIsTimeoutAndRetried() {
-        Harness h = new Harness();
-        h.state.responders.add(i -> { throw new SocketTimeoutException("read timed out"); });
+    /** P0：首轮吃满 12s 读超时后，剩余预算不足以完成一次有意义的请求，不再重试。 */
+    @Test public void firstAttemptReadTimeoutExhaustsBudgetNoRetry() {
+        final Harness h = new Harness();
+        h.state.responders.add(i -> {
+            h.advanceMs(12000L);
+            throw new SocketTimeoutException("read timed out");
+        });
+        Recorder cb = new Recorder();
+        long start = System.nanoTime();
+        h.pipeline.recognize(audio(8000), cb);
+        long wallMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertEquals(1, h.state.calls.get());
+        assertEquals(AsrFailure.Kind.TIMEOUT, cb.failures.get(0).kind());
+        assertTrue("单测不应真的等待网络", wallMs < 2000L);
+    }
+
+    @Test public void budgetExhaustedStopsBeforeSecondRequest() {
+        final Harness h = new Harness();
+        h.state.responders.add(i -> {
+            h.advanceMs(14_500L); // 只剩 500ms
+            return new AsrHttpResponse(503, "{}", "", -1);
+        });
         Recorder cb = new Recorder();
         h.pipeline.recognize(audio(8000), cb);
-        assertEquals(2, h.state.calls.get());
-        assertEquals(AsrFailure.Kind.TIMEOUT, cb.failures.get(0).kind());
+        assertEquals(1, h.state.calls.get());
+        assertEquals(AsrFailure.Kind.OVERLOADED, cb.failures.get(0).kind());
+        assertTrue(join(h.logs).contains("预算"));
     }
 
     @Test public void networkErrorIsRetriedOnceThenReported() {
@@ -272,7 +341,7 @@ public class AsrPipelineTest {
         h.pipeline.recognize(audio(8000), cb);
         assertEquals(2, h.state.calls.get());
         assertEquals(AsrFailure.Kind.NETWORK, cb.failures.get(0).kind());
-        assertEquals("当前没有网络", cb.failures.get(0).userMessage());
+        assertEquals("没有网络，请用原车语音", cb.failures.get(0).userMessage());
     }
 
     // ---------------- 单飞与取消 ----------------
@@ -376,7 +445,7 @@ public class AsrPipelineTest {
         assertTrue(aborts.get() >= 1);
     }
 
-    // ---------------- 解析 ----------------
+    // ---------------- 解析与回调 ----------------
 
     @Test public void extractsPlainAndNestedText() {
         assertEquals("打开空调", AsrPipeline.extractText("{\"text\":\"打开空调\"}"));
@@ -412,11 +481,15 @@ public class AsrPipelineTest {
         t.abort();
     }
 
-    @Test public void legacyOnErrorStillWorks() {
-        Recorder cb = new Recorder();
-        cb.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));
-        assertTrue(cb.legacyErrors.isEmpty()); // Recorder 覆盖了 onFailure，不再走 onError
-        assertNull(cb.results.isEmpty() ? null : "unexpected");
+    @Test public void defaultOnFailureFallsBackToLegacyOnError() {
+        final List<String> messages = Collections.synchronizedList(new ArrayList<String>());
+        AsrEngine.Callback legacy = new AsrEngine.Callback() {
+            @Override public void onResult(String text) { }
+            @Override public void onError(String message) { messages.add(message); }
+        };
+        legacy.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));
+        assertEquals(1, messages.size());
+        assertEquals("没有网络，请用原车语音", messages.get(0));
     }
 
     private static String join(List<String> lines) {

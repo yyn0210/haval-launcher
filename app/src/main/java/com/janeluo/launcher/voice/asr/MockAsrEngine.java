@@ -3,6 +3,7 @@ package com.janeluo.launcher.voice.asr;
 import android.os.Handler;
 import android.os.Looper;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 /**
@@ -22,7 +23,7 @@ public final class MockAsrEngine implements AsrEngine {
 
     public static void setPreset(String text) {
         sPreset = text == null ? "" : text.trim();
-        VoiceProbe.log("ASR", "演示预设文本=\"" + sPreset + "\"");
+        VoiceProbe.log("ASR", "演示预设 " + LogPrivacy.textHint("text", sPreset));
     }
 
     public static String preset() { return sPreset; }
@@ -36,7 +37,7 @@ public final class MockAsrEngine implements AsrEngine {
         }
         final String t = text;
         main.postDelayed(() -> {
-            VoiceProbe.log("ASR", "演示识别结果: " + t);
+            VoiceProbe.log("ASR", "演示识别结果 " + LogPrivacy.textHint("text", t));
             cb.onResult(t);
         }, 500L);
     }

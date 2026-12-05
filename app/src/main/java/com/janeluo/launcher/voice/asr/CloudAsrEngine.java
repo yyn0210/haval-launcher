@@ -55,6 +55,9 @@ public final class CloudAsrEngine implements AsrEngine {
     @Override public String name() { return "cloud"; }
 
     @Override public void recognize(byte[] wav, Callback cb) {
+        // 新会话先中止旧请求，避免它在单线程队列里继续占着并排队
+        generation++;
+        pipeline.cancel();
         final int gen = generation;
         io.execute(() -> {
             if (gen != generation) return;

@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 
+import com.janeluo.launcher.BuildConfig;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventCenter;
 import com.janeluo.launcher.data.EventConstant;
@@ -153,6 +154,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (app != null) return;
         app = c.getApplicationContext();
         cfg = new VoiceConfig(app);
+        // 只有 debug 构建才允许把厂商 message 打进诊断日志
+        AsrFailure.setDebugDetail(BuildConfig.DEBUG);
         focus = new AudioFocusHelper(app);
         recorder = new VoiceRecorder(app, focus);
         cloudAsr = new CloudAsrEngine(cfg);
@@ -828,9 +831,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
                 return;
             }
             if (asrBreaker.isOpen()) {
-                VoiceProbe.log("ASR", "熔断中（连续 " + asrBreaker.consecutiveFailures()
-                        + " 次网络类失败），跳过云端，走本地降级");
-                asrFallback(AsrFailure.of(AsrFailure.Kind.NETWORK, "circuit-open"));
+                // 跳过分支只读熔断状态，绝不回喂熔断器（否则每试一次就续期 60s）
+                AsrFailure recent = asrBreaker.lastFailure();
+                VoiceProbe.log("ASR", "熔断中，跳过云端 last="
+                        + (recent == null ? "-" : recent.kind().name()));
+                asrFallback(recent == null ? AsrFailure.of(AsrFailure.Kind.NETWORK) : recent, false);
                 return;
             }
         }
@@ -860,7 +865,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             @Override public void onFailure(AsrFailure f) {
                 if (sid != sessionId || f == null) return;
                 if (f.kind() == AsrFailure.Kind.CANCELLED) return;
-                VoiceProbe.log("ASR", "失败 " + f + " -> 提示: " + f.userMessage());
+                VoiceProbe.log("ASR", "失败 " + LogPrivacy.failure(f) + " -> 提示: " + f.userMessage());
                 asrFallback(f);
             }
         });
@@ -874,6 +879,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
      *  4) 网络/服务类 → 按错误码映射的车机提示，熔断器已开始计时。
      */
     private void asrFallback(final AsrFailure failure) {
+        asrFallback(failure, true);
+    }
+
+    /**
+     * @param feedBreaker 只有"真实发起过请求"的失败才喂熔断器；
+     *                    熔断跳过分支传 false，避免每次尝试都把它续期 60s。
+     */
+    private void asrFallback(final AsrFailure failure, boolean feedBreaker) {
         final AsrFailure f = failure == null
                 ? AsrFailure.of(AsrFailure.Kind.SERVER, "unknown") : failure;
 
@@ -885,10 +898,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
             }
         }
 
-        boolean opened = asrBreaker.onFailure(f);
-        if (opened) {
-            VoiceProbe.log("ASR", "熔断打开：连续 " + asrBreaker.consecutiveFailures()
-                    + " 次失败，60s 内不再请求云端");
+        if (feedBreaker && !cfg.demo()) {
+            boolean opened = asrBreaker.onFailure(f);
+            if (opened) {
+                VoiceProbe.log("ASR", "熔断打开：连续 " + asrBreaker.consecutiveFailures()
+                        + " 次真实失败，" + "60s 内不再请求云端");
+            }
         }
 
         final String partial = degradedPartial;
@@ -902,7 +917,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     VoiceProbe.log("ASR", "降级快表异常: " + t);
                 }
                 if (fast != null) {
-                    VoiceProbe.log("ASR", "降级=本地快表 接管: " + partial);
+                    // 隐私：日志只记命中与长度，不落用户原话
+                    VoiceProbe.log("ASR", "degraded=fastpath " + LogPrivacy.textHint("partial", partial));
                     lastUserText = partial;
                     state.userText = partial;
                     state.hint = "";
@@ -916,17 +932,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
         showAsrError(f);
     }
 
-    /** 错误态展示：按 kind 给出可读原因；网络类额外告知原车语音仍可用。 */
+    /** 错误态展示：文案统一走 {@link AsrFailure#userMessage()}（≤14 字）。 */
     private void showAsrError(AsrFailure f) {
         switch (f.kind()) {
             case UNCONFIGURED:
-                sayError("还没配置识别服务，可以在设置里填写接口和密钥，或打开演示模式");
+                sayError("识别服务未配置");
                 return;
             case AUTH:
-                sayError("语音服务未配置，请在设置里检查密钥");
-                return;
-            case NETWORK:
-                sayError(cfg.asrConfigured() ? "当前没有网络，请用原车语音" : "识别服务未配置");
+                sayError("语音服务未配置");
                 return;
             case EMPTY:
             case TOO_SHORT:
@@ -958,7 +971,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.capsuleHold = false;
         main.removeCallbacks(capsuleHoldEnd);
         pushState();
-        VoiceProbe.log("理解", "用户: " + text);
+        VoiceProbe.log("理解", LogPrivacy.textHint("用户", text));
 
         worker.execute(() -> {
             // 0) 演示模式：走本地 mock LLM 端点，把 SSE/工具调用/回填整条链路跑通
@@ -1043,7 +1056,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             @Override public void onToolCalls(List<LlmClient.ToolCall> calls, String content) {
                 worker.execute(() -> {
                     String results = executeTools(calls);
-                    VoiceProbe.log("LLM", "工具结果: " + results.replace('\n', ' '));
+                    VoiceProbe.log("LLM", "工具结果 " + LogPrivacy.textHint("len", results));
                     if (round >= 1) {
                         // 第二轮仍然要求调工具：直接用工具结果作答，避免死循环
                         finishTurn(userText, firstLine(results));
@@ -1150,7 +1163,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.answerText = text;
         pushState();
         trimHistory(userText, text);
-        VoiceProbe.log("会话", "助手: " + text);
+        VoiceProbe.log("会话", LogPrivacy.textHint("助手", text));
         followUpEligible = true;
         if (!cfg.ttsEnabled()) {
             ackAndEnd();
@@ -1265,7 +1278,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
     public void submitText(final String raw) {
         if (cfg == null || raw == null || raw.trim().isEmpty()) return;
         final String text = raw.trim();
-        VoiceProbe.log("理解", "建议词: " + text);
+        VoiceProbe.log("理解", LogPrivacy.textHint("建议词", text));
         followUpWindow = false;
         followUpEligible = false;
         state.followUp = false;

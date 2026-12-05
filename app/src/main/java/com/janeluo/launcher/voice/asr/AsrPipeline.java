@@ -5,19 +5,22 @@ import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.function.LongSupplier;
 
 /**
- * 云端整句识别（L1）的核心：单飞、超时、分级重试、错误分类、trace 日志。
+ * 云端整句识别（L1）的核心：单飞、15s 硬预算、分级重试、错误分类、trace 日志。
  *
- * 纯 Java（不依赖 android.*），单测直接注入假 {@link AsrTransport} 驱动；
+ * 纯 Java（不依赖 android.*），单测注入假 {@link AsrTransport} 与假时钟驱动；
  * {@link CloudAsrEngine} 只负责线程与主线程回调。
  *
- * 契约要点（v1.0 §2/§6/§7）：
- *  - 只发 {@code model} + {@code file}，不猜 {@code language} 等未文档化字段；
- *  - 连接 5s / 读 12s / 总预算 15s，网络类与 5xx 最多重试 1 次，429 看 Retry-After；
+ * 契约 v1.1 要点：
+ *  - 只发 {@code model} + {@code file}；
+ *  - 连接/读超时由剩余预算反算，15s 是硬上限，预算耗尽不再发请求；
+ *  - 网络类 / 500 / 502 / 503 / 504 最多重试 1 次（带抖动）；
+ *  - 429 看 Retry-After（>2s 直接降级）；
  *  - 401/403/400/404/空识别不重试；
- *  - 音频 < 1KB 本地判定，不发请求；
- *  - 日志只记状态码、厂商 code、trace-id 与耗时，不记音频、不记识别文本。
+ *  - 2xx 但带 {@code code} 的错误体按错误处理；
+ *  - 日志只记状态码、厂商 code、trace-id 与耗时，不记音频、识别文本、Key。
  */
 public final class AsrPipeline {
 
@@ -38,8 +41,6 @@ public final class AsrPipeline {
         void log(String channel, String detail);
     }
 
-    public static final int CONNECT_TIMEOUT_MS = 5000;
-    public static final int READ_TIMEOUT_MS = 12000;
     /** 契约 §7：< 1KB 认为录音没起来。 */
     public static final int MIN_AUDIO_BYTES = 1024;
 
@@ -49,18 +50,26 @@ public final class AsrPipeline {
     private final Sleeper sleeper;
     private final Executor callbacks;
     private final Logger logger;
+    private final LongSupplier nanoClock;
 
     private final Object lock = new Object();
     private Job current;
 
     public AsrPipeline(AsrTransport.Factory transportFactory, Endpoint endpoint,
                        AsrRetryPolicy policy, Sleeper sleeper, Executor callbacks, Logger logger) {
+        this(transportFactory, endpoint, policy, sleeper, callbacks, logger, System::nanoTime);
+    }
+
+    public AsrPipeline(AsrTransport.Factory transportFactory, Endpoint endpoint,
+                       AsrRetryPolicy policy, Sleeper sleeper, Executor callbacks, Logger logger,
+                       LongSupplier nanoClock) {
         this.transportFactory = transportFactory;
         this.endpoint = endpoint;
         this.policy = policy == null ? new AsrRetryPolicy() : policy;
         this.sleeper = sleeper == null ? Thread::sleep : sleeper;
         this.callbacks = callbacks == null ? Runnable::run : callbacks;
         this.logger = logger == null ? (c, d) -> { } : logger;
+        this.nanoClock = nanoClock == null ? System::nanoTime : nanoClock;
     }
 
     /**
@@ -75,7 +84,7 @@ public final class AsrPipeline {
             previous = current;
             current = job;
         }
-        if (previous != null) previous.cancel();
+        if (previous != null) cancelJob(previous);
 
         int bytes = wav == null ? 0 : wav.length;
         if (bytes < MIN_AUDIO_BYTES) {
@@ -90,31 +99,66 @@ public final class AsrPipeline {
             return;
         }
 
-        long startNs = System.nanoTime();
+        long startNs = nanoClock.getAsLong();
+        long deadlineNs = startNs + AsrRetryPolicy.TOTAL_BUDGET_MS * 1_000_000L;
         AsrFailure last = null;
         int attempts = 0;
 
         while (attempts < AsrRetryPolicy.MAX_ATTEMPTS) {
-            attempts++;
+            long remainingMs = remainingMs(deadlineNs);
+            if (remainingMs < 1200L) {
+                // 剩余预算连一次最小请求都不够，直接停，保证 15s 是硬上限
+                log(job, "预算耗尽，停止尝试 尝试=" + attempts);
+                break;
+            }
             if (!isCurrent(job)) return;
+            attempts++;
 
             AsrTransport transport = transportFactory.create();
-            job.transport = transport;
+            synchronized (lock) {
+                // 检查与绑定放在同一把锁里，避免 cancel 读到 null transport 的 TOCTOU
+                if (current != job || job.cancelled) {
+                    transport.abort();
+                    return;
+                }
+                job.transport = transport;
+            }
+
+            long attemptBudget = remainingMs;
+            // 先保读超时（契约上限 12s），连接超时吃掉剩余部分；两者共享本轮预算
+            long readBudget = Math.min(AsrRetryPolicy.READ_TIMEOUT_CAP_MS,
+                    Math.max(1000L, attemptBudget - 1000L));
+            long connectBudget = Math.min(AsrRetryPolicy.CONNECT_TIMEOUT_CAP_MS,
+                    Math.max(200L, attemptBudget - readBudget));
+            int connectTimeout = (int) connectBudget;
+            int readTimeout = (int) readBudget;
+
             AsrHttpResponse response = null;
             try {
                 response = transport.post(url, key, newBoundary(), model, wav,
-                        CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                        connectTimeout, readTimeout);
                 if (!isCurrent(job)) return;
                 if (response.code >= 200 && response.code < 300) {
                     String text = extractText(response.body);
-                    log(job, "trace=" + dash(response.traceId) + " http=" + response.code
-                            + " 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
-                    if (text.isEmpty()) {
-                        last = AsrFailure.of(AsrFailure.Kind.EMPTY, "200 但 text 为空");
-                    } else {
+                    if (!text.isEmpty()) {
+                        log(job, "trace=" + dash(response.traceId) + " http=" + response.code
+                                + " 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
                         job.transport = null;
                         succeed(job, text);
                         return;
+                    }
+                    String providerCode = extractProviderCode(response.body);
+                    if (!providerCode.isEmpty()) {
+                        // 2xx 却带错误体：按错误处理，不能降级成"没听清"
+                        last = AsrFailure.fromVendorBody(providerCode,
+                                extractProviderMessage(response.body));
+                        log(job, "trace=" + dash(response.traceId) + " http=" + response.code
+                                + " vendor=" + providerCode + " " + last.kind()
+                                + " 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
+                    } else {
+                        last = AsrFailure.of(AsrFailure.Kind.EMPTY, "200 但 text 为空");
+                        log(job, "trace=" + dash(response.traceId) + " http=" + response.code
+                                + " EMPTY 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
                     }
                 } else {
                     String providerCode = extractProviderCode(response.body);
@@ -128,9 +172,8 @@ public final class AsrPipeline {
                 last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, e.getClass().getSimpleName());
                 log(job, "TIMEOUT 尝试=" + attempts + " 耗时=" + elapsedMs(startNs) + "ms");
             } catch (InterruptedIOException e) {
-                last = job.cancelled ? AsrFailure.cancelled()
-                        : AsrFailure.of(AsrFailure.Kind.NETWORK, "interrupted");
                 if (job.cancelled) return;
+                last = AsrFailure.of(AsrFailure.Kind.NETWORK, "interrupted");
                 log(job, "NETWORK(中断) 尝试=" + attempts);
             } catch (IOException e) {
                 if (job.cancelled || !isCurrent(job)) return;
@@ -149,7 +192,11 @@ public final class AsrPipeline {
             long retryAfterMs = response == null ? -1L : response.retryAfterMs;
             if (last == null || !policy.shouldRetry(attempts, last, retryAfterMs)) break;
             long delay = policy.delayMs(last, retryAfterMs);
-            if (elapsedMs(startNs) + delay > AsrRetryPolicy.TOTAL_BUDGET_MS) break;
+            long remaining = remainingMs(deadlineNs);
+            if (!policy.fitsBudget(remaining, delay)) {
+                log(job, "剩余预算 " + remaining + "ms 不足，不重试（" + last.kind() + "）");
+                break;
+            }
             try {
                 sleeper.sleep(delay);
             } catch (InterruptedException e) {
@@ -170,7 +217,7 @@ public final class AsrPipeline {
             job = current;
             current = null;
         }
-        if (job != null) job.cancel();
+        if (job != null) cancelJob(job);
     }
 
     public boolean isBusy() {
@@ -179,7 +226,18 @@ public final class AsrPipeline {
         }
     }
 
-    // ---------------- 回调与日志 ----------------
+    // ---------------- 内部 ----------------
+
+    private void cancelJob(Job job) {
+        AsrTransport transport;
+        synchronized (lock) {
+            job.cancelled = true;
+            transport = job.transport;
+        }
+        if (transport != null) {
+            try { transport.abort(); } catch (Throwable ignored) { }
+        }
+    }
 
     private void succeed(Job job, String text) {
         synchronized (lock) {
@@ -217,8 +275,12 @@ public final class AsrPipeline {
         }
     }
 
-    private static long elapsedMs(long startNs) {
-        return (System.nanoTime() - startNs) / 1_000_000L;
+    private long remainingMs(long deadlineNs) {
+        return (deadlineNs - nanoClock.getAsLong()) / 1_000_000L;
+    }
+
+    private long elapsedMs(long startNs) {
+        return (nanoClock.getAsLong() - startNs) / 1_000_000L;
     }
 
     private static String newBoundary() {
@@ -239,14 +301,6 @@ public final class AsrPipeline {
         volatile AsrTransport transport;
 
         Job(AsrEngine.Callback cb) { this.cb = cb; }
-
-        void cancel() {
-            cancelled = true;
-            AsrTransport t = transport;
-            if (t != null) {
-                try { t.abort(); } catch (Throwable ignored) { }
-            }
-        }
     }
 
     // ---------------- 响应解析（纯 Java，避免依赖 org.json 以便单测） ----------------
@@ -306,12 +360,11 @@ public final class AsrPipeline {
         return body.substring(start, i);
     }
 
-    /** 厂商 message，只进诊断日志（截断由 {@link AsrFailure} 负责）。 */
+    /** 厂商 message，只进 debug 日志（截断由 {@link AsrFailure} 负责）。 */
     public static String extractProviderMessage(String body) {
         if (body == null) return "";
         int key = body.indexOf("\"message\"");
         if (key < 0) return "";
-        // message 在 code 之后，复用一个临时包装体提取字符串
         String sub = body.substring(key);
         int colon = sub.indexOf(':');
         if (colon < 0) return "";

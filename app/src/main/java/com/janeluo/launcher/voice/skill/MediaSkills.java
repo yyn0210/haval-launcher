@@ -9,6 +9,7 @@ import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.MediaBridge;
 import com.janeluo.launcher.data.MediaState;
 import com.janeluo.launcher.data.adapter.CarVolumeClient;
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.sds.AiQutingClient;
 
@@ -67,7 +68,7 @@ public final class MediaSkills {
             aiq.attach(ctx);
             String query = "播放" + desc;
             boolean sent = aiq.play(query, artist, song, album);
-            VoiceProbe.log("媒体", "爱趣听发送=" + sent + " query=" + query);
+            VoiceProbe.log("媒体", "爱趣听发送=" + sent + " " + LogPrivacy.textHint("query", query));
             if (sent) {
                 String confirmed = awaitPlayback(5000L);
                 if (confirmed != null) return confirmed;
@@ -207,7 +208,7 @@ public final class MediaSkills {
                         mc.getTransportControls().playFromSearch(query, null);
                         Thread.sleep(450L);
                         String title = title(mc.getMetadata());
-                        VoiceProbe.log("媒体", "playFromSearch " + query + " -> "
+                        VoiceProbe.log("媒体", "playFromSearch " + LogPrivacy.textHint("query", query) + " -> "
                                 + mc.getPackageName() + " title=" + title);
                         return title.isEmpty() ? ("正在播放" + query) : ("正在播放" + title);
                     } catch (Throwable t) {

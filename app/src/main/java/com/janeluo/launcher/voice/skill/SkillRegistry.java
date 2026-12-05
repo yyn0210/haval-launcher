@@ -2,6 +2,7 @@ package com.janeluo.launcher.voice.skill;
 
 import android.content.Context;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.sds.SemanticBuilder;
 
@@ -61,13 +62,13 @@ public final class SkillRegistry {
             args = new JSONObject(argumentsJson == null || argumentsJson.trim().isEmpty()
                     ? "{}" : argumentsJson);
         } catch (Throwable t) {
-            VoiceProbe.log("技能", name + " 参数解析失败: " + argumentsJson);
+            VoiceProbe.log("技能", name + " 参数解析失败: " + LogPrivacy.textHint("args", argumentsJson));
             args = new JSONObject();
         }
         long start = System.currentTimeMillis();
         try {
             String out = s.execute(args);
-            VoiceProbe.log("技能", name + " -> " + out + " " + (System.currentTimeMillis() - start) + "ms");
+            VoiceProbe.log("技能", name + " -> " + LogPrivacy.textHint("out", out) + " " + (System.currentTimeMillis() - start) + "ms");
             return out == null || out.trim().isEmpty() ? "好的" : out;
         } catch (Throwable t) {
             VoiceProbe.log("技能", name + " 执行异常: " + t);

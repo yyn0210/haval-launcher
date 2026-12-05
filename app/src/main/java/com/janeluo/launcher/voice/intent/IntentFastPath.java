@@ -7,6 +7,7 @@ import com.janeluo.launcher.data.HvacBridge;
 import com.janeluo.launcher.data.HvacState;
 import com.janeluo.launcher.data.MediaBridge;
 import com.janeluo.launcher.data.adapter.CarVolumeClient;
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.skill.ChatSkills;
 import com.janeluo.launcher.voice.skill.SkillRegistry;
@@ -51,7 +52,8 @@ public final class IntentFastPath {
         if (t.isEmpty()) return null;
 
         String hit = fast(t);
-        if (hit != null) VoiceProbe.log("快表", "命中: " + t + " -> " + hit);
+        if (hit != null) VoiceProbe.log("快表", "命中 " + LogPrivacy.textHint("input", t)
+                + " -> " + LogPrivacy.textHint("answer", hit));
         return hit;
     }
 

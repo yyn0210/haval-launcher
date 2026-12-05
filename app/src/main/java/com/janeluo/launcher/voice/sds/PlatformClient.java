@@ -12,6 +12,7 @@ import android.os.SystemClock;
 
 import com.iflytek.platform.aidl.PlatformAidlService;
 import com.iflytek.platform.aidl.PlatformCallback;
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import org.json.JSONObject;
@@ -136,7 +137,7 @@ public final class PlatformClient {
         main.postDelayed(() -> {
             if (!done[0]) {
                 done[0] = true;
-                VoiceProbe.log("SDS", "超时 2500ms: " + semanticJson);
+                VoiceProbe.log("SDS", "超时 2500ms: " + LogPrivacy.textHint("req", semanticJson));
                 cb.onResult(false, "SDS 超时");
             }
         }, 2500L);
@@ -168,7 +169,7 @@ public final class PlatformClient {
                     message = "SDS 异常: " + lastError;
                 }
                 if (ok) lastOkMs = SystemClock.elapsedRealtime();
-                VoiceProbe.log("SDS", "req=" + semanticJson + " -> " + (ok ? "success" : "fail:" + message)
+                VoiceProbe.log("SDS", "req=" + LogPrivacy.textHint("req", semanticJson) + " -> " + (ok ? "success" : "fail:" + message)
                         + " " + cost + "ms");
                 cb.onResult(ok, message);
             });
@@ -181,7 +182,7 @@ public final class PlatformClient {
         if (s == null) return false;
         try {
             boolean sent = s.searchPlayList(paramsJson);
-            VoiceProbe.log("SDS", "searchPlayList " + paramsJson + " -> " + sent);
+            VoiceProbe.log("SDS", "searchPlayList " + LogPrivacy.textHint("params", paramsJson) + " -> " + sent);
             return sent;
         } catch (Throwable t) {
             VoiceProbe.log("SDS", "searchPlayList 异常: " + t);
@@ -226,7 +227,7 @@ public final class PlatformClient {
         }
 
         @Override public void pushMessage(String jsonString) {
-            VoiceProbe.log("SDS", "pushMessage: " + jsonString);
+            VoiceProbe.log("SDS", "pushMessage: " + LogPrivacy.textHint("json", jsonString));
         }
     };
 

@@ -1,12 +1,24 @@
 package com.janeluo.launcher.voice.asr;
 
 /**
- * ASR 失败分类与车机提示映射（契约 §7）。
+ * ASR 失败分类与车机提示映射（契约 v1.1 §7）。
  *
  * 纯 Java，无 android 依赖，便于单测。上游只允许把"状态码 + 厂商 code"传进来，
- * 不携带音频内容；detail 只用于诊断日志，禁止直接展示给用户。
+ * 不携带音频内容；detail 只在 debug 构建的日志里输出（见 {@link #setDebugDetail(boolean)}），
+ * 提示文案统一 ≤14 字，不在文案里塞操作指引。
  */
 public final class AsrFailure {
+
+    private static volatile boolean debugDetail = false;
+
+    /** 由 App 在启动时按 BuildConfig.DEBUG 设置；单测默认关闭。 */
+    public static void setDebugDetail(boolean on) {
+        debugDetail = on;
+    }
+
+    public static boolean debugDetail() {
+        return debugDetail;
+    }
 
     public enum Kind {
         /** 未失败。 */
@@ -29,7 +41,7 @@ public final class AsrFailure {
         TIMEOUT,
         /** 连接失败、DNS、TLS 等网络类。 */
         NETWORK,
-        /** 其它 5xx。 */
+        /** 其它 5xx（500/502 等）。 */
         SERVER,
         /** 200 但没有识别文本。 */
         EMPTY,
@@ -69,9 +81,9 @@ public final class AsrFailure {
     /**
      * HTTP 状态码 → 失败分类。
      *
-     * @param httpCode   HTTP 状态码（>=400）
+     * @param httpCode     HTTP 状态码（>=400）
      * @param providerCode 响应体里的 {@code code} 字段（可为空）
-     * @param providerMsg  响应体里的 {@code message}（只入诊断，不展示）
+     * @param providerMsg  响应体里的 {@code message}（只入 debug 日志，不展示）
      */
     public static AsrFailure fromHttp(int httpCode, String providerCode, String providerMsg) {
         Kind kind;
@@ -99,9 +111,17 @@ public final class AsrFailure {
                 kind = httpCode >= 500 ? Kind.SERVER : Kind.BAD_REQUEST;
                 break;
         }
-        // 厂商用 200 包错误体时由调用方转 400，这里只看 50505 作为过载补充
         if ("50505".equals(providerCode)) kind = Kind.OVERLOADED;
         return new AsrFailure(kind, httpCode, providerCode, providerMsg);
+    }
+
+    /**
+     * 2xx 却带错误体（硅基流动部分网关返回 {@code {"code":20012,...}}）：
+     * 按错误体处理，不能降级成"空识别"。
+     */
+    public static AsrFailure fromVendorBody(String providerCode, String providerMsg) {
+        // 复用 400 的分类口径；已知过载码单独抬成 OVERLOADED
+        return fromHttp(400, providerCode, providerMsg);
     }
 
     public Kind kind() { return kind; }
@@ -110,8 +130,11 @@ public final class AsrFailure {
 
     public String providerCode() { return providerCode; }
 
-    /** 诊断日志用（已截断、去换行），不得直接展示给用户。 */
+    /** 完整诊断串（含厂商 message），仅 debug 构建可直接输出。 */
     public String detail() { return detail; }
+
+    /** 发布构建的日志口径：不输出厂商 message（可能含请求片段）。 */
+    public String detailForLog() { return debugDetail ? detail : ""; }
 
     /** 是否属于"网络/服务端暂时不可用"，用于熔断与离线降级。 */
     public boolean connectivity() {
@@ -120,7 +143,7 @@ public final class AsrFailure {
                 || kind == Kind.SERVER;
     }
 
-    /** 车机提示：单行、≤14 字、不弹模态框。 */
+    /** 车机提示：单行、≤14 字、不弹模态框、不塞操作指引。 */
     public String userMessage() {
         switch (kind) {
             case UNCONFIGURED:
@@ -132,11 +155,11 @@ public final class AsrFailure {
             case RATE_LIMIT:
                 return "语音服务有点忙";
             case OVERLOADED:
-                return "语音服务繁忙，稍后再试";
+                return "语音服务繁忙";
             case TIMEOUT:
                 return "网络慢，再说一次";
             case NETWORK:
-                return "当前没有网络";
+                return "没有网络，请用原车语音";
             case SERVER:
                 return "语音服务异常";
             case EMPTY:
@@ -157,9 +180,11 @@ public final class AsrFailure {
     }
 
     @Override public String toString() {
-        return "AsrFailure{" + kind + ", http=" + httpCode
-                + (providerCode.isEmpty() ? "" : ", code=" + providerCode)
-                + (detail.isEmpty() ? "" : ", detail=" + detail) + "}";
+        StringBuilder sb = new StringBuilder("AsrFailure{").append(kind)
+                .append(", http=").append(httpCode);
+        if (!providerCode.isEmpty()) sb.append(", code=").append(providerCode);
+        if (debugDetail && !detail.isEmpty()) sb.append(", detail=").append(detail);
+        return sb.append('}').toString();
     }
 
     private static String sanitize(String s) {
