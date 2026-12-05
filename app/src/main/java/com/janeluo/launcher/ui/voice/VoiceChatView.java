@@ -13,6 +13,7 @@ import android.widget.TextView;
 
 import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
@@ -82,13 +83,20 @@ public final class VoiceChatView extends ScrollView {
 
     public TextView liveAnswer() { return liveAnswer; }
 
+    /** 卡片/全屏切换时暂停光标闪烁，避免不可见时每 500ms 重绘。 */
+    public void stopBlink() {
+        streaming = false;
+        partialLive = false;
+        blink.removeCallbacks(caretTick);
+    }
+
     private String structureKey(VoiceState s) {
         StringBuilder sb = new StringBuilder();
         if (s.turns != null) {
             for (String t : s.turns) sb.append(t == null ? "" : t).append('\u0001');
         }
         sb.append('\u0002').append(s.userText == null ? "" : s.userText);
-        sb.append('\u0003').append(s.stage == VoiceState.ERROR ? (s.hint == null ? "" : s.hint) : "");
+        sb.append('\u0003').append("");
         // 生成中/播报中与"回答从无到有"都会改变结构：必须重建，否则流式首字没有承载的 TextView
         sb.append('\u0004').append(s.stage == VoiceState.THINKING || s.stage == VoiceState.SPEAKING ? "1" : "0");
         sb.append('\u0005').append(s.answerText == null || s.answerText.isEmpty() ? "0" : "1");
@@ -117,11 +125,11 @@ public final class VoiceChatView extends ScrollView {
             column.addView(pad, new LinearLayout.LayoutParams(1, Ui.px(56)));
             TextView hello = new TextView(getContext());
             hello.setText("我在，你可以说");
-            Design.body(hello, 26f, VoicePalette.text());
+            Design.body(hello, VoiceTokens.T_TITLE, Theme.voiceTextPrimary());
             column.addView(hello, lp(0, 0, 0, 6));
             TextView sub = new TextView(getContext());
             sub.setText("说「打开空调」「导航回家」或随便问问");
-            Design.body(sub, 18f, VoicePalette.textSecondary());
+            Design.body(sub, VoiceTokens.T_SUB, Theme.voiceTextSecondary());
             column.addView(sub, lp(0, 0, 0, 0));
         }
 
@@ -146,13 +154,7 @@ public final class VoiceChatView extends ScrollView {
             livePartial = s.partialText;
         }
 
-        if (s.stage == VoiceState.ERROR && !TextUtils.isEmpty(s.hint)) {
-            TextView err = new TextView(getContext());
-            err.setText(s.hint);
-            Design.body(err, 18f, VoicePalette.errorText());
-            err.setLineSpacing(0, 1.3f);
-            column.addView(err, lp(0, 6, 0, 0));
-        }
+        // 错误文案统一由 VoiceErrorBlock 呈现，聊天区不再重复
     }
 
     private void applyLiveText() {
@@ -181,17 +183,17 @@ public final class VoiceChatView extends ScrollView {
 
         TextView bubble = new TextView(getContext());
         bubble.setText(text);
-        Design.body(bubble, 22f, VoicePalette.userBubbleText());
-        bubble.setLineSpacing(0, 1.45f);
-        bubble.setPadding(Ui.px(16), Ui.px(10), Ui.px(16), Ui.px(10));
+        Design.body(bubble, VoiceTokens.T_BODY, Theme.voiceTextPrimary());
+        bubble.setLineSpacing(0, 1.5f);
+        bubble.setPadding(Ui.px(20), Ui.px(14), Ui.px(20), Ui.px(14));
         bubble.setMaxWidth((int) (contentWidth * 0.72f));
         if (live) {
             bubble.setMaxLines(2);
             bubble.setEllipsize(TextUtils.TruncateAt.END);
         }
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(VoicePalette.userBubbleBg());
-        bg.setCornerRadius(Ui.px(16));
+        bg.setColor(Theme.isDark() ? 0x33FFFFFF : 0xFFE3E7EE);
+        bg.setCornerRadius(Ui.px(20));
         bubble.setBackground(bg);
         if (live) bubble.setAlpha(0.7f);
         row.addView(bubble, new LinearLayout.LayoutParams(
@@ -203,8 +205,8 @@ public final class VoiceChatView extends ScrollView {
     private void addAnswer(String text) {
         TextView tv = new TextView(getContext());
         tv.setText(text);
-        Design.body(tv, 24f, VoicePalette.text());
-        tv.setLineSpacing(0, 1.45f);
+        Design.body(tv, VoiceTokens.T_BODY, Theme.voiceTextPrimary());
+        tv.setLineSpacing(0, 1.5f);
         column.addView(tv, lp(8, 0, 0, 0));
     }
 

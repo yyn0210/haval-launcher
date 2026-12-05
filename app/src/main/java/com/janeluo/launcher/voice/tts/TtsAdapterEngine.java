@@ -13,6 +13,7 @@ import android.os.Parcel;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import java.util.concurrent.ExecutorService;
@@ -181,7 +182,7 @@ public final class TtsAdapterEngine implements TtsEngine {
                     reply.readException();
                     int ret = reply.readInt();
                     if (ret != 0) fail("startSpeak errorCode=" + ret);
-                    else VoiceProbe.log("TTS", "adapter 播报(" + (SystemClock.elapsedRealtime() - speakAt) + "ms): " + text);
+                    else VoiceProbe.log("TTS", "adapter 播报(" + (SystemClock.elapsedRealtime() - speakAt) + "ms): " + LogPrivacy.textHint("text", text));
                 } finally {
                     reply.recycle();
                     data.recycle();

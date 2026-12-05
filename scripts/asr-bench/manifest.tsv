@@ -1,0 +1,13 @@
+# ASR L1 基准清单（制表符分隔，勿用空格）
+# 列：file<TAB>category<TAB>expected<TAB>keywords（多个关键词用 | 分隔，全部命中才算该类命中）
+# file 相对本文件所在目录；录音规格 16kHz/16bit/单声道 WAV，10 条覆盖四类车控词。
+samples/01-hvac-on.wav	空调	打开空调	空调
+samples/02-hvac-temp.wav	空调	空调调到二十四度	空调|度
+samples/03-window-open.wav	车窗	打开车窗	车窗
+samples/04-window-close-all.wav	车窗	关闭所有车窗	车窗
+samples/05-nav-shenyang.wav	导航	导航去沈阳北站	沈阳北站
+samples/06-nav-home.wav	导航	带我回家	回家
+samples/07-nav-service-area.wav	导航	导航到最近的服务区	服务区
+samples/08-song-liuruoying.wav	点歌	播放刘若英的后来	刘若英
+samples/09-song-jay.wav	点歌	来一首周杰伦的歌	周杰伦
+samples/10-song-next.wav	点歌	下一首	下一首

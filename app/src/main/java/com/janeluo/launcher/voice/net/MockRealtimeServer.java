@@ -1,5 +1,6 @@
 package com.janeluo.launcher.voice.net;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import org.json.JSONObject;
@@ -147,7 +148,7 @@ public final class MockRealtimeServer {
             done.put("transcript", full);
             done.put("audio_duration_ms", Math.max(800, full.length() * 180));
             send(out, done.toString());
-            VoiceProbe.log("实时识别", "mock 完成: " + full);
+            VoiceProbe.log("实时识别", "mock 完成 " + LogPrivacy.textHint("text", full));
         } catch (Throwable t) {
             if (running) VoiceProbe.log("实时识别", "mock 回流失败: " + t);
         }

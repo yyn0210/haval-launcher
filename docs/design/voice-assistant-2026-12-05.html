@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>语音助手重设计 · 视觉稿 1920×720（2026-12-05）</title>
+<!--
+  哈弗三代 H6 / 安波福车机 · 语音助手重设计视觉稿
+  · 画布 1920×720，自动缩放适配窗口；无外部依赖，浏览器直接打开
+  · 对照文档：docs/design/voice-assistant-redesign-2026-12-05.md
+  · 每帧下方标注了该帧对应的规格章节；「显示标注」可切换尺寸标注层
+  · 本例为设计稿，着色/阴影/发光用 CSS 近似表达，最终以求和文档数值为准
+-->
+<style>
+:root{
+  --ann:#4EA1FF;
+  --ink:#E9EEF6;
+  --ink2:#9AA9BE;
+  --ink3:#64748B;
+  --panel:#0E131A;
+  --line:rgba(255,255,255,.08);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  background:#070A0E;color:var(--ink);
+  font-family:"HarmonyOS Sans SC","MiSans","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  padding-bottom:120px;
+}
+a{color:inherit}
+
+/* ---------- 顶栏 ---------- */
+header{
+  position:sticky;top:0;z-index:100;
+  display:flex;align-items:center;gap:24px;
+  padding:14px 40px;
+  background:rgba(7,10,14,.86);
+  backdrop-filter:blur(16px);
+  border-bottom:1px solid var(--line);
+}
+header h1{font-size:16px;font-weight:600;letter-spacing:.01em}
+header .ver{font-size:12px;color:var(--ink3);margin-left:-12px}
+nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+nav a{
+  font-size:13px;color:var(--ink2);text-decoration:none;
+  padding:6px 12px;border-radius:8px;transition:.15s;
+}
+nav a:hover{background:rgba(255,255,255,.06);color:var(--ink)}
+.tgl{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);cursor:pointer;user-select:none;
+  margin-left:16px;padding:6px 12px;border:1px solid var(--line);border-radius:8px}
+.tgl input{accent-color:var(--ann);cursor:pointer}
+
+/* ---------- 骨架 ---------- */
+main{max-width:1320px;margin:0 auto;padding:48px 40px 0}
+section{margin-bottom:72px}
+.sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:8px}
+.sec-head h2{font-size:24px;font-weight:600;letter-spacing:-.01em}
+.sec-head .num{font-size:13px;color:var(--ann);font-variant-numeric:tabular-nums;letter-spacing:.08em}
+.sec-desc{font-size:14px;line-height:1.7;color:var(--ink2);max-width:860px;margin-bottom:32px}
+.sec-desc code{font-size:12.5px;background:rgba(255,255,255,.06);padding:2px 6px;border-radius:4px;color:#B8D4FF}
+
+/* ---------- 帧 ---------- */
+.frame{margin-bottom:56px}
+.frame-label{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.frame-label .tag{
+  font-size:11px;letter-spacing:.1em;padding:3px 8px;border-radius:5px;
+  background:rgba(78,161,255,.14);color:#8CC4FF;border:1px solid rgba(78,161,255,.25)
+}
+.frame-label .name{font-size:15px;font-weight:600}
+.frame-label .spec{font-size:12px;color:var(--ink3);margin-left:auto;font-variant-numeric:tabular-nums}
+
+.viewport{position:relative;width:100%;overflow:hidden;border-radius:12px;
+  box-shadow:0 24px 64px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.05)}
+.stage{
+  position:absolute;top:0;left:0;width:1920px;height:720px;transform-origin:top left;
+  background:#05070A;overflow:hidden;
+}
+
+/* ---------- 壁纸 ---------- */
+.wp{position:absolute;inset:0;
+  background:
+    radial-gradient(1100px 560px at 78% -14%, rgba(58,104,214,.30), transparent 62%),
+    radial-gradient(760px 460px at 12% 108%, rgba(104,58,196,.22), transparent 64%),
+    radial-gradient(900px 400px at 50% 40%, rgba(24,42,84,.28), transparent 70%),
+    linear-gradient(178deg,#0A1020 0%,#0C1428 48%,#0A1122 100%);
+}
+.wp::after{content:"";position:absolute;inset:0;opacity:.55;
+  background-image:
+    radial-gradient(1.5px 1.5px at 12% 22%,#fff,transparent),
+    radial-gradient(1.1px 1.1px at 32% 11%,rgba(255,255,255,.7),transparent),
+    radial-gradient(1.4px 1.4px at 56% 26%,rgba(255,255,255,.6),transparent),
+    radial-gradient(1.2px 1.2px at 74% 9%,rgba(255,255,255,.5),transparent),
+    radial-gradient(1.8px 1.8px at 88% 30%,#fff,transparent),
+    radial-gradient(1.2px 1.2px at 46% 36%,rgba(255,255,255,.45),transparent);
+}
+.wp-light{
+  background:
+    radial-gradient(1200px 520px at 20% -10%, rgba(255,214,170,.5), transparent 62%),
+    radial-gradient(900px 480px at 85% 8%, rgba(186,220,255,.55), transparent 66%),
+    linear-gradient(180deg,#DDE8F6 0%,#C9D9EE 48%,#B7C8E1 100%);
+}
+
+/* ---------- 状态轨 / 桌面 ---------- */
+.rail{position:absolute;left:48px;right:48px;top:10px;height:38px;display:flex;align-items:center;
+  font-size:16px;color:rgba(243,246,251,.72);letter-spacing:.02em}
+.rail .clock{font-size:34px;font-weight:300;letter-spacing:-.03em;color:#F3F6FB;font-variant-numeric:tabular-nums}
+.rail .date{margin-left:14px;font-size:15px;color:rgba(243,246,251,.42)}
+.rail .mid{margin:0 auto;display:flex;gap:20px;font-size:14px;color:rgba(243,246,251,.40)}
+.rail .right{display:flex;gap:12px;align-items:center}
+.chip-s{height:26px;min-width:26px;padding:0 9px;border-radius:13px;background:rgba(255,255,255,.07);
+  display:flex;align-items:center;justify-content:center;font-size:12px;color:rgba(243,246,251,.7)}
+
+.grid{position:absolute;left:48px;top:88px;width:1824px;height:496px;
+  display:grid;grid-template-columns:repeat(12,1fr);grid-template-rows:repeat(3,1fr);gap:16px}
+.g{background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.015));
+  border:1px solid rgba(255,255,255,.07);border-radius:24px;position:relative;overflow:hidden}
+.g::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.16),transparent)}
+.g .sk{position:absolute;left:24px;top:22px;height:9px;border-radius:5px;background:rgba(255,255,255,.10)}
+.g .sk.s2{top:42px;width:38%;height:7px;background:rgba(255,255,255,.055)}
+.g .sk.s3{left:24px;bottom:22px;width:26%;height:7px;background:rgba(255,255,255,.05)}
+
+.dock{position:absolute;left:48px;right:48px;bottom:0;height:96px;display:flex;align-items:center;justify-content:space-between}
+.island{height:64px;border-radius:32px;background:rgba(9,13,19,.72);border:1px solid rgba(255,255,255,.07);
+  display:flex;align-items:center;gap:6px;padding:0 8px;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.island .it{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:15px;color:rgba(243,246,251,.62)}
+.island .it.on{background:rgba(92,168,255,.16);color:#8CC4FF}
+.island .sep{width:1px;height:24px;background:rgba(255,255,255,.10);margin:0 6px}
+
+/* ---------- 声核 ---------- */
+.core-wrap{position:relative;display:flex;align-items:center;justify-content:center}
+.core{
+  position:relative;width:100%;height:100%;border-radius:50%;
+  background:radial-gradient(circle at 50% 47%,
+    #FFFFFF 0%, #F7FBFF 7%, #DCEDFF 15%, #A6CDFF 27%, #6FB1FF 39%,
+    rgba(92,168,255,.62) 49%, rgba(92,168,255,.22) 60%, rgba(92,168,255,0) 73%);
+  filter:drop-shadow(0 0 18px rgba(92,168,255,.36));
+}
+.ring{position:absolute;inset:-13%;border-radius:50%;
+  background:conic-gradient(from -8deg,
+    rgba(92,168,255,.85) 0deg 66deg, transparent 66deg 96deg,
+    rgba(92,168,255,.85) 96deg 184deg, transparent 184deg 214deg,
+    rgba(92,168,255,.85) 214deg 324deg, transparent 324deg 360deg);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.6px));
+          mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.6px));
+}
+.ring.soft{opacity:.55}
+.orbit{position:absolute;width:88%;height:88%;animation:spin 2.4s linear infinite}
+.orbit i{position:absolute;width:6px;height:6px;border-radius:50%;background:#DFEBFF;
+  box-shadow:0 0 10px rgba(223,235,255,.95);top:50%;left:0;margin-top:-3px}
+.orbit i:last-child{left:auto;right:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes breathe{0%,100%{transform:scale(.97)}50%{transform:scale(1.04)}}
+@keyframes flare{0%{opacity:.2;transform:scale(.9)}45%{opacity:1}100%{opacity:1;transform:scale(1)}}
+
+/* 思考：去饱和 */
+.core.think{filter:grayscale(.55) brightness(.9) drop-shadow(0 0 16px rgba(140,160,190,.28));transform:scale(.88)}
+/* 播报：四段等距弧 */
+.ring.speak{
+  background:conic-gradient(from 0deg,
+    rgba(232,240,255,.95) 0deg 54deg, transparent 54deg 90deg,
+    rgba(232,240,255,.95) 90deg 144deg, transparent 144deg 180deg,
+    rgba(232,240,255,.95) 180deg 234deg, transparent 234deg 270deg,
+    rgba(232,240,255,.95) 270deg 324deg, transparent 324deg 360deg);
+}
+/* 出错：横线 */
+.errline{width:44px;height:2px;border-radius:2px;background:#FF7C7C;
+  box-shadow:0 0 12px rgba(255,124,124,.5)}
+.ring.broken{inset:0;
+  background:conic-gradient(from -10deg,
+    rgba(255,124,124,.55) 0deg 52deg, transparent 52deg 118deg,
+    rgba(255,124,124,.55) 118deg 158deg, transparent 158deg 236deg,
+    rgba(255,124,124,.55) 236deg 292deg, transparent 292deg 360deg);
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.6px));
+          mask:radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1.6px));}
+
+/* ---------- 全屏语音层 ---------- */
+.full-scrim{position:absolute;inset:0;z-index:20;
+  background:linear-gradient(180deg,rgba(7,10,15,.74) 0%,rgba(5,7,11,.86) 56%,rgba(4,6,10,.93) 100%)}
+.full-glow{position:absolute;left:50%;top:300px;width:640px;height:640px;transform:translate(-50%,-50%);
+  background:radial-gradient(circle,rgba(92,168,255,.13),rgba(92,168,255,.05) 42%,transparent 68%)}
+.full{position:absolute;inset:0;z-index:21;display:flex;flex-direction:column;align-items:center}
+.f-state{position:absolute;top:148px;left:0;right:0;text-align:center;
+  font-size:20px;letter-spacing:.14em;color:rgba(243,246,251,.58)}
+.f-core{position:absolute;top:206px;width:168px;height:168px}
+.f-cap{position:absolute;top:424px;left:360px;right:360px;text-align:center;
+  font-size:40px;line-height:1.35;font-weight:500;color:#F3F6FB;letter-spacing:.01em}
+.f-cap .dim{color:rgba(243,246,251,.36);font-weight:400}
+.f-chips{position:absolute;top:578px;left:0;right:0;display:flex;gap:12px;justify-content:center}
+.f-hint{position:absolute;bottom:22px;left:0;right:0;text-align:center;
+  font-size:16px;color:rgba(243,246,251,.32);letter-spacing:.02em}
+.f-close{position:absolute;top:34px;right:36px;width:52px;height:52px;border-radius:50%;
+  background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.10);
+  display:flex;align-items:center;justify-content:center;color:rgba(243,246,251,.66);font-size:22px}
+
+.chip{height:56px;padding:0 26px;border-radius:28px;display:flex;align-items:center;gap:10px;
+  font-size:20px;color:#E9F1FF;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12)}
+.chip.pri{background:rgba(92,168,255,.18);border-color:rgba(92,168,255,.42);color:#CFE4FF}
+.chip .ico{opacity:.7;font-size:17px}
+
+/* ---------- 卡片形态 ---------- */
+.panel{
+  position:absolute;z-index:30;width:720px;height:512px;left:600px;top:104px;
+  border-radius:28px;overflow:hidden;
+  background:linear-gradient(180deg,#171E27 0%,#0F141B 46%,#0C1015 100%);
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:0 24px 64px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.14);
+}
+.ph{position:absolute;left:0;right:0;top:0;height:77px;display:flex;align-items:center;padding:0 20px 0 32px}
+.ph .core-wrap{width:36px;height:36px}
+.ph .ttl{font-size:20px;color:#E4EAF3;margin-left:14px;letter-spacing:.02em}
+.ph .dot{width:6px;height:6px;border-radius:3px;background:#5CA8FF;margin-left:10px;
+  box-shadow:0 0 10px rgba(92,168,255,.9)}
+.ph .x{margin-left:auto;width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  color:rgba(243,246,251,.55);font-size:21px;background:rgba(255,255,255,.05)}
+.hr{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,.07)}
+.pbody{position:absolute;left:32px;right:32px;top:101px;bottom:76px;overflow:hidden}
+.ubub{display:flex;justify-content:flex-end;margin-bottom:22px}
+.ubub span{
+  max-width:72%;padding:14px 20px;border-radius:20px;font-size:28px;line-height:1.45;
+  background:rgba(255,255,255,.09);color:#EAF0F8;border:1px solid rgba(255,255,255,.05)}
+.ans{font-size:28px;line-height:1.5;color:#EDF2F9;letter-spacing:.005em}
+.ans .cur{display:inline-block;width:2px;height:28px;background:#5CA8FF;vertical-align:-3px;margin-left:2px}
+
+.rcard{margin-top:22px;border-radius:20px;padding:20px;background:rgba(92,168,255,.07);
+  border:1px solid rgba(92,168,255,.18);display:flex;gap:16px}
+.rcard .ico{width:40px;height:40px;border-radius:12px;background:rgba(92,168,255,.16);
+  display:flex;align-items:center;justify-content:center;font-size:19px;flex:none}
+.rcard .tx{flex:1;min-width:0}
+.rcard .t1{font-size:32px;line-height:1.3;font-weight:500;color:#F3F6FB}
+.rcard .t2{font-size:24px;line-height:1.45;color:rgba(243,246,251,.62);margin-top:6px}
+.rcard .undo{height:48px;padding:0 20px;border-radius:24px;border:1px solid rgba(255,255,255,.16);
+  display:flex;align-items:center;font-size:20px;color:rgba(243,246,251,.86);flex:none;align-self:center}
+.actions{display:flex;gap:12px;margin-top:20px}
+.actions .chip{height:52px;font-size:19px}
+
+.pfoot{position:absolute;left:32px;right:28px;bottom:0;height:76px;display:flex;align-items:center;gap:26px}
+.pfoot .a{font-size:20px;color:rgba(243,246,251,.62)}
+.pfoot .a.on{color:#8CC4FF}
+.pfoot .legal{margin-left:auto;font-size:14px;color:rgba(243,246,251,.32)}
+
+/* 空态 */
+.greet{font-size:32px;line-height:1.35;font-weight:500;color:#F3F6FB;margin-top:6px}
+.greet .sub{display:block;font-size:24px;font-weight:400;color:rgba(243,246,251,.5);margin-top:10px;line-height:1.5}
+.sugg{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.sugg .chip{height:52px;font-size:19px;background:rgba(255,255,255,.055)}
+
+/* 错误块 */
+.errblock{margin-top:22px;border-radius:20px;padding:20px;border:1px solid rgba(255,124,124,.28);
+  background:rgba(255,124,124,.07)}
+.errblock .row{display:flex;gap:16px;align-items:flex-start}
+.errblock .ico{width:32px;height:32px;border-radius:50%;background:rgba(255,124,124,.16);
+  display:flex;align-items:center;justify-content:center;font-size:16px;color:#FF9C9C;flex:none}
+.errblock .t1{font-size:24px;color:#FFD9D9;line-height:1.4}
+.errblock .t2{font-size:19px;color:rgba(255,217,217,.6);margin-top:4px}
+.errblock .row2{display:flex;gap:12px;margin-top:16px}
+.errblock .chip{height:48px;font-size:18px;background:rgba(255,255,255,.07)}
+
+/* 胶囊 */
+.capsule{position:absolute;z-index:40;left:50%;top:52px;transform:translateX(-50%);
+  height:52px;width:352px;padding:0 20px 0 16px;border-radius:26px;
+  background:rgba(9,12,17,.97);border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 10px 28px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.10);
+  display:flex;align-items:center;gap:12px;overflow:hidden}
+.capsule .core-wrap{width:28px;height:28px;flex:none}
+.capsule .clb{font-size:20px;color:#E8EEF7;white-space:nowrap;flex:none}
+.capsule .sf{font-size:16px;color:rgba(232,238,247,.45);white-space:nowrap;margin-left:2px;flex:none}
+.capsule .prog{position:absolute;left:0;bottom:0;height:2px;width:46%;
+  background:linear-gradient(90deg,rgba(92,168,255,.1),rgba(92,168,255,.75))}
+
+/* ---------- 标注层 ---------- */
+.ann{position:absolute;inset:0;z-index:70;pointer-events:none;display:none}
+body.ann-on .ann{display:block}
+.mk{position:absolute;border:1px dashed rgba(78,161,255,.75);border-radius:4px}
+.mk.solid{border-style:solid;border-color:rgba(78,161,255,.9)}
+.mkL{position:absolute;height:1px;background:rgba(78,161,255,.55)}
+.mkL::before,.mkL::after{content:"";position:absolute;top:-4px;width:1px;height:9px;background:rgba(78,161,255,.8)}
+.mkL::before{left:0}.mkL::after{right:0}
+.lb{position:absolute;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:#A8D2FF;background:rgba(10,22,40,.92);border:1px solid rgba(78,161,255,.35);
+  padding:2px 7px;border-radius:4px;white-space:nowrap;letter-spacing:.02em}
+.lb.inv{color:#07131F;background:rgba(168,210,255,.95);border-color:transparent}
+
+/* ---------- Token 表 ---------- */
+.tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:8px}
+.tk{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel)}
+.tk .sw{height:56px}
+.tk .meta{padding:10px 12px;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink2)}
+.tk .meta b{display:block;font-family:inherit;font-size:12.5px;color:var(--ink);font-weight:600;margin-bottom:3px}
+
+table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px}
+th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;letter-spacing:.08em;color:var(--ink3);font-weight:600;text-transform:uppercase}
+td code{font-size:12px;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:4px;color:#B8D4FF}
+tbody tr:hover{background:rgba(255,255,255,.02)}
+
+.note{border-left:2px solid rgba(78,161,255,.5);padding:14px 18px;background:rgba(78,161,255,.05);
+  border-radius:0 8px 8px 0;font-size:13.5px;line-height:1.75;color:var(--ink2);margin-top:18px}
+.note b{color:var(--ink)}
+
+footer{max-width:1320px;margin:0 auto;padding:40px;font-size:12px;color:var(--ink3);border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>语音助手重设计 · 视觉稿</h1>
+  <span class="ver">1920×720 / 安波福 APTIV GWM V3</span>
+  <nav>
+    <a href="#tokens">令牌</a>
+    <a href="#full">全屏五态</a>
+    <a href="#card">卡片形态</a>
+    <a href="#capsule">胶囊</a>
+    <a href="#motion">动效</a>
+    <a href="#perf">性能</a>
+  </nav>
+  <label class="tgl"><input type="checkbox" id="annTgl"> 显示标注</label>
+</header>
+
+<main>
+
+<!-- ================= 令牌 ================= -->
+<section id="tokens">
+  <div class="sec-head"><span class="num">01</span><h2>设计令牌</h2></div>
+  <p class="sec-desc">
+    沿用「深空座舱」既有色板，<b>不新增品牌色</b>。语音只增加从 accent 派生的语义令牌与一套更大的字阶。
+    对比度：主 ≥10:1、次 ≥7:1、三级 ≥4.5:1。
+  </p>
+
+  <div class="tokens">
+    <div class="tk"><div class="sw" style="background:#5CA8FF"></div><div class="meta"><b>accent / 聆听</b>#5CA8FF · dark</div></div>
+    <div class="tk"><div class="sw" style="background:#0B63E8"></div><div class="meta"><b>accent · light</b>#0B63E8</div></div>
+    <div class="tk"><div class="sw" style="background:#E8F0FF"></div><div class="meta"><b>播报环</b>#E8F0FF</div></div>
+    <div class="tk"><div class="sw" style="background:#9AA7B8"></div><div class="meta"><b>思考·内核去饱和</b>#9AA7B8</div></div>
+    <div class="tk"><div class="sw" style="background:#FF7C7C"></div><div class="meta"><b>出错</b>#FF7C7C</div></div>
+    <div class="tk"><div class="sw" style="background:#FFC46B"></div><div class="meta"><b>弱网 / 降级</b>#FFC46B</div></div>
+    <div class="tk"><div class="sw" style="background:linear-gradient(180deg,#171E27,#0C1015)"></div><div class="meta"><b>卡片底</b>#171E27 → #0C1015</div></div>
+    <div class="tk"><div class="sw" style="background:#F3F6FB"></div><div class="meta"><b>主文案</b>#F3F6FB</div></div>
+    <div class="tk"><div class="sw" style="background:#A8B5C8"></div><div class="meta"><b>次文案</b>#A8B5C8</div></div>
+    <div class="tk"><div class="sw" style="background:#8A97AB"></div><div class="meta"><b>三级 / 免责</b>#8A97AB</div></div>
+  </div>
+
+  <table style="margin-top:32px">
+    <thead><tr><th>字号令牌</th><th>规格（设计 px）</th><th>字形高 @70cm</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td><code>display</code></td><td>40 / 1.30 / Medium</td><td>5.0mm · 24.5′</td><td>播报字幕、全屏主文案</td></tr>
+      <tr><td><code>title</code></td><td>32 / 1.35 / Medium</td><td>4.0mm · 19.6′</td><td>结果卡主行</td></tr>
+      <tr><td><code>body</code></td><td>28 / 1.50 / Regular</td><td>3.5mm · 17.1′</td><td>回答正文、识别文本</td></tr>
+      <tr><td><code>sub</code></td><td>24 / 1.45 / Regular</td><td>3.0mm · 14.7′</td><td>结果卡副行</td></tr>
+      <tr><td><code>label</code></td><td>20 / 1.20 / Medium</td><td>2.5mm · 12.2′</td><td>状态标签、按钮</td></tr>
+      <tr><td><code>meta</code></td><td>16 / 1.30 / Regular</td><td>2.0mm · 9.8′</td><td>时间、提示</td></tr>
+      <tr><td><code>legal</code></td><td>14 / 1.30 / Regular</td><td>1.75mm · 8.6′</td><td>「内容由 AI 生成」</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><b>为什么整体上调一档：</b>12.3" 1920×720 面板上 1 设计 px ≈ 0.142mm。原 24px 正文在 70cm 视距下只有 14.7 角分，低于车机扫视可读下限；40px 主结果才有 24.5 角分，满足「驾驶中 2 秒可读」。</div>
+</section>
+
+<!-- ================= 全屏五态 ================= -->
+<section id="full">
+  <div class="sec-head"><span class="num">02</span><h2>全屏形态 · 五态</h2></div>
+  <p class="sec-desc">
+    全屏是「注意力集中」，不是「信息更多」：同时最多 4 个信息块（状态标签 / 声核 / 字幕 / 芯片）。
+    每一态同时改变<b>形状、节奏、亮度、文案</b>四个通道——任何一个失效，其余三个仍可辨认。
+  </p>
+  <div id="fullFrames"></div>
+</section>
+
+<!-- ================= 卡片 ================= -->
+<section id="card">
+  <div class="sec-head"><span class="num">03</span><h2>卡片形态 · 右侧 720×512</h2></div>
+  <p class="sec-desc">
+    默认工作形态。右对齐侧栏而非居中，是为了不切断导航主视区；右边缘与 12 列网格的 48 安全边距对齐。
+    结果不再是「聊天长文」，而是可撤销、可微调的<b>动作结果卡</b>。
+  </p>
+  <div id="cardFrames"></div>
+</section>
+
+<!-- ================= 胶囊 ================= -->
+<section id="capsule">
+  <div class="sec-head"><span class="num">04</span><h2>胶囊 · 跨应用常驻</h2></div>
+  <p class="sec-desc">
+    高 52、圆角 26、顶部居中 y=52（状态栏下 4px）。三区：声核（形状即状态）· 标签（≤5 字）· 后缀（仅倒计时）。
+    底部 2px 进度线表示连续对话剩余时间。整条可点，触控目标按 <code>Ui.touch(52, 48)</code> 扩展。
+  </p>
+  <div id="capsuleFrame"></div>
+</section>
+
+<!-- ================= 动效 ================= -->
+<section id="motion">
+  <div class="sec-head"><span class="num">05</span><h2>动效规格</h2></div>
+  <p class="sec-desc">禁止回弹（spring / overshoot）。车舱里回弹会被读成「卡了一下」。一屏只允许一个持续动画——声核。</p>
+  <table>
+    <thead><tr><th>场景</th><th>动画</th><th>时长</th><th>曲线</th></tr></thead>
+    <tbody>
+      <tr><td>唤醒</td><td>胶囊 y+12→0 + alpha；声核 scale .62→1</td><td>180ms</td><td>enter / emphasis</td></tr>
+      <tr><td>卡片进入</td><td>x+24→0 + alpha（<b>不做 scale</b>，会发虚）</td><td>260ms</td><td>enter</td></tr>
+      <tr><td>卡片退出</td><td>x+16 + alpha</td><td>180ms</td><td>exit</td></tr>
+      <tr><td>全屏进入</td><td>scrim 180 / 声核 260(delay 60) / 字幕 220(delay 120)</td><td>320ms</td><td>enter</td></tr>
+      <tr><td>态切换</td><td>声核形状 morph / 文案 / 颜色</td><td>180 / 120 / 240</td><td>emphasis / standard</td></tr>
+      <tr><td>结果卡出现</td><td>y+12→0 + alpha（delay 80）</td><td>180ms</td><td>enter</td></tr>
+      <tr><td>打断</td><td>全部立即停止</td><td>0ms</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <b>曲线：</b><code>standard cubic-bezier(.2,0,0,1)</code> · <code>enter cubic-bezier(.05,.7,.1,1)</code> ·
+    <code>exit cubic-bezier(.3,0,.8,.15)</code> · <code>emphasis cubic-bezier(.2,.8,.2,1)</code>（即现有 <code>Design.easeOut()</code>）。
+  </div>
+</section>
+
+<!-- ================= 性能 ================= -->
+<section id="perf">
+  <div class="sec-head"><span class="num">06</span><h2>性能降级 · 三档预算</h2></div>
+  <p class="sec-desc">低端 SoC（4×A55 / Mali-G52 级）主线程帧预算 ≤6ms。降级只影响动效，不影响信息量。</p>
+  <table>
+    <thead><tr><th>档</th><th>触发</th><th>声核</th><th>外环</th><th>字幕</th><th>目标</th></tr></thead>
+    <tbody>
+      <tr><td><b>T0 完整</b></td><td>默认</td><td>球 + 双环 + 呼吸 + 轨道</td><td>旋转 + 伸缩</td><td>逐字高亮</td><td>60fps / ≤6ms</td></tr>
+      <tr><td><b>T1 精简</b></td><td>掉帧率 &gt;15% 连续 2 个 2s 窗口</td><td>球 + 单环</td><td>静止，仅 alpha</td><td>逐句高亮</td><td>30fps / ≤10ms</td></tr>
+      <tr><td><b>T2 静态</b></td><td>仍掉帧 / 用户关闭动效</td><td>8 帧序列 12fps 或静态</td><td>无</td><td>纯文本</td><td>≤16ms</td></tr>
+    </tbody>
+  </table>
+  <div class="note" style="margin-top:24px">
+    <b>硬约束：</b>① 声核是预烘焙位图（4 尺寸 × 2 主题），运行时只做 translate/scale/alpha/rotate，<b>禁止每帧 new RadialGradient</b>；
+    ② 禁止 BlurMaskFilter / RenderEffect / setLayerType(BITMAP)；③ 禁止动画化 elevation / shadow / clipPath；
+    ④ 流式文本复用同一 TextView + Spannable，≤12 次/秒；⑤ onDetached 必须停掉所有 animator。
+  </div>
+</section>
+
+</main>
+
+<footer>
+  语音助手重设计 · 2026-12-05 · 设计基线 v1 · 配套文档 <code>docs/design/voice-assistant-redesign-2026-12-05.md</code><br>
+  本页为静态视觉稿：发光 / 模糊 / 渐变以 CSS 近似表达，最终以实现文档中的数值与性能约束为准。
+</footer>
+
+<script>
+/* ============================================================
+   基础片段
+   ============================================================ */
+const darkWallpaper = `<div class="wp"></div>`;
+const lightWallpaper = `<div class="wp wp-light"></div>`;
+
+function rail(){
+  return `<div class="rail">
+    <span class="clock">14:32</span><span class="date">12月5日 周六</span>
+    <span class="mid"><span>☀ 6°</span><span>续航 412km</span><span>D 挡</span></span>
+    <span class="right"><span class="chip-s">BT</span><span class="chip-s">5G</span><span class="chip-s">◔</span></span>
+  </div>`;
+}
+function grid(){
+  const spans = [
+    ['1 / span 4','1 / span 2'],['5 / span 5','1 / span 2'],['10 / span 3','1 / span 2'],
+    ['1 / span 3','3 / span 1'],['4 / span 6','3 / span 1'],['10 / span 3','3 / span 1']
+  ];
+  return `<div class="grid">` + spans.map(([c,r],i)=>`
+    <div class="g" style="grid-column:${c};grid-row:${r}">
+      <div class="sk" style="width:${24+i*4}%"></div>
+      <div class="sk s2"></div>
+      <div class="sk s3"></div>
+    </div>`).join('') + `</div>`;
+}
+function dock(){
+  return `<div class="dock">
+    <div class="island">
+      <span class="it on">⌂</span><span class="it">➤</span><span class="it">♫</span>
+      <span class="it">▦</span><span class="it">⚙</span>
+      <span class="sep"></span><span class="it" style="width:auto;padding:0 10px;font-size:13px;color:rgba(243,246,251,.4)">1 / 2</span>
+    </div>
+    <div class="island">
+      <span class="it" style="font-size:13px;gap:4px">20°</span>
+      <span class="it" style="font-size:13px">❄</span>
+      <span class="it" style="font-size:13px">⟳</span>
+      <span class="it" style="font-size:13px">AC</span>
+    </div>
+  </div>`;
+}
+function base(){
+  return darkWallpaper + grid() + rail() + dock();
+}
+
+/* 声核：state = waking | listening | thinking | speaking | error */
+function core(state, size, opts={}){
+  const s = size;
+  const style = `width:${s}px;height:${s}px;`;
+  if (state === 'error'){
+    return `<div class="core-wrap" style="${style}">
+      <div class="ring broken"></div><div class="errline"></div></div>`;
+  }
+  let inner = `<div class="core ${state==='thinking'?'think':''}"></div>`;
+  if (state === 'listening' && size >= 48) inner += `<div class="ring"></div>`;
+  if (state === 'waking')   inner += `<div class="ring" style="animation:flare .18s ease-out both"></div>`;
+  if (state === 'thinking') inner += `<div class="ring soft"></div>
+      <div class="orbit"><i></i><i></i></div>`;
+  if (state === 'speaking') inner += `<div class="ring speak"></div>`;
+  return `<div class="core-wrap" style="${style}">${inner}</div>`;
+}
+
+/* 全屏帧 */
+function fullFrame(state){
+  const M = {
+    waking: {
+      label:'唤醒', state:'在呢',
+      cap:'<span class="dim">我在，你可以说</span>',
+      chips:[], hint:'说「取消」退出 · 按语音键打断'
+    },
+    listening: {
+      label:'聆听', state:'正在聆听',
+      cap:'帮我找一下<span class="dim">…</span>',
+      chips:[], hint:'说完停一下，我就懂了 · 说「取消」退出'
+    },
+    thinking: {
+      label:'思考', state:'正在理解…',
+      cap:'<span class="dim">帮我找一下附近能充电的地方</span>',
+      chips:[], hint:'正在为你查找 · 说「取消」退出'
+    },
+    speaking: {
+      label:'播报', state:'正在回答',
+      cap:'附近有 3 个充电站，最近的一个在 <span class="dim">1.8 公里，预计 4 分钟到达。</span>',
+      chips:[
+        {t:'导航去最近的一个', pri:true},
+        {t:'只看快充'},
+        {t:'取消'}
+      ], hint:'按语音键打断 · 说「取消」退出'
+    },
+    error: {
+      label:'出错', state:'网络不可用',
+      cap:'<span style="color:#FFD9D9">车控与本地指令仍然可用</span>',
+      chips:[
+        {t:'重试', pri:true},
+        {t:'试试本地指令'}
+      ], hint:'错误块停留 5s 后自动收起'
+    }
+  }[state];
+
+  const chips = M.chips.length
+    ? `<div class="f-chips">` + M.chips.map(c =>
+        `<div class="chip ${c.pri?'pri':''}"><span class="ico">${c.pri?'›':'·'}</span>${c.t}</div>`).join('') + `</div>`
+    : '';
+
+  return `<div class="stage">
+    ${base()}
+    <div class="full-scrim"></div>
+    <div class="full-glow"></div>
+    <div class="full">
+      <div class="f-state">${M.state}</div>
+      <div class="f-core">${core(state,168)}</div>
+      <div class="f-cap">${M.cap}</div>
+      ${chips}
+      <div class="f-hint">${M.hint}</div>
+    </div>
+    <div class="f-close">✕</div>
+    ${state==='error'?'':''}
+  </div>`;
+}
+
+/* 卡片帧 */
+function cardFrame(kind){
+  let head = `<div class="ph">
+      ${core('listening',36)}
+      <span class="ttl">语音助手</span><span class="dot"></span>
+      <span class="x">✕</span>
+    </div><div class="hr" style="top:77px"></div>`;
+
+  let body = '';
+  let foot = `<div class="hr" style="bottom:76px"></div>
+    <div class="pfoot">
+      <span class="a">复制</span><span class="a">有用</span><span class="a">没用</span>
+      <span class="legal">内容由 AI 生成</span>
+    </div>`;
+
+  if (kind === 'empty'){
+    body = `<div class="pbody">
+      <div class="greet">我在，你可以说
+        <span class="sub">说「打开空调」「导航回家」，或者随便问问</span>
+      </div>
+      <div class="sugg">
+        <div class="chip"><span class="ico">❄</span>打开空调</div>
+        <div class="chip"><span class="ico">➤</span>导航回家</div>
+        <div class="chip"><span class="ico">♫</span>来首轻音乐</div>
+        <div class="chip"><span class="ico">☀</span>我有点热</div>
+      </div>
+    </div>`;
+    foot = `<div class="hr" style="bottom:76px"></div>
+      <div class="pfoot"><span class="legal">内容由 AI 生成</span></div>`;
+  }
+
+  if (kind === 'result'){
+    body = `<div class="pbody">
+      <div class="ubub"><span>我有点热</span></div>
+      <div class="rcard">
+        <div class="ico">❄</div>
+        <div class="tx">
+          <div class="t1">空调已调至 20°C</div>
+          <div class="t2">主驾 22° → 20°，风量 3 档</div>
+        </div>
+        <div class="undo">恢复 22°</div>
+      </div>
+      <div class="actions">
+        <div class="chip"><span class="ico">−</span>再低 1 度</div>
+        <div class="chip"><span class="ico">×</span>关掉空调</div>
+      </div>
+    </div>`;
+  }
+
+  if (kind === 'stream'){
+    body = `<div class="pbody">
+      <div class="ubub"><span>帮我找附近能充电的地方</span></div>
+      <div class="ans">附近有 3 个充电站，最近的一个在 1.8 公里<span class="cur"></span></div>
+    </div>`;
+    foot = `<div class="hr" style="bottom:76px"></div>
+      <div class="pfoot"><span class="legal" style="margin-left:0">AI 生成中…</span>
+      <span class="legal">内容由 AI 生成</span></div>`;
+  }
+
+  if (kind === 'error'){
+    body = `<div class="pbody">
+      <div class="ubub"><span>导航去机场</span></div>
+      <div class="errblock">
+        <div class="row">
+          <div class="ico">!</div>
+          <div><div class="t1">语音服务暂时不可用</div>
+               <div class="t2">已保留你的问题，网络恢复后可以直接重试</div></div>
+        </div>
+        <div class="row2">
+          <div class="chip pri" style="background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.18)">重试</div>
+          <div class="chip"><span class="ico">✓</span>用本地指令</div>
+        </div>
+      </div>
+    </div>`;
+    foot = `<div class="hr" style="bottom:76px"></div>
+      <div class="pfoot"><span class="legal" style="margin-left:0">错误块停留 5s，不自动重试</span>
+      <span class="legal">内容由 AI 生成</span></div>`;
+  }
+
+  return `<div class="stage">${base()}<div class="panel">${head}${body}${foot}</div></div>`;
+}
+
+/* 胶囊帧 */
+function capsuleFrame(){
+  return `<div class="stage">
+    ${base()}
+    <div class="capsule">
+      ${core('listening',28)}
+      <span class="clb">我在听</span>
+      <span class="sf">· 3s 后退出</span>
+      <div class="prog"></div>
+    </div>
+  </div>`;
+}
+
+/* 标注 */
+function annCode(){
+  return `<div class="ann">
+    <div class="mkL" style="left:960px;top:206px;width:168px;transform:translateX(-84px)"></div>
+    <div class="lb" style="left:960px;top:178px;transform:translateX(-50%)">168 声核 · center y=290</div>
+    <div class="lb" style="left:960px;top:124px;transform:translateX(-50%)">状态标签 y=148 · label 20 + 字距 .12em</div>
+    <div class="mk" style="left:360px;top:412px;width:1200px;height:126px"></div>
+    <div class="lb inv" style="left:360px;top:384px">主字幕 max 1200 · display 40/1.35</div>
+    <div class="mk" style="left:0;right:0;top:0;height:720px;border:none"></div>
+    <div class="mkL" style="left:660px;top:578px;width:600px"></div>
+    <div class="lb" style="left:660px;top:596px">动作区 y=578 · 芯片高 56 · 间距 12 · ≤3 个</div>
+    <div class="lb" style="left:36px;top:34px">关闭 52×52 @ (36,34)</div>
+  </div>`;
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+const fullStates = ['waking','listening','thinking','speaking','error'];
+const fullMeta = {
+  waking:{tag:'WAKING',name:'唤醒 · ≤400ms 过渡',spec:'声核 scale .62→1 · 一次不循环'},
+  listening:{tag:'LISTENING',name:'聆听 · 实时字幕提为主视觉',spec:'球随 RMS 呼吸 · 外环 8s/圈'},
+  thinking:{tag:'THINKING',name:'思考 · 两颗轨道点',spec:'2.4s/圈 · 不承诺进度'},
+  speaking:{tag:'SPEAKING',name:'播报 · 逐句高亮',spec:'4 段弧随 TTS 包络 · 可打断'},
+  error:{tag:'ERROR',name:'出错 · 塌缩成横线',spec:'静态 · 5s 自动收起'}
+};
+
+document.getElementById('fullFrames').innerHTML = fullStates.map(s => `
+  <div class="frame">
+    <div class="frame-label">
+      <span class="tag">${fullMeta[s].tag}</span>
+      <span class="name">${fullMeta[s].name}</span>
+      <span class="spec">${fullMeta[s].spec}</span>
+    </div>
+    <div class="viewport"><div class="stage-slot" data-stage="full">${fullFrame(s)}${annCode()}</div></div>
+  </div>`).join('');
+
+const cardKinds = [
+  {k:'empty', tag:'CARD', name:'空态 · 首次展开', spec:'720×512 · 右侧 y=104'},
+  {k:'result', tag:'CARD', name:'动作结果卡 · 可撤销可微调', spec:'结果卡宽 656 · 圆角 20'},
+  {k:'stream', tag:'CARD', name:'流式回答 · 尾部光标', spec:'body 28/1.5 · 增量不重建'},
+  {k:'error', tag:'CARD', name:'分类错误 · 保留上下文', spec:'四类错误 · 1 主 + 1 次动作'}
+];
+document.getElementById('cardFrames').innerHTML = cardKinds.map(({k,tag,name,spec}) => `
+  <div class="frame">
+    <div class="frame-label">
+      <span class="tag">${tag}</span><span class="name">${name}</span>
+      <span class="spec">${spec}</span>
+    </div>
+    <div class="viewport"><div class="stage-slot">${cardFrame(k)}</div></div>
+  </div>`).join('');
+
+document.getElementById('capsuleFrame').innerHTML = `
+  <div class="frame">
+    <div class="frame-label">
+      <span class="tag">CAPSULE</span><span class="name">跨应用常驻胶囊</span>
+      <span class="spec">52 高 · 圆角 26 · y=52（状态栏下 4px）· 最小宽 208</span>
+    </div>
+    <div class="viewport"><div class="stage-slot">${capsuleFrame()}${`
+      <div class="ann">
+        <div class="mkL" style="left:50%;top:52px;width:352px;transform:translateX(-176px)"></div>
+        <div class="lb" style="left:50%;top:112px;transform:translateX(-50%)">高 52 · 圆角 26 · 宽 352</div>
+        <div class="mk" style="left:calc(50% - 24px);top:54px;width:28px;height:28px"></div>
+        <div class="lb inv" style="left:calc(50% + 8px);top:92px">声核 28</div>
+        <div class="lb" style="left:calc(50% + 46px);top:92px">label 20 · 后缀 meta 16</div>
+        <div class="mkL" style="left:calc(50% - 176px);top:104px;width:352px"></div>
+        <div class="lb" style="left:calc(50% - 176px);top:110px">底部进度线 2px = 连续对话剩余</div>
+      </div>`}</div></div>
+  </div>`;
+
+/* 缩放适配 */
+function fitAll(){
+  document.querySelectorAll('.viewport').forEach(vp => {
+    const stage = vp.querySelector('.stage');
+    if (!stage) return;
+    const w = vp.clientWidth;
+    const s = w / 1920;
+    stage.style.transform = `scale(${s})`;
+    vp.style.height = (720 * s) + 'px';
+  });
+}
+window.addEventListener('resize', fitAll);
+document.addEventListener('DOMContentLoaded', fitAll);
+fitAll();
+
+/* 标注开关 */
+document.getElementById('annTgl').addEventListener('change', e => {
+  document.body.classList.toggle('ann-on', e.target.checked);
+});
+</script>
+</body>
+</html>

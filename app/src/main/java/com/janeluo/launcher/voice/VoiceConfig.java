@@ -15,7 +15,8 @@ public final class VoiceConfig {
 
     /** 默认 OpenAI 兼容端点（识别与对话共用一个 baseUrl + key，可整体替换）。 */
     public static final String DEFAULT_BASE = "https://api.siliconflow.cn/v1";
-    public static final String DEFAULT_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall";
+    /** 契约 v1.0：L1 整句识别走 XingChenASR-V3.2-Ultra（非流式 /audio/transcriptions）。 */
+    public static final String DEFAULT_ASR_MODEL = "XingChenAGI/XingChenASR-V3.2-Ultra";
     public static final String DEFAULT_LLM_MODEL = "Qwen/Qwen2.5-7B-Instruct";
 
     /** 语义 JSON 组装模式：both=slots 嵌套 + 顶层平铺（默认，兼容两种解析实现）。 */
@@ -54,6 +55,10 @@ public final class VoiceConfig {
     // ---------------- 后端 ----------------
     public String asrBase() { return clean(sp.getString("asr_base", DEFAULT_BASE)); }
     public String llmBase() { return clean(sp.getString("llm_base", DEFAULT_BASE)); }
+    /**
+     * 识别模型只读不迁移：未设置过（SP 里没有 asr_model）时直接用新默认值；
+     * 用户显式选过的值原样保留。旧模型提示见 {@link #legacyAsrModelInUse()}。
+     */
     public String asrModel() { return clean(sp.getString("asr_model", DEFAULT_ASR_MODEL)); }
     public String llmModel() { return clean(sp.getString("llm_model", DEFAULT_LLM_MODEL)); }
     public String key() { return sp.getString("api_key", ""); }
@@ -65,6 +70,27 @@ public final class VoiceConfig {
     public void setKey(String v) { sp.edit().putString("api_key", v == null ? "" : v.trim()).apply(); }
 
     public boolean hasKey() { return key().length() >= 8; }
+
+    /** 识别链路是否具备最小配置（base + model + key），缺失时本地直接给出可读提示。 */
+    public boolean asrConfigured() {
+        return hasKey() && !asrBase().isEmpty() && !asrModel().isEmpty();
+    }
+
+    // ---------------- 旧识别模型提示 ----------------
+    /** 仍在使用旧版 SenseVoice（老装机显式选择过，或早期配置残留）。 */
+    public boolean legacyAsrModelInUse() {
+        String m = asrModel();
+        return m.toLowerCase(java.util.Locale.US).contains("sensevoice");
+    }
+
+    /** 用户是否已经点过"不再提示"。 */
+    public boolean asrModelNoticeDismissed() {
+        return sp.getBoolean("asr_model_notice_dismissed", false);
+    }
+
+    public void dismissAsrModelNotice() {
+        sp.edit().putBoolean("asr_model_notice_dismissed", true).apply();
+    }
 
     /** 界面显示用：sk-****abcd，永不回显完整 key。 */
     public String maskedKey() {
@@ -94,6 +120,20 @@ public final class VoiceConfig {
     /** 空态建议词：首次使用时的可点示例。默认开启。 */
     public boolean suggestions() { return sp.getBoolean("suggestions", true); }
     public void setSuggestions(boolean v) { sp.edit().putBoolean("suggestions", v).apply(); }
+
+    // ---------------- 动效（设计基线 §10.1） ----------------
+    /** 0=完整 / 1=精简 / 2=关闭。默认完整。 */
+    public int motionTier() {
+        int v = sp.getInt("motion_tier", 0);
+        return v < 0 || v > 2 ? 0 : v;
+    }
+    public void setMotionTier(int v) {
+        sp.edit().putInt("motion_tier", Math.max(0, Math.min(2, v))).apply();
+    }
+
+    /** 允许按掉帧自动降级（只降不升回用户手选档位）。默认开启。 */
+    public boolean autoMotion() { return sp.getBoolean("auto_motion", true); }
+    public void setAutoMotion(boolean v) { sp.edit().putBoolean("auto_motion", v).apply(); }
 
     // ---------------- 实时字幕（流式 ASR） ----------------
     /** 实时字幕总开关；关闭时聆听仍走整句识别。 */

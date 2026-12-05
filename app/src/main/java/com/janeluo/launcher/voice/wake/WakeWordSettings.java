@@ -3,6 +3,7 @@ package com.janeluo.launcher.voice.wake;
 import android.content.Context;
 import android.provider.Settings;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 /**
@@ -86,9 +87,10 @@ public final class WakeWordSettings {
         if (!ok) {
             putString(K_CUSTOM_WORD, oldCustom);
             putInt(K_HELLO_ENABLE, oldHello < 0 ? 0 : oldHello);
-            VoiceProbe.log("唤醒词", "保存失败，已回滚原值 custom=\"" + oldCustom + "\" hello=" + oldHello);
+            VoiceProbe.log("唤醒词", "保存失败，已回滚原值 " + LogPrivacy.textHint("custom", oldCustom)
+                    + " hello=" + oldHello);
         }
-        VoiceProbe.log("唤醒词", "保存 \"" + w + "\" ok=" + ok
+        VoiceProbe.log("唤醒词", "保存 " + LogPrivacy.textHint("text", w) + " ok=" + ok
                 + " (custom=" + okCustom + " hello=" + okHello + " readBack=" + readBack + ")");
         return ok;
     }

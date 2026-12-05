@@ -2,81 +2,102 @@ package com.janeluo.launcher.ui.voice;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.util.Design;
+import com.janeluo.launcher.util.Theme;
 import com.janeluo.launcher.util.Ui;
 
 /**
- * 顶部聆听胶囊（Spec §9 / A14）：5 根动态条 + 状态文案。
- *
- * 对齐鸿蒙座舱小艺的新版形态——会话期间常驻在状态行中央，
- * 是"还在听"的全局信号；播报与追加聆听时文案随之变化。
+ * 顶部聆听胶囊（设计基线 §6.1）：声核 28 + 5 字内状态标签。
+ * 胶囊只做状态指示；连续对话倒计时已移到卡片头部（§6.2）。
  */
-public final class VoiceCapsuleView extends LinearLayout {
-    private final VoiceWaveView wave;
+public final class VoiceCapsuleView extends FrameLayout {
+    private final VoiceCoreView core;
     private final TextView label;
 
     public VoiceCapsuleView(Context c) {
         super(c);
-        setOrientation(HORIZONTAL);
-        setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(Ui.px(16), Ui.px(6), Ui.px(18), Ui.px(6));
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF0E1216);
-        bg.setCornerRadius(Ui.px(22));
-        bg.setStroke(Math.max(1, Ui.px(1)), 0x26FFFFFF);
-        setBackground(bg);
-        setElevation(Ui.px(10));
-
-        wave = new VoiceWaveView(c);
-        addView(wave, new LinearLayout.LayoutParams(Ui.px(34), Ui.px(22)));
-
-        label = new TextView(c);
-        label.setText("你可以继续说话…");
-        Design.body(label, 18f, 0xF2FFFFFF);
-        label.setMaxLines(1);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = Ui.px(10);
-        addView(label, lp);
-
         setClickable(true);
         Design.press(this, 0.97f);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF50B0F14); // 96%：背后是任意应用，必须近乎不透明
+        bg.setCornerRadius(Ui.px(VoiceTokens.CAPSULE_RADIUS));
+        bg.setStroke(Math.max(1, Ui.px(1)), 0x26FFFFFF);
+        setBackground(bg);
+        setElevation(Ui.px(12));
+        setMinimumWidth(Ui.px(VoiceTokens.CAPSULE_MIN_W));
+
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.px(16), 0, Ui.px(20), 0);
+        addView(row, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        core = new VoiceCoreView(c, VoiceTokens.CORE_CAPSULE);
+        core.setOnDarkSurface(true);
+        row.addView(core, new LinearLayout.LayoutParams(
+                Ui.px(VoiceTokens.CORE_CAPSULE), Ui.px(VoiceTokens.CORE_CAPSULE)));
+
+        label = new TextView(c);
+        Design.type(label, VoiceTokens.T_LABEL, Theme.voiceOnDarkPrimary(), Design.medium(), 0.02f);
+        label.setText("你可以继续说话");
+        label.setSingleLine(true);
+        label.setMaxWidth(Ui.px(300));
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = Ui.px(12);
+        row.addView(label, lp);
+
+        setAccessibilityPaneTitle("语音助手状态");
+    }
+
+    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        int maxW = Ui.px(VoiceTokens.CAPSULE_MAX_W);
+        int w = MeasureSpec.getSize(widthMeasureSpec);
+        int mode = MeasureSpec.getMode(widthMeasureSpec);
+        if (mode == MeasureSpec.UNSPECIFIED || w > maxW) {
+            widthMeasureSpec = MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST);
+        }
+        super.onMeasure(widthMeasureSpec,
+                MeasureSpec.makeMeasureSpec(Ui.px(VoiceTokens.CAPSULE_H), MeasureSpec.EXACTLY));
     }
 
     public void setState(int stage, String text) {
-        wave.setStage(stage);
+        core.setStage(stage);
+        core.announceStage();
         if (text != null && !text.equals(label.getText().toString())) label.setText(text);
+        setContentDescription(text);
     }
 
-    public void setLevel(float level) {
-        wave.setLevel(level);
-    }
+    public void setLevel(float level) { core.setLevel(level); }
 
-    /** 胶囊文案（与状态机一一对应，A14；IDLE 保留期为可点重开）。 */
+    public void setMotionTier(int tier) { core.setMotionTier(tier); }
+
+    /** 胶囊文案（与状态机一一对应；IDLE 保留期为可点重开）。 */
     public static String textFor(VoiceState s) {
         switch (s.stage) {
             case VoiceState.WAKING:
                 return "在呢";
             case VoiceState.LISTENING:
-                if (s.followUp) {
-                    long sec = Math.max(0L, (s.followUpMs + 999L) / 1000L);
-                    return sec <= 3L ? sec + "s 后退出" : "你可以继续说话…";
-                }
-                return "我在听，请说";
+                return "我在听";
             case VoiceState.THINKING:
-                return "正在理解…";
+                return "正在理解";
             case VoiceState.SPEAKING:
                 return "正在回答";
             case VoiceState.ERROR:
                 return "没听清";
             default:
-                return s.capsuleHold ? "点此继续对话" : "你可以继续说话…";
+                return s.capsuleHold ? "点此继续" : "语音助手";
         }
     }
 }

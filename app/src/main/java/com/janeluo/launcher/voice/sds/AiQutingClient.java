@@ -12,6 +12,7 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.SystemClock;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import org.json.JSONArray;
@@ -109,13 +110,13 @@ public final class AiQutingClient {
                 @Override public void handleMessage(Message m) {
                     Bundle b = m.getData();
                     VoiceProbe.log("媒体", "爱趣听回调 what=" + m.what
-                            + " result=" + (b == null ? null : b.getString("semantic_result"))
+                            + " " + LogPrivacy.textHint("result", b == null ? null : b.getString("semantic_result"))
                             + " match=" + (b == null ? -1 : b.getInt("semantic_match_code"))
-                            + " replay=" + (b == null ? null : b.getString("semantic_replay")));
+                            + " " + LogPrivacy.textHint("replay", b == null ? null : b.getString("semantic_replay")));
                 }
             });
             new Messenger(binder).send(msg);
-            VoiceProbe.log("媒体", "爱趣听 semanticSearch: " + query);
+            VoiceProbe.log("媒体", "爱趣听 semanticSearch: " + LogPrivacy.textHint("query", query));
             return true;
         } catch (Throwable t) {
             VoiceProbe.log("媒体", "爱趣听发送失败: " + t);

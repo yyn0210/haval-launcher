@@ -18,6 +18,9 @@ captures/
 _work/
 .tools/
 
+# ASR 基准录音：车内语音属于 PII，禁止入库（仓库是公开的）
+scripts/asr-bench/samples/
+
 # Machine-specific agent tooling
 .zcode/
 .agents/
@@ -37,3 +40,7 @@ Thumbs.db
 /.comet/*
 !/.comet/config.yaml
 # <<< Comet managed project state <<<
+
+# Python
+__pycache__/
+*.pyc

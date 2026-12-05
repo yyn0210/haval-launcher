@@ -141,4 +141,7 @@ dependencies {
     // 模拟器等无此库环境由运行时 LinkageError 兜底降级（见 AptivFunctionClient）。
     compileOnly files('libs/aptiv.core.jar')
     compileOnly files('libs/android.car.jar')
+
+    // 仅测试期依赖：ASR 契约的纯 Java 单测（不进入 APK）
+    testImplementation 'junit:junit:4.13.2'
 }

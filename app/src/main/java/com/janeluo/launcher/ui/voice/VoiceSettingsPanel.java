@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.ui.GlassDialog;
 import com.janeluo.launcher.ui.settings.SettingsRows;
 import com.janeluo.launcher.util.Design;
@@ -41,6 +42,8 @@ public final class VoiceSettingsPanel extends ScrollView {
     private final WakeWordSettings wakeWord;
     private LinearLayout column;
     private final Map<String, SettingsRows.Row> valueRows = new HashMap<>();
+    /** 待执行的滚动恢复监听：快速连续 build() 时只保留最后一个，避免叠加。 */
+    private View.OnLayoutChangeListener pendingScrollRestore;
 
     public VoiceSettingsPanel(Context c) {
         super(c);
@@ -53,15 +56,14 @@ public final class VoiceSettingsPanel extends ScrollView {
         build();
     }
 
-    /** 主题切换后就地重建行（不换实例，保留内容区滚动位置）。 */
+    /** 主题切换/局部重建后就地重建行，保留内容区滚动位置。 */
     public void rebuildForTheme() {
-        final int y = getScrollY();
         build();
-        post(() -> scrollTo(0, Math.min(y,
-                Math.max(0, computeVerticalScrollRange() - getHeight()))));
     }
 
     private void build() {
+        final int y = getScrollY();
+        clearPendingScrollRestore();
         removeAllViews();
         valueRows.clear();
         column = new LinearLayout(ctx);
@@ -102,8 +104,24 @@ public final class VoiceSettingsPanel extends ScrollView {
         }));
         valueRow(backend, "识别模型", cfg.asrModel(), v -> input("识别模型", cfg.asrModel(), text -> {
             cfg.setAsrModel(text);
-            render();
+            build(); // 模型变化可能让「旧识别模型」提示出现/消失，重建行
         }));
+        if (cfg.legacyAsrModelInUse() && !cfg.asrModelNoticeDismissed()) {
+            // 非阻断提示：只是一行，点开才有动作；「不再提示」后永久隐藏
+            SettingsRows.action(ctx, backend, "旧识别模型",
+                    "检测到仍在使用 SenseVoice，建议切换（不影响当前使用）",
+                    "去切换", v -> GlassDialog.menu(ctx, "旧识别模型",
+                            new String[]{"切换到 XingChenASR-V3.2-Ultra", "不再提示"}, -1, which -> {
+                                if (which == 0) {
+                                    cfg.setAsrModel(VoiceConfig.DEFAULT_ASR_MODEL);
+                                    VoiceProbe.log("设置", "识别模型切换到 " + VoiceConfig.DEFAULT_ASR_MODEL);
+                                } else {
+                                    cfg.dismissAsrModelNotice();
+                                    VoiceProbe.log("设置", "旧识别模型提示已关闭");
+                                }
+                                build();
+                            }));
+        }
         valueRow(backend, "对话端点", cfg.llmBase(), v -> input("对话端点 baseUrl", cfg.llmBase(), text -> {
             cfg.setLlmBase(text);
             render();
@@ -152,9 +170,31 @@ public final class VoiceSettingsPanel extends ScrollView {
             VoiceProbe.log("设置", "建议词=" + on);
         });
 
+        LinearLayout motion = SettingsRows.section(ctx, column, "动效");
+        SettingsRows.segments(ctx, motion, "动效档位", "低端 SoC 掉帧时自动降级", 
+                new String[]{"完整", "精简", "关闭"}, new int[]{0, 1, 2},
+                cfg.motionTier(), value -> {
+                    cfg.setMotionTier(value);
+                    VoiceProbe.log("设置", "动效档位=" + value);
+                    VoiceAssistant.get().applyMotionPrefs();
+                });
+        SettingsRows.toggle(ctx, motion, "自动降级", "连续掉帧时自动降一档（默认开）",
+                cfg.autoMotion(), on -> {
+                    cfg.setAutoMotion(on);
+                    VoiceProbe.log("设置", "自动降级=" + on);
+                    VoiceAssistant.get().applyMotionPrefs();
+                });
+
         LinearLayout debug = SettingsRows.section(ctx, column, "调试");
         SettingsRows.toggle(ctx, debug, "演示 / 自检模式", "不接后端也能跑通链路", cfg.demo(),
                 on -> VoiceAssistant.get().setDemoMode(on));
+        valueRow(debug, "三形态预览", "卡片 / 全屏 / 胶囊（QA 截图入口）",
+                v -> GlassDialog.menu(ctx, "三形态预览",
+                        new String[]{"卡片 720×512 右对齐", "全屏 1920×720", "胶囊 52 高"}, -1,
+                        which -> VoiceAssistant.get().debugShowForm(
+                                which == 1 ? VoiceState.FORM_FULL
+                                        : which == 2 ? VoiceState.FORM_CAPSULE
+                                        : VoiceState.FORM_CARD)));
         valueRow(debug, "语义组装", semanticLabel(), v -> pickSemanticMode());
         valueRow(debug, "语义映射覆盖", cfg.semanticOverride().isEmpty() ? "使用内置默认" : "已自定义",
                 v -> GlassDialog.menu(ctx, "语义映射覆盖",
@@ -188,6 +228,40 @@ public final class VoiceSettingsPanel extends ScrollView {
                             build();
                         }));
         render();
+        restoreScrollAfterLayout(y);
+    }
+
+    /**
+     * 重建后恢复滚动位置：必须等新子视图完成测量/布局再 scrollTo，
+     * 否则 computeVerticalScrollRange() 仍是 0，恢复会被夹到顶部。
+     * 一次性监听，触发后自行移除。
+     */
+    private void restoreScrollAfterLayout(final int y) {
+        if (y <= 0) return;
+        clearPendingScrollRestore();
+        final View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                                 int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                if (pendingScrollRestore != this) return;
+                clearPendingScrollRestore();
+                int max = Math.max(0, computeVerticalScrollRange() - getHeight());
+                scrollTo(0, Math.min(y, max));
+            }
+        };
+        pendingScrollRestore = listener;
+        addOnLayoutChangeListener(listener);
+        requestLayout();
+    }
+
+    private void clearPendingScrollRestore() {
+        View.OnLayoutChangeListener l = pendingScrollRestore;
+        pendingScrollRestore = null;
+        if (l != null) removeOnLayoutChangeListener(l);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        clearPendingScrollRestore();
+        super.onDetachedFromWindow();
     }
 
     /** 开关影响 Dock 语音入口时立刻刷新，避免要重开设置页才看到变化。 */

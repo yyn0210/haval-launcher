@@ -5,84 +5,73 @@ import android.os.Looper;
 
 import com.janeluo.launcher.voice.VoiceConfig;
 import com.janeluo.launcher.voice.VoiceProbe;
-import com.janeluo.launcher.voice.net.HttpLite;
 
-import org.json.JSONObject;
-
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 云识别：OpenAI 兼容 {@code POST {base}/audio/transcriptions}（multipart）。
+ * 云识别（L1 整句）：{@code POST {base}/audio/transcriptions}（multipart）。
  *
- * 字段：file / model / language=zh；解析返回 {@code text}。
- * 超时：连接 5s、读 20s；失败重试 1 次（弱网车机常见 TLS 首连超时）。
+ * 只发 {@code model} + {@code file}（契约 v1.0 §2），解析 {@code text}/{@code data.text}。
+ * 超时、重试、错误分类、单飞取消都在纯 Java 的 {@link AsrPipeline} 里，本类只负责：
+ *  - 该识别任务独占的后台线程（避免与录音/LLM 抢线程）；
+ *  - 回调切主线程；
+ *  - 取消时丢弃排队中的任务（generation），避免会话结束后又发一次请求。
  */
 public final class CloudAsrEngine implements AsrEngine {
-    private final VoiceConfig cfg;
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "voice-asr");
         t.setDaemon(true);
         return t;
     });
-    private volatile boolean cancelled;
+    private final AsrPipeline pipeline;
+    /** 取消/新会话递增；排队中的旧任务据此直接退出。 */
+    private volatile int generation;
 
-    public CloudAsrEngine(VoiceConfig c) { cfg = c; }
+    public CloudAsrEngine(final VoiceConfig cfg) {
+        pipeline = new AsrPipeline(
+                HttpAsrTransport::new,
+                new AsrPipeline.Endpoint() {
+                    @Override public String url() {
+                        return cfg == null ? "" : cfg.asrBase() + "/audio/transcriptions";
+                    }
+
+                    @Override public String apiKey() {
+                        return cfg == null ? "" : cfg.key();
+                    }
+
+                    @Override public String model() {
+                        return cfg == null ? "" : cfg.asrModel();
+                    }
+                },
+                new AsrRetryPolicy(),
+                Thread::sleep,
+                cmd -> main.post(cmd),
+                VoiceProbe::log);
+    }
 
     @Override public String name() { return "cloud"; }
 
     @Override public void recognize(byte[] wav, Callback cb) {
-        cancelled = false;
-        if (wav == null || wav.length < 1024) {
-            main.post(() -> cb.onError("没听清"));
-            return;
-        }
-        if (!cfg.hasKey()) {
-            main.post(() -> cb.onError("未配置识别服务"));
-            return;
-        }
+        // 新会话先中止旧请求，避免它在单线程队列里继续占着并排队
+        generation++;
+        pipeline.cancel();
+        final int gen = generation;
         io.execute(() -> {
-            String lastError = null;
-            for (int attempt = 1; attempt <= 2 && !cancelled; attempt++) {
-                try {
-                    String text = once(wav);
-                    if (cancelled) return;
-                    final String t = text;
-                    main.post(() -> cb.onResult(t));
-                    return;
-                } catch (Throwable e) {
-                    lastError = String.valueOf(e);
-                    VoiceProbe.log("ASR", "第 " + attempt + " 次失败: " + e);
-                }
-            }
-            if (cancelled) return;
-            final String msg = lastError == null ? "识别失败" : "识别失败：" + lastError;
-            main.post(() -> cb.onError(msg));
+            if (gen != generation) return;
+            pipeline.recognize(wav, cb);
         });
     }
 
-    @Override public void cancel() { cancelled = true; }
+    @Override public void cancel() {
+        generation++;
+        pipeline.cancel();
+    }
 
-    private String once(byte[] wav) throws Exception {
-        String url = cfg.asrBase() + "/audio/transcriptions";
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Authorization", "Bearer " + cfg.key());
-        String boundary = "----h6voice" + UUID.randomUUID().toString().replace("-", "");
-        String resp = HttpLite.postMultipart(url, headers, boundary,
-                new String[]{"model", "language"}, new String[]{cfg.asrModel(), "zh"},
-                "file", "speech.wav", "audio/wav", wav, 5000, 20000);
-        VoiceProbe.log("ASR", "返回 " + (resp == null ? 0 : resp.length()) + " 字节");
-        JSONObject o = new JSONObject(resp == null ? "{}" : resp);
-        String text = o.optString("text", "").trim();
-        if (text.isEmpty()) {
-            // 部分网关把结果放在 data.text
-            JSONObject data = o.optJSONObject("data");
-            if (data != null) text = data.optString("text", "").trim();
-        }
-        return text;
+    /** 诊断：当前是否有在途请求。 */
+    public boolean isBusy() {
+        return pipeline.isBusy();
     }
 }

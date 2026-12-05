@@ -1,5 +1,6 @@
 package com.janeluo.launcher.voice.net;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 
 import org.json.JSONArray;
@@ -123,7 +124,7 @@ public final class MockLlmServer {
         }
         if ("tool".equals(lastRole)) {
             String text = toolResult.isEmpty() ? "好了" : toolResult;
-            VoiceProbe.log("LLM", "mock 第二轮: " + text);
+            VoiceProbe.log("LLM", "mock 第二轮 " + LogPrivacy.textHint("text", text));
             streamText(out, text);
             return;
         }
@@ -138,11 +139,11 @@ public final class MockLlmServer {
             writeChunk(out, frame);
             writeChunk(out, "data: [DONE]\n\n");
             finishChunks(out);
-            VoiceProbe.log("LLM", "mock 工具调用: " + name + " " + args);
+            VoiceProbe.log("LLM", "mock 工具调用: " + name + " " + LogPrivacy.textHint("args", args));
             return;
         }
         String content = fallbackText(userText);
-        VoiceProbe.log("LLM", "mock 文本回复: " + content);
+        VoiceProbe.log("LLM", "mock 文本回复 " + LogPrivacy.textHint("text", content));
         streamText(out, content);
     }
 
