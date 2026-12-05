@@ -339,12 +339,16 @@ def write_report(path, args, entries, results, audio_info):
     lines.append("| 关键词命中率（全部样本） | %s | 参考 | - |" % fmt_pct(keyword_rate))
     lines.append("")
     lines.append("> p50/p95 **只统计 2xx 成功样本**；失败/超时不计入延迟分位数，"
-                 "尾部延迟会偏乐观，失败耗时请看明细里对应行（延迟列为 `-`）。")
+                 "尾部延迟会偏乐观。**失败耗时未展示**（失败行延迟列为 `-`），"
+                 "重试/熔断后的真实耗时不在本基准内。")
     lines.append("")
     lines.append("## 四类车控词")
     lines.append("")
     lines.append("| 类别 | 样本 | 关键词命中 | 精确匹配 | 空识别 | p50 | p95 |")
     lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("")
+    lines.append("> 说明：「空识别」「p50/p95」的分母是 **2xx 成功样本**，"
+                 "与「样本」总数不同；失败样本只计入前两列的命中统计。")
     for cat in CATEGORY_ORDER:
         group = [r for r in results if r.entry.category == cat]
         if not group:

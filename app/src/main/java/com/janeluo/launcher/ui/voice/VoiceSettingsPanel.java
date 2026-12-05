@@ -202,9 +202,26 @@ public final class VoiceSettingsPanel extends ScrollView {
                             build();
                         }));
         render();
-        // 重建后恢复滚动位置：改模型/点提示不应跳回顶部
-        post(() -> scrollTo(0, Math.min(y,
-                Math.max(0, computeVerticalScrollRange() - getHeight()))));
+        restoreScrollAfterLayout(y);
+    }
+
+    /**
+     * 重建后恢复滚动位置：必须等新子视图完成测量/布局再 scrollTo，
+     * 否则 computeVerticalScrollRange() 仍是 0，恢复会被夹到顶部。
+     * 一次性监听，触发后自行移除。
+     */
+    private void restoreScrollAfterLayout(final int y) {
+        if (y <= 0) return;
+        final View.OnLayoutChangeListener listener = new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                                                 int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                v.removeOnLayoutChangeListener(this);
+                int max = Math.max(0, computeVerticalScrollRange() - getHeight());
+                scrollTo(0, Math.min(y, max));
+            }
+        };
+        addOnLayoutChangeListener(listener);
+        requestLayout();
     }
 
     /** 开关影响 Dock 语音入口时立刻刷新，避免要重开设置页才看到变化。 */
