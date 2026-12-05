@@ -1722,6 +1722,16 @@ public final class VoiceAssistant implements WakeManager.Listener {
     /** @param turn/sid 错误来源的轮次；过期则不展示错也不安装临时 listener。 */
     private void sayError(String text, int errorKind, int turn, long sid) {
         if (!llmCurrent(turn, sid)) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            sayErrorOnMain(text, errorKind, turn, sid);
+        } else {
+            main.post(() -> sayErrorOnMain(text, errorKind, turn, sid));
+        }
+    }
+
+    /** 只在主线程执行：状态块整体原子，barge-in 要么在之前（校验失败）要么在之后（新会话覆盖）。 */
+    private void sayErrorOnMain(String text, int errorKind, int turn, long sid) {
+        if (!llmCurrent(turn, sid)) return;
         final String msg = text == null || text.trim().isEmpty() ? "刚才没处理成功" : text.trim();
         followUpEligible = false;
         followUpWindow = false;
@@ -1732,6 +1742,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(followUpTick);
         main.removeCallbacks(capsuleHoldEnd);
         cancelStreaming();
+        // 状态写入前再确认一次：旧轮次不得把 ERROR 卡写进新会话
+        if (!llmCurrent(turn, sid)) return;
         state.hint = msg;
         state.errorKind = errorKind == VoiceState.ERR_NONE
                 ? VoiceState.ERR_SERVICE : errorKind;
