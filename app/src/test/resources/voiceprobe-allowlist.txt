@@ -225,6 +225,7 @@ dda4f3d3e6fb68ecd7dae693145fbcbcc04653b7	com/janeluo/launcher/voice/sds/AiQuting
 de841040958d35962f00dc87bbacaf46e7479ce9	com/janeluo/launcher/voice/VoiceAssistant.java	VoiceProbe.log("TTS", "降级纯文字: " + reason)
 e02efc8e0cd2eeffa7b7b4d8dfeb53209a04d8e4	com/janeluo/launcher/voice/sds/PlatformClient.java	VoiceProbe.log("SDS", "断开 " + name.flattenToShortString())
 e05f4a50d946d1e1b3fa9b54b2192c23ee106e16	com/janeluo/launcher/voice/wake/WakeManager.java	VoiceProbe.channel(name(source), detail, duplicate ? "（去重窗口内，忽略）" : "")
+e0a86ec8ad289b2601bb7909fe8b76bfcfc3e59d	com/janeluo/launcher/voice/audio/AudioFocusHelper.java	VoiceProbe.log("音频焦点", "录音焦点请求已失效，grant 后立即放弃")
 e0e4e448645daf035c4d401496ebe4c7295764dc	com/janeluo/launcher/voice/VoiceAssistant.java	VoiceProbe.log("录音", "失败: " + failure)
 e21161786ccd7b86c557b12f819addba2a7d2865	com/janeluo/launcher/voice/wake/WakeReceiver.java	VoiceProbe.channel("通道⑤ WAKEUP_PROPERTY", extras, "清单接收器")
 e21228a4c5079255abb5785af5baeb2034b43aef	com/janeluo/launcher/voice/VoiceAssistant.java	VoiceProbe.log("会话", "追加聆听静默结束，收起")

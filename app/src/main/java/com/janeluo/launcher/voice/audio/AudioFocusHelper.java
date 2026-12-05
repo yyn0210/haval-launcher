@@ -18,8 +18,10 @@ public final class AudioFocusHelper {
     private final AudioManager am;
     private AudioFocusRequest ttsRequest;
     private AudioManager.OnAudioFocusChangeListener focusListener;
-    private boolean recordFocus;
+    private volatile boolean recordFocus;
     private boolean ttsFocus;
+    /** record focus 的 pending-grant 代际：cancel 后迟到的 grant 必须立即放弃。 */
+    private final RecordFocusGate recordGate = new RecordFocusGate();
 
     public AudioFocusHelper(Context c) {
         am = (AudioManager) c.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
@@ -38,22 +40,37 @@ public final class AudioFocusHelper {
 
     public boolean requestRecordFocus() {
         if (am == null) return false;
+        final int req = recordGate.begin();
+        boolean granted = false;
         try {
             int r = am.requestAudioFocus(focusListener(), AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE);
-            recordFocus = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-            if (!recordFocus) VoiceProbe.log("音频焦点", "录音焦点未授予（存在争抢风险，继续录音）");
-            return recordFocus;
+            granted = r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         } catch (Throwable t) {
             VoiceProbe.log("音频焦点", "申请录音焦点异常: " + t);
+        }
+        // grant 返回时可能已经被 cancel/新请求取代：立刻 abandon，不把焦点留在手里
+        if (!recordGate.grant(req)) {
+            if (granted) {
+                try { am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
+            }
+            recordFocus = false;
+            VoiceProbe.log("音频焦点", "录音焦点请求已失效，grant 后立即放弃");
             return false;
         }
+        recordFocus = granted;
+        if (!recordFocus) VoiceProbe.log("音频焦点", "录音焦点未授予（存在争抢风险，继续录音）");
+        return recordFocus;
     }
 
     public void releaseRecordFocus() {
-        if (am == null || !recordFocus) return;
-        try { am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
-        recordFocus = false;
+        recordGate.cancel(); // 先让在途 grant 失效（pending-grant 窗口）
+        if (am == null) return;
+        synchronized (this) {
+            if (!recordFocus) return;
+            try { am.abandonAudioFocus(focusListener()); } catch (Throwable ignored) {}
+            recordFocus = false;
+        }
     }
 
     /** 播报焦点：TRANSIENT_MAY_DUCK，媒体自动降音量，播报结束恢复。 */
