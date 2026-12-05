@@ -177,14 +177,25 @@ public class NaviBridge {
         }
     }
 
-    /** Amap TBT 图标码（NEW_ICON / icon）→ 本工程矢量箭头语义 */
+    /**
+     * 高德 TBT 图标码（NEW_ICON / icon）→ 本工程矢量箭头语义。
+     *
+     * 码值语义对齐灵控球原包 {@code com.beans.map.navicontrol.bean.NaviInfo.ManeuverType}
+     * （原型渲染链：NaviV3Actor 收 NEW_ICON → TBTBean.nextManeuverIcon →
+     * BallCommonNaviView → NaviIconUtils.getBitMapByType → MapTbtImgTools.getArrowBitmap）：
+     * 1 直行、2 左转、3 右转、4 左前、5 右前、6 左后、7 右后、8 掉头、
+     * 11 进环岛、12 出环岛、19 右掉头、81 靠左、82 靠右。
+     *
+     * 历史实现把 1..8 整体错位一档（2 当右转、3 当左转），悬浮球导航胶囊与桌面
+     * 导航卡的左右转向因此反向；此处按原包枚举修正。
+     */
     private static int turnFromCode(int code) {
         switch (code) {
-            case 1: case 3: case 5: return 1;   // 左 / 左前 / 左后
-            case 2: case 4: case 6: return 2;   // 右 / 右前 / 右后
-            case 7: return 3;                    // 掉头
-            case 8: case 65: case 66: return 4;  // 环岛（库存对 65/66 特判）
-            default: return 0;                   // 直行/未知
+            case 2: case 4: case 6: case 81: return 1;   // 左转 / 左前 / 左后 / 靠左
+            case 3: case 5: case 7: case 82: return 2;   // 右转 / 右前 / 右后 / 靠右
+            case 8: case 19: return 3;                    // 掉头（左/右）
+            case 11: case 12: case 65: case 66: return 4; // 进/出环岛（65/66 为 650 图环岛）
+            default: return 0;                            // 直行/未知
         }
     }
 
