@@ -297,6 +297,7 @@ public final class VoiceCoreView extends View {
         int key = (sizeDesign << 8) | (stage == VoiceState.THINKING ? 2
                 : stage == VoiceState.SPEAKING ? 3 : 1) | (Theme.isDark() ? 0x80 : 0);
         if (orb != null && !orb.isRecycled() && key == orbKey) return orb;
+        if (orb != null && !orb.isRecycled()) orb.recycle(); // 换 key 时显式回收旧图
 
         int s = Math.max(2, px());
         Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
@@ -331,6 +332,13 @@ public final class VoiceCoreView extends View {
         orb = b;
         orbKey = key;
         return b;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (orb != null && !orb.isRecycled()) orb.recycle();
+        orb = null;
+        orbKey = Integer.MIN_VALUE;
+        super.onDetachedFromWindow();
     }
 
     private static float smooth(float f) {

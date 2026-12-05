@@ -29,6 +29,8 @@ public final class VoiceState {
     public static final int ERR_NET = 2;
     public static final int ERR_PERM = 3;
     public static final int ERR_SERVICE = 4;
+    /** 服务未配置/鉴权失败/端点错误：主按钮是「去设置」，不是重试。 */
+    public static final int ERR_CONFIG = 5;
 
     public volatile int stage = IDLE;
     public volatile String userText = "";

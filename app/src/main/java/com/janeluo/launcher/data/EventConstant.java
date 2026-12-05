@@ -56,6 +56,8 @@ public final class EventConstant {
     public static final int VOICE_STATE = 2060;            // data=VoiceState 快照
     public static final int VOICE_LEVEL = 2061;            // data=Float 0..1（聆听振幅，高频）
     public static final int VOICE_VISIBLE = 2062;          // data=Boolean 显示/隐藏浮层
+    /** 动效档位/自动降级设置变化：浮层重读配置，无需重启进程。 */
+    public static final int VOICE_MOTION = 2063;
 
     // ---- 系统杂项 ----
     public static final int EVENT_WALLPAPER = 420;

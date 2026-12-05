@@ -118,13 +118,17 @@ public final class VoiceErrorBlock extends FrameLayout {
                 primaryLabel = "再说一次";
                 break;
             case VoiceState.ERR_NET:
-                text = "当前没有网络";
+                text = "当前没有网络，请用原车语音";
                 primaryLabel = "重试";
                 secondaryLabel = "试试本地指令";
                 break;
             case VoiceState.ERR_PERM:
                 text = "需要麦克风权限";
                 primaryLabel = "去授权";
+                break;
+            case VoiceState.ERR_CONFIG:
+                text = "语音服务未配置";
+                primaryLabel = "去设置";
                 break;
             case VoiceState.ERR_SERVICE:
                 text = "语音服务暂时不可用";
@@ -144,6 +148,21 @@ public final class VoiceErrorBlock extends FrameLayout {
     }
 
     public void hide() { setVisibility(GONE); }
+
+    /** 权限/配置类错误的统一恢复路径：应用详情设置页。 */
+    public static void openAppSettings(android.content.Context c) {
+        if (c == null) return;
+        try {
+            android.content.Intent i = new android.content.Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + c.getPackageName()));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+            com.janeluo.launcher.voice.VoiceProbe.log("会话", "打开应用权限设置");
+        } catch (Throwable t) {
+            com.janeluo.launcher.voice.VoiceProbe.log("会话", "打开设置失败: " + t);
+        }
+    }
 
     // ---------------- 四类图标（分类由 VoiceState.errorKind 显式给出） ----------------
 

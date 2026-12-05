@@ -149,8 +149,11 @@ public final class VoicePanelView extends FrameLayout {
 
         errorBlock = new VoiceErrorBlock(c);
         errorBlock.setOnRetry(() -> {
-            if (lastErrorKind == VoiceState.ERR_PERM) openAppSettings();
-            else VoiceAssistant.get().retryListening();
+            if (lastErrorKind == VoiceState.ERR_PERM || lastErrorKind == VoiceState.ERR_CONFIG) {
+                VoiceErrorBlock.openAppSettings(getContext());
+            } else {
+                VoiceAssistant.get().retryListening();
+            }
         });
         errorBlock.setOnSecondary(() -> VoiceAssistant.get().submitText("打开空调"));
         content.addView(errorBlock, new LinearLayout.LayoutParams(
@@ -329,20 +332,6 @@ public final class VoicePanelView extends FrameLayout {
             liked = false;
             disliked = false;
             renderFeedback();
-        }
-    }
-
-    /** 权限类错误的恢复路径：直接落到本应用系统设置页（车机没有运行时弹窗授权）。 */
-    private void openAppSettings() {
-        try {
-            android.content.Intent i = new android.content.Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:" + getContext().getPackageName()));
-            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(i);
-            VoiceProbe.log("会话", "打开应用权限设置");
-        } catch (Throwable t) {
-            VoiceProbe.log("会话", "打开设置失败: " + t);
         }
     }
 

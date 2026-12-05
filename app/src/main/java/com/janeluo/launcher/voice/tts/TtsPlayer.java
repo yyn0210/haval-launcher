@@ -123,6 +123,7 @@ public final class TtsPlayer {
     }
 
     public void stop() {
+        generation++; // 旧一代的 onDone/onError/onRange 一律作废
         stopped = true;
         queue.clear();
         stopProgress();
@@ -133,6 +134,7 @@ public final class TtsPlayer {
     }
 
     public void reset() {
+        generation++; // 重置同样换代：上一轮迟到的回调不得进入新会话
         stopped = false;
         textOnly = false;
         degraded = false;
@@ -140,6 +142,9 @@ public final class TtsPlayer {
         queue.clear();
         stopProgress();
     }
+
+    /** 播报代际：每次 speak/stop/reset 递增，回调只接受当前代。 */
+    private int generation;
 
     // ---------------- 内部 ----------------
     private void enqueue(String s) {
@@ -187,16 +192,18 @@ public final class TtsPlayer {
         }
         speaking = true;
         focus.requestTtsFocus();
+        final int gen = ++generation;
         Listener l = listener;
         if (l != null) l.onSpeakStart(sentence);
         VoiceProbe.log("TTS", "播报 " + LogPrivacy.textHint("sentence", sentence));
         startProgress(sentence);
 
-        speakWith(candidates, 0, sentence);
+        speakWith(candidates, 0, sentence, gen);
     }
 
-    private void speakWith(final List<TtsEngine> candidates, final int index, final String sentence) {
-        if (stopped) { speaking = false; return; }
+    private void speakWith(final List<TtsEngine> candidates, final int index,
+                           final String sentence, final int gen) {
+        if (stopped || gen != generation) { if (gen == generation) speaking = false; return; }
         if (index >= candidates.size()) {
             // 所有引擎都失败：跳过这句继续后面的，并在整段结束时提示"已降级为文字"
             VoiceProbe.log("TTS", "本句所有引擎失败，跳过（标记降级）");
@@ -210,7 +217,7 @@ public final class TtsPlayer {
         engine.speak(sentence, new TtsEngine.Callback() {
             @Override public void onDone() {
                 main.post(() -> {
-                    if (stopped) return;
+                    if (stopped || gen != generation) return;
                     speaking = false;
                     stopProgress();
                     focus.releaseTtsFocus();
@@ -221,13 +228,14 @@ public final class TtsPlayer {
 
             @Override public void onError(String message) {
                 main.post(() -> {
+                    if (stopped || gen != generation) return;
                     VoiceProbe.log("TTS", engine.name() + " 失败: " + message);
-                    speakWith(candidates, index + 1, sentence);
+                    speakWith(candidates, index + 1, sentence, gen);
                 });
             }
 
             @Override public void onRange(int charStart, int charEnd) {
-                main.post(() -> onRealRange(charStart));
+                main.post(() -> onRealRange(gen, charStart));
             }
         });
     }
@@ -267,14 +275,15 @@ public final class TtsPlayer {
         if (!progressSentence.isEmpty()) main.postDelayed(progressTick, 90L);
     }
 
-    private void onRealRange(int charStart) {
-        if (!speaking || progressSentence.isEmpty()) return;
+    private void onRealRange(int gen, int charStart) {
+        if (gen != generation || !speaking || progressSentence.isEmpty()) return;
         progressReal = true;
         main.removeCallbacks(progressTick);
         emitProgress(Math.max(0, Math.min(progressSentence.length(), charStart)));
     }
 
     private void emitProgress(int index) {
+        index = Math.max(progressChar, index); // 单调：迟到的低进度不许回退
         if (index == progressChar) return;
         progressChar = index;
         Listener l = listener;

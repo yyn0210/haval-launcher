@@ -40,7 +40,7 @@ public final class VoiceOverlay extends FrameLayout {
 
     // ---- 动效三档（设计基线 §10.1） ----
     private final VoiceConfig cfg;
-    private final int baseTier;
+    private int baseTier;
     private int motionTier;
     private boolean monitorOn;
     private long lastFrameNs, windowStartNs, lastDowngradeMs;
@@ -125,8 +125,18 @@ public final class VoiceOverlay extends FrameLayout {
             lastChipStage = s.stage;
             if (s.stage == VoiceState.ERROR) {
                 List<VoiceFullView.Chip> chips = new ArrayList<>();
-                chips.add(new VoiceFullView.Chip("再说一次",
-                        () -> VoiceAssistant.get().retryListening()));
+                int kind = s.errorKind;
+                if (kind == VoiceState.ERR_PERM || kind == VoiceState.ERR_CONFIG) {
+                    final String label = kind == VoiceState.ERR_PERM ? "去授权" : "去设置";
+                    chips.add(new VoiceFullView.Chip(label,
+                            () -> VoiceErrorBlock.openAppSettings(getContext())));
+                } else if (kind == VoiceState.ERR_NET || kind == VoiceState.ERR_SERVICE) {
+                    chips.add(new VoiceFullView.Chip("重试",
+                            () -> VoiceAssistant.get().retryListening()));
+                } else {
+                    chips.add(new VoiceFullView.Chip("再说一次",
+                            () -> VoiceAssistant.get().retryListening()));
+                }
                 chips.add(new VoiceFullView.Chip("收起",
                         () -> VoiceAssistant.get().requestForm(VoiceState.FORM_CARD)));
                 full.setChips(chips);
@@ -338,13 +348,29 @@ public final class VoiceOverlay extends FrameLayout {
             applyMotionTier();
             com.janeluo.launcher.voice.VoiceProbe.log("动效",
                     "掉帧率 " + Math.round(drop * 100) + "%，降档到 T" + motionTier);
-        } else if (motionTier > baseTier
+        } else if (badWindows == 0 && motionTier > baseTier && motionTier < 2
                 && nowNs - lastDowngradeMs > 600_000_000_000L) {
+            // 已到底（T2）不再回升，避免与降档判断形成振荡
             motionTier--;
             lastDowngradeMs = nowNs;
             applyMotionTier();
             com.janeluo.launcher.voice.VoiceProbe.log("动效", "稳定 10min，升档到 T" + motionTier);
         }
+    }
+
+    /** 设置变更/再次唤醒时重读档位与自动降级开关，不依赖进程重启。 */
+    public void refreshMotionPrefs() {
+        int userTier = cfg.motionTier();
+        if (userTier != baseTier) {
+            baseTier = userTier;
+            motionTier = userTier;
+        }
+        if (!cfg.autoMotion() && motionTier != baseTier) {
+            motionTier = baseTier; // 关闭自动降级：回到用户手选档位
+        }
+        applyMotionTier();
+        if (cfg.autoMotion() && baseTier < 2) startMonitor();
+        else stopMonitor();
     }
 
     private void startMonitor() {
@@ -361,15 +387,12 @@ public final class VoiceOverlay extends FrameLayout {
     private void stopMonitor() {
         monitorOn = false;
         android.view.Choreographer.getInstance().removeFrameCallback(frameCallback);
-        if (motionTier != baseTier) {
-            motionTier = baseTier;
-            applyMotionTier();
-        }
+        // 不重置 motionTier：切形态 removeWindow 后不能让自动降级统计归零
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        startMonitor();
+        refreshMotionPrefs();
     }
 
     @Override protected void onDetachedFromWindow() {
@@ -400,6 +423,8 @@ public final class VoiceOverlay extends FrameLayout {
             int pad = Math.max(0, (Ui.touch(VoiceTokens.CAPSULE_H, 48) - capsule.getHeight()) / 2);
             hit.inset(-Ui.px(8), -pad);
             setTouchDelegate(new TouchDelegate(hit, capsule));
+        } else {
+            setTouchDelegate(null); // 隐藏时清掉旧 hit rect，避免路由到不可见胶囊
         }
     }
 

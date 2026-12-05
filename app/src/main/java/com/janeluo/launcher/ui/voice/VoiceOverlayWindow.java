@@ -62,11 +62,16 @@ public final class VoiceOverlayWindow implements EventCenter.EventInterface {
     public boolean isAttached() { return attached; }
 
     @Override public int[] getAcceptIds() {
-        return new int[]{EventConstant.VOICE_STATE, EventConstant.VOICE_LEVEL, EventConstant.VOICE_VISIBLE};
+        return new int[]{EventConstant.VOICE_STATE, EventConstant.VOICE_LEVEL,
+                EventConstant.VOICE_VISIBLE, EventConstant.VOICE_MOTION};
     }
 
     @Override public void onReceive(EventCenter.Event e) {
         VoiceAssistant va = VoiceAssistant.get();
+        if (e.id == EventConstant.VOICE_MOTION) {
+            if (view != null) view.refreshMotionPrefs();
+            return;
+        }
         if (e.id == EventConstant.VOICE_LEVEL) {
             if (view != null && e.data instanceof Float) view.setLevel((Float) e.data);
             return;

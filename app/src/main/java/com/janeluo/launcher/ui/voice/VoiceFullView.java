@@ -156,9 +156,13 @@ public final class VoiceFullView extends FrameLayout {
         core.setStage(stage);
         core.announceStage();
         status.setText(labelFor(stage));
+        if (stage == VoiceState.IDLE || stage == VoiceState.ERROR) {
+            resetIdle(); // 只有真正空闲/错误态才计时，录音中不因 12s 被误收
+        } else {
+            main.removeCallbacks(idle);
+        }
         if (stage == VoiceState.LISTENING) startCaret();
         else stopCaret();
-        resetIdle();
     }
 
     public void setLevel(float level) { core.setLevel(level); }

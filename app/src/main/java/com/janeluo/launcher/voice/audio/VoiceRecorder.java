@@ -43,6 +43,11 @@ public final class VoiceRecorder {
         /** 首帧 PCM 已成功写入（状态机 WAKING → LISTENING 的切点）。 */
         default void onListeningStarted() { }
 
+        /** 结构化失败原因；默认转成旧的字符串回调，兼容旧调用。 */
+        default void onFailure(RecorderFailure failure) {
+            onError(failure == null ? "录音失败" : failure.name());
+        }
+
         /**
          * 录音中的 PCM16 小端分片（16k/单声道），仅 setPcmStreaming(true) 时回调。
          * 在录音线程调用，接收方自行切主线程/做线程同步。
@@ -55,10 +60,11 @@ public final class VoiceRecorder {
     private final AudioFocusHelper focus;
 
     private volatile boolean running;
-    private AudioRecord record;
     private Thread thread;
     private Listener listener;
     private int channels = 1;
+    /** 录音代际：stop/新 start 后旧线程的回调一律丢弃，且不得释放新会话的 focus。 */
+    private int generation;
 
     private static final int NO_SPEECH_TIMEOUT_MS = 6000;
     private static final int PREROLL_MS = 300;
@@ -100,17 +106,18 @@ public final class VoiceRecorder {
             VoiceProbe.log("录音", "已在录音，忽略重复 start");
             return;
         }
+        final int gen = ++generation;
         listener = l;
         noSpeechTimeoutMs = Math.max(2000, noSpeechTimeout);
         if (!hasPermission(ctx)) {
             VoiceProbe.log("录音", "缺少 RECORD_AUDIO");
-            postError("需要麦克风权限");
+            postFailure(gen, RecorderFailure.NO_PERMISSION);
             return;
         }
         // 焦点申请走后台：车机 AudioService 可能同步阻塞数秒，不能卡住主线程/录音起点
         focus.requestRecordFocusAsync();
         running = true;
-        thread = new Thread(this::loop, "voice-recorder");
+        thread = new Thread(() -> loop(gen), "voice-recorder");
         thread.setDaemon(true);
         thread.start();
     }
@@ -146,12 +153,12 @@ public final class VoiceRecorder {
         return null;
     }
 
-    private void loop() {
-        record = createRecord();
+    private void loop(int gen) {
+        AudioRecord record = createRecord();
         if (record == null) {
             VoiceProbe.log("录音", "AudioRecord 创建失败");
-            finish(null, 0, false);
-            postError("无法打开麦克风");
+            finish(gen, null, 0, false);
+            postFailure(gen, RecorderFailure.MIC_UNAVAILABLE);
             return;
         }
 
@@ -173,14 +180,13 @@ public final class VoiceRecorder {
         } catch (Throwable t) {
             VoiceProbe.log("录音", "startRecording 失败: " + t);
             try { record.release(); } catch (Throwable ignored) {}
-            record = null;
-            finish(null, 0, false);
-            postError("无法开始录音");
+            finish(gen, null, 0, false);
+            postFailure(gen, RecorderFailure.START_FAILED);
             return;
         }
         VoiceProbe.log("录音", "开始 channels=" + channels);
 
-        while (running) {
+        while (running && gen == generation) {
             int n = 0;
             try {
                 n = record.read(buf, 0, buf.length);
@@ -206,7 +212,7 @@ public final class VoiceRecorder {
 
             if (!listeningStarted) {
                 listeningStarted = true;
-                postListeningStarted();
+                postListeningStarted(gen);
             }
 
             double sum = 0;
@@ -233,9 +239,10 @@ public final class VoiceRecorder {
                 onset = voice ? onset + 1 : 0;
                 if (onset >= ONSET_FRAMES) {
                     hadSpeech = true;
-                    speechStartMs = now;
+                    // 15s 从实际音频首帧算（含 300ms 预滚），避免总时长超契约
+                    speechStartMs = now - preRoll.size() * FRAME_MS;
                     lastVoiceMs = now;
-                    postSpeech();
+                    postSpeech(gen);
                     VoiceProbe.log("录音", "人声起点 @" + elapsed + "ms rms=" + (int) rms
                             + " zcr=" + String.format("%.2f", zcr)
                             + " 预滚=" + preRoll.size() * FRAME_MS + "ms");
@@ -253,6 +260,7 @@ public final class VoiceRecorder {
 
             final float level = (float) Math.min(1.0, rms / 6000.0);
             main.post(() -> {
+                if (gen != generation) return;
                 Listener l = listener;
                 if (l != null) l.onAmplitude(level);
             });
@@ -280,12 +288,15 @@ public final class VoiceRecorder {
         running = false;
         try { record.stop(); } catch (Throwable ignored) {}
         try { record.release(); } catch (Throwable ignored) {}
-        record = null;
         int durationMs = (int) (System.currentTimeMillis() - startMs);
         if (truncated) VoiceProbe.log("录音", "truncated=true duration=" + durationMs + "ms");
         byte[] data = pcm.toByteArray();
+        if (gen != generation) {
+            VoiceProbe.log("录音", "旧代录音结束，丢弃回调 gen=" + gen);
+            return;
+        }
         VoiceProbe.log("录音", "结束 " + durationMs + "ms bytes=" + data.length + " speech=" + hadSpeech);
-        finish(data.length == 0 ? null : wav(data), durationMs, hadSpeech);
+        finish(gen, data.length == 0 ? null : wav(data), durationMs, hadSpeech);
     }
 
     private void feedStreaming(byte[] chunk) {
@@ -305,27 +316,40 @@ public final class VoiceRecorder {
         return out;
     }
 
-    private void finish(byte[] wav, int durationMs, boolean hadSpeech) {
+    private void finish(int gen, byte[] wav, int durationMs, boolean hadSpeech) {
+        if (gen != generation) return; // 旧代：不释放 focus、不回调
         focus.releaseRecordFocus();
         final Listener l = listener;
         if (l != null) {
-            main.post(() -> l.onFinished(wav, durationMs, hadSpeech));
+            main.post(() -> {
+                if (gen != generation) return;
+                l.onFinished(wav, durationMs, hadSpeech);
+            });
         }
     }
 
-    private void postError(String msg) {
+    private void postFailure(int gen, RecorderFailure reason) {
         final Listener l = listener;
-        if (l != null) main.post(() -> l.onError(msg));
+        if (l != null) main.post(() -> {
+            if (gen != generation) return;
+            l.onFailure(reason);
+        });
     }
 
-    private void postSpeech() {
+    private void postSpeech(int gen) {
         final Listener l = listener;
-        if (l != null) main.post(l::onSpeechDetected);
+        if (l != null) main.post(() -> {
+            if (gen != generation) return;
+            l.onSpeechDetected();
+        });
     }
 
-    private void postListeningStarted() {
+    private void postListeningStarted(int gen) {
         final Listener l = listener;
-        if (l != null) main.post(l::onListeningStarted);
+        if (l != null) main.post(() -> {
+            if (gen != generation) return;
+            l.onListeningStarted();
+        });
     }
 
     /** PCM16 → 44 字节头 WAV（16k/mono/16bit）。 */

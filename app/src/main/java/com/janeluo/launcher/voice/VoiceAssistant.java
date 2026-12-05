@@ -113,6 +113,19 @@ public final class VoiceAssistant implements WakeManager.Listener {
     /** 错误态 5s 倒计时；任意用户动作都会 cancel（§7.5 / 项目经理决策）。 */
     private final ErrorDwell errorDwell = new ErrorDwell();
 
+    /** LLM 轮次代号：会话切换/打断时自增，旧回调不得再写状态或执行工具。 */
+    private int llmSeq;
+
+    private boolean llmCurrent(int turn, long sid) {
+        return turn == llmSeq && sid == sessionId;
+    }
+
+    /** 打断在途 LLM：取消网络请求并换代，旧回调直接丢弃。 */
+    private void invalidateLlm() {
+        llmSeq++;
+        if (activeLlm != null) activeLlm.cancel();
+    }
+
     // ---------------- ASR 状态机切点（契约 §5 / §9） ----------------
     /** 识别请求序号：新请求/打断时自增，旧回调一律丢弃。 */
     private int asrSeq;
@@ -149,6 +162,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private boolean followUpEligible;
     /** 文本/建议词接管本次会话：录音回调到达时只忽略，不当作"没听清"。 */
     private boolean textOverride;
+    /** 当前录音所属会话号：旧会话的 onFinished/onError 直接丢弃。 */
+    private long recordSessionId;
 
     private final Runnable followUpTick = new Runnable() {
         @Override public void run() {
@@ -399,11 +414,17 @@ public final class VoiceAssistant implements WakeManager.Listener {
     // ---------------- 对外状态 ----------------
     public VoiceState state() { return state; }
 
+    /** 动效档位/自动降级设置变化：广播给浮层立即重读。 */
+    public void applyMotionPrefs() {
+        EventCenter.sendEvent(EventConstant.VOICE_MOTION, Boolean.TRUE);
+    }
+
     /**
      * 形态切换（设计基线 §6）：卡片右上角「展开」、全屏「收起」/BACK
      * 都走这里，UI 只读 {@link VoiceState#form}。语音指令触发待 ASR/意图链路确认后再接。
      */
     public void requestForm(int f) {
+        interruptErrorDwell();
         int next = f == VoiceState.FORM_FULL || f == VoiceState.FORM_CAPSULE
                 || f == VoiceState.FORM_CARD ? f : VoiceState.FORM_CARD;
         if (state.form == next) return;
@@ -522,12 +543,19 @@ public final class VoiceAssistant implements WakeManager.Listener {
             tts.stop();
             state.speakSentence = "";
             state.speakCharIndex = -1;
+            invalidateLlm();
             invalidateAsr();
             if (cloudAsr != null) cloudAsr.cancel();
         }
+        if (s == VoiceState.ERROR) {
+            // 错误提示可能还在播：先停音频并恢复主 listener，再开会话
+            VoiceProbe.log("唤醒", "错误态唤醒，停止错误提示");
+            tts.stop();
+            tts.setListener(ttsListener);
+        }
         if (s == VoiceState.THINKING || s == VoiceState.WAKING) {
             VoiceProbe.log("唤醒", "处理中，取消上一轮");
-            if (activeLlm != null) activeLlm.cancel();
+            invalidateLlm();
             invalidateAsr();
             if (cloudAsr != null) cloudAsr.cancel();
             if (recorder.isRunning()) { cancelOnFinish = true; recorder.stop(); }
@@ -591,11 +619,12 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(capsuleHoldEnd);
         main.removeCallbacks(hideRunnable);
         cancelStreaming();
-        if (activeLlm != null) activeLlm.cancel();
+        invalidateLlm();
         invalidateAsr();
         if (cloudAsr != null) cloudAsr.cancel();
         if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
         tts.stop();
+        tts.setListener(ttsListener);
         state.speakSentence = "";
         state.speakCharIndex = -1;
         PlatformClient.get().abandonFocus();
@@ -667,11 +696,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(hideRunnable);
         clearAsrTimers();
         invalidateAsr();
+        invalidateLlm();
         if (cloudAsr != null) cloudAsr.cancel();
         state.speakSentence = "";
         state.speakCharIndex = -1;
         state.speakProgressReal = false;
         cancelStreaming();
+        tts.stop();
+        tts.setListener(ttsListener);
         tts.reset();
         VoiceProbe.markSessionStart();
         setVisible(true);
@@ -698,6 +730,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
      */
     private void startListening(final boolean followUp) {
         ui(() -> {
+            recordSessionId = sessionId;
             state.userText = "";
             state.answerText = "";
             state.partialText = "";
@@ -932,6 +965,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         }
 
         @Override public void onFinished(byte[] wav, int durationMs, boolean hadSpeech) {
+            if (recordSessionId != sessionId) {
+                VoiceProbe.log("录音", "旧会话录音回调丢弃 session=" + recordSessionId);
+                return;
+            }
             final long endpointAt = SystemClock.elapsedRealtime();
             state.level = 0f;
             EventCenter.sendEvent(EventConstant.VOICE_LEVEL, 0f);
@@ -978,8 +1015,17 @@ public final class VoiceAssistant implements WakeManager.Listener {
         }
 
         @Override public void onError(String message) {
+            if (recordSessionId != sessionId) return;
             VoiceProbe.log("录音", "错误: " + message);
             sayError(message, recorderErrorKind(message));
+        }
+
+        @Override public void onFailure(com.janeluo.launcher.voice.audio.RecorderFailure failure) {
+            if (recordSessionId != sessionId) return;
+            VoiceProbe.log("录音", "失败: " + failure);
+            sayError(recorderMessage(failure),
+                    failure == com.janeluo.launcher.voice.audio.RecorderFailure.NO_PERMISSION
+                            ? VoiceState.ERR_PERM : VoiceState.ERR_SERVICE);
         }
     };
 
@@ -1132,10 +1178,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private void showAsrError(AsrFailure f) {
         switch (f.kind()) {
             case UNCONFIGURED:
-                sayError("识别服务未配置", VoiceState.ERR_SERVICE);
+                sayError("识别服务未配置", VoiceState.ERR_CONFIG);
                 return;
             case AUTH:
-                sayError("语音服务未配置", VoiceState.ERR_SERVICE);
+                sayError("语音服务未配置", VoiceState.ERR_CONFIG);
                 return;
             case EMPTY:
             case TOO_SHORT:
@@ -1226,6 +1272,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private void llmTurn(final String userText, final LlmConfig lc, final int round) {
         setStage(VoiceState.THINKING);
         if (round == 0) ttsStreamed = false;
+        final int turn = ++llmSeq;
+        final long sid = sessionId;
         final LlmClient client = new LlmClient(lc);
         activeLlm = client;
         JSONArray messages;
@@ -1240,6 +1288,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         final StringBuilder streamed = new StringBuilder();
         client.chat(messages, tools, new LlmClient.Callback() {
             @Override public void onPartial(String textSoFar) {
+                if (!llmCurrent(turn, sid)) return;
                 streamed.setLength(0);
                 streamed.append(textSoFar);
                 state.answerText = textSoFar;
@@ -1253,23 +1302,29 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
             @Override public void onToolCalls(List<LlmClient.ToolCall> calls, String content) {
                 worker.execute(() -> {
+                    if (!llmCurrent(turn, sid)) return;
                     String results = executeTools(calls);
+                    if (!llmCurrent(turn, sid)) return;
                     VoiceProbe.log("LLM", "工具结果 " + LogPrivacy.textHint("len", results));
                     if (round >= 1) {
                         // 第二轮仍然要求调工具：直接用工具结果作答，避免死循环
                         finishTurn(userText, firstLine(results));
                         return;
                     }
-                    llmFollowUp(userText, lc, messages, calls, content, results);
+                    llmFollowUp(userText, lc, messages, calls, content, results, turn, sid);
                 });
             }
 
             @Override public void onDone(String content) {
-                worker.execute(() -> finishTurn(userText, content.trim()));
+                worker.execute(() -> {
+                    if (!llmCurrent(turn, sid)) return;
+                    finishTurn(userText, content.trim());
+                });
             }
 
             @Override public void onError(String message) {
                 worker.execute(() -> {
+                    if (!llmCurrent(turn, sid)) return;
                     VoiceProbe.log("LLM", "失败: " + message);
                     String[] out = {null};
                     if (ChatSkills.localAnswer(userText, out)) {
@@ -1288,7 +1343,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     /** 工具结果回填后请求第二轮自然语言回复。 */
     private void llmFollowUp(String userText, LlmConfig lc, JSONArray messages,
-                             List<LlmClient.ToolCall> calls, String content, String results) {
+                             List<LlmClient.ToolCall> calls, String content, String results,
+                             final int turn, final long sid) {
         try {
             JSONArray arr = new JSONArray(messages.toString());
             JSONObject assistant = new JSONObject();
@@ -1315,6 +1371,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             final StringBuilder streamed = new StringBuilder();
             client.chat(arr, null, new LlmClient.Callback() {
                 @Override public void onPartial(String textSoFar) {
+                    if (!llmCurrent(turn, sid)) return;
                     streamed.setLength(0);
                     streamed.append(textSoFar);
                     state.answerText = textSoFar;
@@ -1327,20 +1384,27 @@ public final class VoiceAssistant implements WakeManager.Listener {
                 }
 
                 @Override public void onToolCalls(List<LlmClient.ToolCall> c2, String content2) {
+                    if (!llmCurrent(turn, sid)) return;
                     finishTurn(userText, firstLine(results));
                 }
 
                 @Override public void onDone(String c2) {
-                    worker.execute(() -> finishTurn(userText, c2.trim()));
+                    worker.execute(() -> {
+                        if (!llmCurrent(turn, sid)) return;
+                        finishTurn(userText, c2.trim());
+                    });
                 }
 
                 @Override public void onError(String message) {
-                    worker.execute(() -> finishTurn(userText, firstLine(results)));
+                    worker.execute(() -> {
+                        if (!llmCurrent(turn, sid)) return;
+                        finishTurn(userText, firstLine(results));
+                    });
                 }
             });
         } catch (Throwable t) {
             VoiceProbe.log("LLM", "第二轮构造失败: " + t);
-            finishTurn(userText, firstLine(results));
+            if (llmCurrent(turn, sid)) finishTurn(userText, firstLine(results));
         }
     }
 
@@ -1405,14 +1469,21 @@ public final class VoiceAssistant implements WakeManager.Listener {
             state.speakSentence = sentence == null ? "" : sentence;
             state.speakCharIndex = 0;
             state.speakProgressReal = false;
+            lastProgressPushMs = 0L;
             if (stage != VoiceState.SPEAKING) setStage(VoiceState.SPEAKING);
             else pushState();
         }
 
         @Override public void onSentenceProgress(String sentence, int charIndex) {
             if (speakingElsewhere()) return;
-            if (!sentence.equals(state.speakSentence)) state.speakSentence = sentence;
-            state.speakCharIndex = Math.max(0, charIndex);
+            if (!sentence.equals(state.speakSentence)) return; // 迟到的上一句 range
+            int idx = Math.max(state.speakCharIndex, Math.max(0, charIndex));
+            if (idx == state.speakCharIndex) return;
+            state.speakCharIndex = idx;
+            long now = SystemClock.elapsedRealtime();
+            // 进度 ≤8Hz 推送，避免 90ms tick 触发整包渲染
+            if (idx < sentence.length() && now - lastProgressPushMs < 120L) return;
+            lastProgressPushMs = now;
             pushState();
         }
 
@@ -1432,6 +1503,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
             ackAndEnd();
         }
     };
+
+    private long lastProgressPushMs;
 
     /** 错误提示语也走 TTS，但不应该覆盖正文的逐句高亮。 */
     private boolean speakingElsewhere() {
@@ -1517,6 +1590,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
             textOverride = true;
             recorder.stop();
         }
+        invalidateLlm();
+        ttsStreamed = false;
         if (stage == VoiceState.IDLE) {
             sessionId++;
             state.sessionId = sessionId;
@@ -1531,9 +1606,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
     }
 
     /** 关闭按钮在生成期间调用：中止本轮并收起，不再进入追加聆听。 */
-    public void stopGenerating() {        VoiceProbe.log("会话", "停止生成");
-        if (activeLlm != null) activeLlm.cancel();
+    public void stopGenerating() {
+        VoiceProbe.log("会话", "停止生成");
+        invalidateLlm();
         tts.stop();
+        tts.setListener(ttsListener);
         cancelStreaming();
         followUpWindow = false;
         followUpEligible = false;
@@ -1645,14 +1722,35 @@ public final class VoiceAssistant implements WakeManager.Listener {
         tts.finish(msg);
     }
 
-    /** AsrFailure → 车机错误四分类（§7.5）。不靠文案猜。 */
+    /** AsrFailure → 车机错误分类（§7.5）。不靠文案猜。 */
     private static int failureKind(AsrFailure f) {
-        return com.janeluo.launcher.ui.voice.VoiceErrorKind.of(f);
+        if (f == null) {
+            VoiceProbe.log("ASR", "failureKind: null -> SERVICE");
+            return VoiceState.ERR_SERVICE;
+        }
+        int kind = com.janeluo.launcher.ui.voice.VoiceErrorKind.of(f);
+        VoiceProbe.log("ASR", "failureKind " + f.kind() + " -> " + kind);
+        return kind;
     }
 
-    /** 录音器错误是本地的：权限问题 vs 麦克风/设备问题。 */
+    /** 旧字符串错误仅作兼容兜底；新路径走结构化 onFailure。 */
     private static int recorderErrorKind(String message) {
-        return com.janeluo.launcher.ui.voice.VoiceErrorKind.recorder(message);
+        return VoiceState.ERR_SERVICE;
+    }
+
+    private static String recorderMessage(
+            com.janeluo.launcher.voice.audio.RecorderFailure failure) {
+        if (failure == null) return "录音失败";
+        switch (failure) {
+            case NO_PERMISSION:
+                return "需要麦克风权限，请在设置里授权后再试";
+            case MIC_UNAVAILABLE:
+                return "麦克风不可用";
+            case START_FAILED:
+                return "无法开始录音";
+            default:
+                return "录音失败";
+        }
     }
 
     /** 错误态 5s 无人处理则收起；任何用户动作会先作废倒计时。 */
@@ -1662,6 +1760,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         errorDwell.cancel();
         // 界面收起时音频不能继续：错误提示可能还在播
         tts.stop();
+        tts.setListener(ttsListener);
         state.speakSentence = "";
         state.speakCharIndex = -1;
         state.capsuleHold = false;
@@ -1690,6 +1789,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(hideRunnable);
         main.removeCallbacks(capsuleHoldEnd);
         cancelStreaming();
+        invalidateLlm();
+        tts.stop();
+        tts.setListener(ttsListener);
         state.capsuleHold = false;
         state.hint = "";
         setVisible(true);

@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 
 import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.voice.asr.AsrFailure;
+import com.janeluo.launcher.voice.audio.RecorderFailure;
 
 import org.junit.Test;
 
@@ -21,21 +22,30 @@ public class VoiceErrorKindTest {
         assertEquals(VoiceState.ERR_ASR, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.BAD_REQUEST)));
     }
 
+    @Test public void configFailuresGoToSettingsNotRetry() {
+        assertEquals(VoiceState.ERR_CONFIG, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.AUTH)));
+        assertEquals(VoiceState.ERR_CONFIG,
+                VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.UNCONFIGURED)));
+        assertEquals(VoiceState.ERR_CONFIG,
+                VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.NOT_FOUND)));
+    }
+
     @Test public void serviceSideFailuresAreService() {
-        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.AUTH)));
-        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.NOT_FOUND)));
         assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.RATE_LIMIT)));
         assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.OVERLOADED)));
         assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.SERVER)));
         assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.of(AsrFailure.fromHttp(500, "", "")));
     }
 
-    @Test public void cancelledIsNoError() {
+    @Test public void noneAndCancelledAreNoError() {
+        assertEquals(VoiceState.ERR_NONE, VoiceErrorKind.of(AsrFailure.of(AsrFailure.Kind.NONE)));
         assertEquals(VoiceState.ERR_NONE, VoiceErrorKind.of(AsrFailure.cancelled()));
     }
 
-    @Test public void permissionIsExplicit() {
-        assertEquals(VoiceState.ERR_PERM, VoiceErrorKind.recorder("需要麦克风权限"));
-        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.recorder("麦克风不可用"));
+    @Test public void recorderUsesStructuredReason() {
+        assertEquals(VoiceState.ERR_PERM, VoiceErrorKind.recorder(RecorderFailure.NO_PERMISSION));
+        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.recorder(RecorderFailure.MIC_UNAVAILABLE));
+        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.recorder(RecorderFailure.START_FAILED));
+        assertEquals(VoiceState.ERR_SERVICE, VoiceErrorKind.recorder(null));
     }
 }
