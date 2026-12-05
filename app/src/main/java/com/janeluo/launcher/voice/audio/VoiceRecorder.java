@@ -64,7 +64,7 @@ public final class VoiceRecorder {
     private Listener listener;
     private int channels = 1;
     /** 录音代际：stop/新 start 后旧线程的回调一律丢弃，且不得释放新会话的 focus。 */
-    private int generation;
+    private volatile int generation;
 
     private static final int NO_SPEECH_TIMEOUT_MS = 6000;
     private static final int PREROLL_MS = 300;
@@ -124,6 +124,7 @@ public final class VoiceRecorder {
 
     /** 主动结束（用户再次按键/取消）：仍会回调 onFinished，便于统一收尾。 */
     public void stop() {
+        generation++; // 让旧线程退出时不再清 running / 释放 focus
         running = false;
     }
 
@@ -285,7 +286,6 @@ public final class VoiceRecorder {
             }
         }
 
-        running = false;
         try { record.stop(); } catch (Throwable ignored) {}
         try { record.release(); } catch (Throwable ignored) {}
         int durationMs = (int) (System.currentTimeMillis() - startMs);
@@ -295,6 +295,7 @@ public final class VoiceRecorder {
             VoiceProbe.log("录音", "旧代录音结束，丢弃回调 gen=" + gen);
             return;
         }
+        running = false;
         VoiceProbe.log("录音", "结束 " + durationMs + "ms bytes=" + data.length + " speech=" + hadSpeech);
         finish(gen, data.length == 0 ? null : wav(data), durationMs, hadSpeech);
     }

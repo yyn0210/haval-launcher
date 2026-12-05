@@ -96,8 +96,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private int asrRetry;
     private boolean cancelOnFinish;
     private String lastUserText = "";
-    private long sessionId;
-    private LlmClient activeLlm;
+    private volatile long sessionId;
+    private volatile LlmClient activeLlm;
     private com.janeluo.launcher.voice.net.MockLlmServer mockLlm;
     /** 实时字幕：mock 实时服务（演示模式）与当前轮的流式引擎。 */
     private MockRealtimeServer mockRealtime;
@@ -114,7 +114,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private final ErrorDwell errorDwell = new ErrorDwell();
 
     /** LLM 轮次代号：会话切换/打断时自增，旧回调不得再写状态或执行工具。 */
-    private int llmSeq;
+    private volatile int llmSeq;
 
     private boolean llmCurrent(int turn, long sid) {
         return turn == llmSeq && sid == sessionId;
@@ -1303,7 +1303,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             @Override public void onToolCalls(List<LlmClient.ToolCall> calls, String content) {
                 worker.execute(() -> {
                     if (!llmCurrent(turn, sid)) return;
-                    String results = executeTools(calls);
+                    String results = executeTools(calls, turn, sid);
                     if (!llmCurrent(turn, sid)) return;
                     VoiceProbe.log("LLM", "工具结果 " + LogPrivacy.textHint("len", results));
                     if (round >= 1) {
@@ -1408,9 +1408,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
         }
     }
 
-    private String executeTools(List<LlmClient.ToolCall> calls) {
+    private String executeTools(List<LlmClient.ToolCall> calls, int turn, long sid) {
         StringBuilder sb = new StringBuilder();
         for (LlmClient.ToolCall c : calls) {
+            // 每个工具执行前再查一次代际：旧会话能少执行一个是一个
+            if (!llmCurrent(turn, sid)) break;
             String out = skills.execute(c.name, c.arguments);
             if (sb.length() > 0) sb.append('\n');
             sb.append(out);
@@ -1584,8 +1586,11 @@ public final class VoiceAssistant implements WakeManager.Listener {
         main.removeCallbacks(capsuleHoldEnd);
         main.removeCallbacks(hideRunnable);
         cancelStreaming();
-        if (stage == VoiceState.SPEAKING) tts.stop();
-        if (activeLlm != null) activeLlm.cancel();
+        if (stage == VoiceState.SPEAKING || stage == VoiceState.ERROR) {
+            tts.stop();
+            tts.setListener(ttsListener);
+        }
+        invalidateLlm();
         if (recorder.isRunning()) {
             textOverride = true;
             recorder.stop();

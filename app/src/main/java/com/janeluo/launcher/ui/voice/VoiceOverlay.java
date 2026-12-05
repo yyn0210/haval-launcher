@@ -348,9 +348,9 @@ public final class VoiceOverlay extends FrameLayout {
             applyMotionTier();
             com.janeluo.launcher.voice.VoiceProbe.log("动效",
                     "掉帧率 " + Math.round(drop * 100) + "%，降档到 T" + motionTier);
-        } else if (badWindows == 0 && motionTier > baseTier && motionTier < 2
+        } else if (badWindows == 0 && motionTier > baseTier
                 && nowNs - lastDowngradeMs > 600_000_000_000L) {
-            // 已到底（T2）不再回升，避免与降档判断形成振荡
+            // 稳定 10min 且无坏窗口回升一档；永远不超过用户手选档（baseTier）
             motionTier--;
             lastDowngradeMs = nowNs;
             applyMotionTier();
@@ -374,7 +374,7 @@ public final class VoiceOverlay extends FrameLayout {
     }
 
     private void startMonitor() {
-        if (monitorOn || !cfg.autoMotion() || baseTier >= 2) return;
+        if (monitorOn || !isAttachedToWindow() || !cfg.autoMotion() || baseTier >= 2) return;
         monitorOn = true;
         lastFrameNs = 0L;
         windowStartNs = 0L;

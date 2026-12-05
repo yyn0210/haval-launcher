@@ -44,7 +44,7 @@ public final class TtsPlayer {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private Listener listener;
-    private volatile boolean speaking;
+    private boolean speaking;
     private boolean textOnly;
     private boolean stopped;
     /** 有句子因所有引擎失败被跳过（播报不完整，需要提示用户）。 */
@@ -52,6 +52,9 @@ public final class TtsPlayer {
     private long initAt;
     private int consumed;
     private float rate = 1.0f;
+    /** 命令序号：跨线程投递的 feed/finish 在 stop/reset 之后不得再生效。 */
+    private final java.util.concurrent.atomic.AtomicInteger commandSeq =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     public TtsPlayer(Context c, AudioFocusHelper focusHelper, float rate) {
         focus = focusHelper;
@@ -63,7 +66,12 @@ public final class TtsPlayer {
         engines.add(new SystemTtsEngine());
     }
 
-    public void setListener(Listener l) { listener = l; }
+    public void setListener(Listener l) { runOnMain(() -> listener = l); }
+
+    private void runOnMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) r.run();
+        else main.post(r);
+    }
 
     public void setRate(float r) {
         rate = r;
@@ -96,8 +104,16 @@ public final class TtsPlayer {
         return sb.toString();
     }
 
-    /** 喂入"累计"的回答文本；只播新增的完整句子（幂等，可反复调用）。 */
+    /** 喂入"累计"的回答文本；线程无关，内部统一主线程执行。 */
     public void feed(String accumulated) {
+        final int seq = commandSeq.get();
+        runOnMain(() -> {
+            if (seq != commandSeq.get()) return; // 已被 stop/reset 换代
+            feedInternal(accumulated);
+        });
+    }
+
+    private void feedInternal(String accumulated) {
         if (accumulated == null) return;
         if (textOnly) { consumed = accumulated.length(); return; }
         int len = accumulated.length();
@@ -112,6 +128,14 @@ public final class TtsPlayer {
 
     /** 回答结束：把剩余文本作为最后一句。 */
     public void finish(String accumulated) {
+        final int seq = commandSeq.get();
+        runOnMain(() -> {
+            if (seq != commandSeq.get()) return;
+            finishInternal(accumulated);
+        });
+    }
+
+    private void finishInternal(String accumulated) {
         if (textOnly) { finishTextOnly(); return; }
         if (accumulated != null) {
             if (accumulated.length() > consumed) {
@@ -123,6 +147,14 @@ public final class TtsPlayer {
     }
 
     public void stop() {
+        final int seq = commandSeq.incrementAndGet();
+        runOnMain(() -> {
+            if (seq != commandSeq.get()) return;
+            stopInternal();
+        });
+    }
+
+    private void stopInternal() {
         generation++; // 旧一代的 onDone/onError/onRange 一律作废
         stopped = true;
         queue.clear();
@@ -134,6 +166,14 @@ public final class TtsPlayer {
     }
 
     public void reset() {
+        final int seq = commandSeq.incrementAndGet();
+        runOnMain(() -> {
+            if (seq != commandSeq.get()) return;
+            resetInternal();
+        });
+    }
+
+    private void resetInternal() {
         generation++; // 重置同样换代：上一轮迟到的回调不得进入新会话
         stopped = false;
         textOnly = false;

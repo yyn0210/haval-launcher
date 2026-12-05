@@ -80,8 +80,10 @@ public final class VoiceCoreView extends View {
 
     public void setSize(int designPx) {
         if (sizeDesign == designPx) return;
+        if (orb != null && !orb.isRecycled()) orb.recycle();
         sizeDesign = designPx;
         orb = null;
+        orbKey = Integer.MIN_VALUE;
         requestLayout();
         invalidate();
     }
