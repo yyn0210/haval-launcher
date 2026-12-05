@@ -38,6 +38,7 @@ public final class VoicePanelView extends FrameLayout {
     private final VoiceErrorBlock errorBlock;
     private final VoiceChips chips;
     private final LinearLayout generating;
+    private TextView generatingLabel;
     private final TextView notice;
     private final LinearLayout feedback;
     private final TextView copyBtn, likeBtn, dislikeBtn;
@@ -229,17 +230,12 @@ public final class VoicePanelView extends FrameLayout {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.px(12), 0, Ui.px(14), 0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Theme.isDark() ? 0x14FFFFFF : 0x0A000000);
-        bg.setCornerRadius(Ui.px(16));
-        row.setBackground(bg);
-        TextView label = new TextView(c);
-        label.setText("AI 生成中");
-        Design.body(label, VoiceTokens.T_META, Theme.voiceTextSecondary());
-        row.addView(label, new LinearLayout.LayoutParams(
+        // 纯文案，无转圈、无胶囊底：THINKING 的形态语义由声核轨道点承担
+        generatingLabel = new TextView(c);
+        generatingLabel.setText("正在理解…");
+        Design.body(generatingLabel, VoiceTokens.T_META, Theme.voiceTextSecondary());
+        row.addView(generatingLabel, new LinearLayout.LayoutParams(
                 LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-        // 无转圈：THINKING 由声核轨道点表达，这里只留纯文案
         return row;
     }
 
@@ -302,6 +298,10 @@ public final class VoicePanelView extends FrameLayout {
             if (hasResult) chips.setVisibility(GONE);
             generating.setVisibility(
                     s.stage == VoiceState.THINKING || s.streaming ? VISIBLE : GONE);
+            if (generating.getVisibility() == VISIBLE) {
+                generatingLabel.setText(s.stage == VoiceState.THINKING
+                        ? "正在理解…" : "正在生成文字…");
+            }
         }
 
         boolean empty = (s.turns == null || s.turns.length == 0)

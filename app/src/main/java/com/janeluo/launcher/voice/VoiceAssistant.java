@@ -168,7 +168,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private final Runnable followUpTick = new Runnable() {
         @Override public void run() {
             if (!followUpWindow) return;
-            if (stage != VoiceState.LISTENING) {
+            if (FollowUpTickPolicy.aborted(stage)) {
                 followUpWindow = false;
                 state.followUp = false;
                 state.followUpMs = 0L;
@@ -178,7 +178,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             state.followUp = true;
             state.followUpMs = Math.max(0L, left);
             pushState();
-            if (left <= 0L) {
+            if (FollowUpTickPolicy.expired(SystemClock.elapsedRealtime(), followUpEndMs)) {
                 endFollowUpWindow();
                 return;
             }
@@ -476,7 +476,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpEligible = false;
         invalidateAsr();
         if (cloudAsr != null) cloudAsr.cancel();
-        if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
+        if (recorder.isRunning()) { textOverride = true; recorder.cancel(); }
         tts.stop();
         cancelStreaming();
 
@@ -535,7 +535,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             // 契约 §9：手动结束也走 LISTENING → THINKING（识别已说的话），
             // 真正的取消走关闭按钮 / BACK / dismiss。
             VoiceProbe.log("唤醒", "手动结束聆听，提交识别");
-            recorder.stop();
+            recorder.stopForSubmit();
             return;
         }
         if (s == VoiceState.SPEAKING) {
@@ -558,7 +558,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             invalidateLlm();
             invalidateAsr();
             if (cloudAsr != null) cloudAsr.cancel();
-            if (recorder.isRunning()) { cancelOnFinish = true; recorder.stop(); }
+            if (recorder.isRunning()) { cancelOnFinish = true; recorder.cancel(); }
         }
         startSession();
     }
@@ -622,7 +622,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         invalidateLlm();
         invalidateAsr();
         if (cloudAsr != null) cloudAsr.cancel();
-        if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
+        if (recorder.isRunning()) { textOverride = true; recorder.cancel(); }
         tts.stop();
         tts.setListener(ttsListener);
         state.speakSentence = "";
@@ -986,7 +986,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             }
             if (!hadSpeech) {
                 cancelStreaming();
-                if (followUpWindow) {
+                if (FollowUpTickPolicy.silentCloseOnNoSpeech(followUpWindow)) {
                     endFollowUpWindow();
                     return;
                 }
@@ -1565,13 +1565,15 @@ public final class VoiceAssistant implements WakeManager.Listener {
         followUpCount++;
         followUpWindow = true;
         followUpEligible = false;
+        textOverride = false;
         followUpEndMs = SystemClock.elapsedRealtime() + FOLLOW_UP_MS;
         state.followUp = true;
         state.followUpMs = FOLLOW_UP_MS;
         VoiceProbe.log("会话", "进入追加聆听 #" + followUpCount + "（" + FOLLOW_UP_MS + "ms）");
         main.removeCallbacks(followUpTick);
-        main.post(followUpTick);
+        // 先进入聆听（内部会 setStage），再启动 tick，避免首帧 tick 看到瞬态 THINKING
         startListening(true);
+        main.post(followUpTick);
     }
 
     /** 追加窗口静默结束：不播报收尾语，直接收起（夜间/行驶中不打扰）。 */
@@ -1615,7 +1617,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         invalidateLlm();
         if (recorder.isRunning()) {
             textOverride = true;
-            recorder.stop();
+            recorder.cancel();
         }
         invalidateLlm();
         ttsStreamed = false;

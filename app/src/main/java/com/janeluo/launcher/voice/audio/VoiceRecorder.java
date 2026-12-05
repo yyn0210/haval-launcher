@@ -63,8 +63,8 @@ public final class VoiceRecorder {
     private Thread thread;
     private Listener listener;
     private int channels = 1;
-    /** 录音代际：stop/新 start 后旧线程的回调一律丢弃，且不得释放新会话的 focus。 */
-    private volatile int generation;
+    /** 录音代际闸门：cancel 换代丢弃，stopForSubmit 不换代正常提交。 */
+    private final RecorderGate gate = new RecorderGate();
 
     private static final int NO_SPEECH_TIMEOUT_MS = 6000;
     private static final int PREROLL_MS = 300;
@@ -106,7 +106,7 @@ public final class VoiceRecorder {
             VoiceProbe.log("录音", "已在录音，忽略重复 start");
             return;
         }
-        final int gen = ++generation;
+        final int gen = gate.start();
         listener = l;
         noSpeechTimeoutMs = Math.max(2000, noSpeechTimeout);
         if (!hasPermission(ctx)) {
@@ -122,9 +122,18 @@ public final class VoiceRecorder {
         thread.start();
     }
 
-    /** 主动结束（用户再次按键/取消）：仍会回调 onFinished，便于统一收尾。 */
-    public void stop() {
-        generation++; // 让旧线程退出时不再清 running / 释放 focus
+    /** 取消本轮：换代丢弃，旧 onFinished/onFailure 一律作废。 */
+    public void cancel() {
+        gate.cancel();
+        running = false;
+    }
+
+    /**
+     * 提交识别（第二次按键）：不换代，正常结束并产生 onFinished。
+     * 与 {@link #cancel()} 语义不同，故拆成两个方法。
+     */
+    public void stopForSubmit() {
+        gate.submit();
         running = false;
     }
 
@@ -158,7 +167,7 @@ public final class VoiceRecorder {
         AudioRecord record = createRecord();
         if (record == null) {
             VoiceProbe.log("录音", "AudioRecord 创建失败");
-            if (gen == generation) {
+            if (gate.accepts(gen)) {
                 running = false;
                 focus.releaseRecordFocus();
             }
@@ -184,7 +193,7 @@ public final class VoiceRecorder {
         } catch (Throwable t) {
             VoiceProbe.log("录音", "startRecording 失败: " + t);
             try { record.release(); } catch (Throwable ignored) {}
-            if (gen == generation) {
+            if (gate.accepts(gen)) {
                 running = false;
                 focus.releaseRecordFocus();
             }
@@ -193,7 +202,7 @@ public final class VoiceRecorder {
         }
         VoiceProbe.log("录音", "开始 channels=" + channels);
 
-        while (running && gen == generation) {
+        while (running && gate.accepts(gen)) {
             int n = 0;
             try {
                 n = record.read(buf, 0, buf.length);
@@ -267,7 +276,7 @@ public final class VoiceRecorder {
 
             final float level = (float) Math.min(1.0, rms / 6000.0);
             main.post(() -> {
-                if (gen != generation) return;
+                if (!gate.accepts(gen)) return;
                 Listener l = listener;
                 if (l != null) l.onAmplitude(level);
             });
@@ -297,7 +306,7 @@ public final class VoiceRecorder {
         int durationMs = (int) (System.currentTimeMillis() - startMs);
         if (truncated) VoiceProbe.log("录音", "truncated=true duration=" + durationMs + "ms");
         byte[] data = pcm.toByteArray();
-        if (gen != generation) {
+        if (!gate.accepts(gen)) {
             VoiceProbe.log("录音", "旧代录音结束，丢弃回调 gen=" + gen);
             return;
         }
@@ -307,7 +316,7 @@ public final class VoiceRecorder {
     }
 
     private void feedStreaming(byte[] chunk, int gen) {
-        if (!pcmStreaming || gen != generation) return;
+        if (!pcmStreaming || !gate.accepts(gen)) return;
         final Listener l = listener;
         if (l != null) {
             try { l.onPcm(chunk, chunk.length); } catch (Throwable ignored) {}
@@ -324,12 +333,12 @@ public final class VoiceRecorder {
     }
 
     private void finish(int gen, byte[] wav, int durationMs, boolean hadSpeech) {
-        if (gen != generation) return; // 旧代：不释放 focus、不回调
+        if (!gate.accepts(gen)) return; // 旧代：不释放 focus、不回调
         focus.releaseRecordFocus();
         final Listener l = listener;
         if (l != null) {
             main.post(() -> {
-                if (gen != generation) return;
+                if (!gate.accepts(gen)) return;
                 l.onFinished(wav, durationMs, hadSpeech);
             });
         }
@@ -338,7 +347,7 @@ public final class VoiceRecorder {
     private void postFailure(int gen, RecorderFailure reason) {
         final Listener l = listener;
         if (l != null) main.post(() -> {
-            if (gen != generation) return;
+            if (!gate.accepts(gen)) return;
             l.onFailure(reason);
         });
     }
@@ -346,7 +355,7 @@ public final class VoiceRecorder {
     private void postSpeech(int gen) {
         final Listener l = listener;
         if (l != null) main.post(() -> {
-            if (gen != generation) return;
+            if (!gate.accepts(gen)) return;
             l.onSpeechDetected();
         });
     }
@@ -354,7 +363,7 @@ public final class VoiceRecorder {
     private void postListeningStarted(int gen) {
         final Listener l = listener;
         if (l != null) main.post(() -> {
-            if (gen != generation) return;
+            if (!gate.accepts(gen)) return;
             l.onListeningStarted();
         });
     }
