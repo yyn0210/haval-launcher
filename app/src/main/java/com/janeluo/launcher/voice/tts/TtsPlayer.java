@@ -66,7 +66,16 @@ public final class TtsPlayer {
         engines.add(new SystemTtsEngine());
     }
 
-    public void setListener(Listener l) { runOnMain(() -> listener = l); }
+    /** listener 代际：后调用的 setListener 永远覆盖先调用者，跨线程投递不会乱序。 */
+    private final java.util.concurrent.atomic.AtomicInteger listenerSeq =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public void setListener(Listener l) {
+        final int v = listenerSeq.incrementAndGet();
+        runOnMain(() -> {
+            if (v == listenerSeq.get()) listener = l;
+        });
+    }
 
     private void runOnMain(Runnable r) {
         if (Looper.myLooper() == Looper.getMainLooper()) r.run();

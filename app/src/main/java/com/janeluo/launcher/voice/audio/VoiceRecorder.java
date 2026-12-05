@@ -158,7 +158,10 @@ public final class VoiceRecorder {
         AudioRecord record = createRecord();
         if (record == null) {
             VoiceProbe.log("录音", "AudioRecord 创建失败");
-            finish(gen, null, 0, false);
+            if (gen == generation) {
+                running = false;
+                focus.releaseRecordFocus();
+            }
             postFailure(gen, RecorderFailure.MIC_UNAVAILABLE);
             return;
         }
@@ -181,7 +184,10 @@ public final class VoiceRecorder {
         } catch (Throwable t) {
             VoiceProbe.log("录音", "startRecording 失败: " + t);
             try { record.release(); } catch (Throwable ignored) {}
-            finish(gen, null, 0, false);
+            if (gen == generation) {
+                running = false;
+                focus.releaseRecordFocus();
+            }
             postFailure(gen, RecorderFailure.START_FAILED);
             return;
         }
@@ -249,13 +255,13 @@ public final class VoiceRecorder {
                             + " 预滚=" + preRoll.size() * FRAME_MS + "ms");
                     for (byte[] c : preRoll) {
                         pcm.write(c, 0, c.length);
-                        feedStreaming(c);
+                        feedStreaming(c, gen);
                     }
                     preRoll.clear();
                 }
             } else {
                 pcm.write(chunk, 0, chunk.length);
-                feedStreaming(chunk);
+                feedStreaming(chunk, gen);
                 if (voice) lastVoiceMs = now;
             }
 
@@ -300,8 +306,8 @@ public final class VoiceRecorder {
         finish(gen, data.length == 0 ? null : wav(data), durationMs, hadSpeech);
     }
 
-    private void feedStreaming(byte[] chunk) {
-        if (!pcmStreaming) return;
+    private void feedStreaming(byte[] chunk, int gen) {
+        if (!pcmStreaming || gen != generation) return;
         final Listener l = listener;
         if (l != null) {
             try { l.onPcm(chunk, chunk.length); } catch (Throwable ignored) {}

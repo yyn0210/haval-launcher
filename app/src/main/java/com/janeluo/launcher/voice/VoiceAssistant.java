@@ -1131,7 +1131,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
     private void asrFallback(final AsrFailure failure, boolean feedBreaker) {
         final AsrFailure f = failure == null
                 ? AsrFailure.of(AsrFailure.Kind.SERVER, "unknown") : failure;
+        final long sid = sessionId;
+        final int turn = llmSeq;
 
+        if (!llmCurrent(turn, sid)) return;
         if (cfg.demo()) {
             String preset = MockAsrEngine.preset();
             if (!preset.isEmpty()) {
@@ -1152,12 +1155,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
         degradedPartial = "";
         if (!partial.isEmpty()) {
             worker.execute(() -> {
+                if (!llmCurrent(turn, sid)) return;
                 String fast = null;
                 try {
                     fast = fastPath.handle(partial);
                 } catch (Throwable t) {
                     VoiceProbe.log("ASR", "降级快表异常: " + t);
                 }
+                if (!llmCurrent(turn, sid)) return;
                 if (fast != null) {
                     // 隐私：日志只记命中与长度，不落用户原话
                     VoiceProbe.log("ASR", "degraded=fastpath " + LogPrivacy.textHint("partial", partial));
@@ -1166,7 +1171,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
                     state.hint = "";
                     finishTurn(partial, fast);
                 } else {
-                    main.post(() -> showAsrError(f));
+                    main.post(() -> {
+                        if (llmCurrent(turn, sid)) showAsrError(f);
+                    });
                 }
             });
             return;
@@ -1217,7 +1224,10 @@ public final class VoiceAssistant implements WakeManager.Listener {
         pushState();
         VoiceProbe.log("理解", LogPrivacy.textHint("用户", text));
 
+        final long sid = sessionId;
+        final int turn = ++llmSeq; // 快表/本地兜底也纳入代际，barge-in 后旧结果不许落盘
         worker.execute(() -> {
+            if (!llmCurrent(turn, sid)) return;
             // 0) 演示模式：走本地 mock LLM 端点，把 SSE/工具调用/回填整条链路跑通
             if (cfg.demo() && mockLlm.running()) {
                 LlmConfig demo = new LlmConfig();
@@ -1236,6 +1246,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
                 VoiceProbe.log("快表", "异常: " + t);
                 fast = null;
             }
+            if (!llmCurrent(turn, sid)) return;
             if (fast != null) {
                 finishTurn(text, fast);
                 return;
@@ -1244,7 +1255,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
             // 2) 演示模式：本地问答兜底
             if (cfg.demo()) {
                 String[] out = {null};
-                if (ChatSkills.localAnswer(text, out)) {
+                boolean hit = ChatSkills.localAnswer(text, out);
+                if (!llmCurrent(turn, sid)) return;
+                if (hit) {
                     finishTurn(text, out[0]);
                 } else {
                     finishTurn(text, "演示模式下我只演示开空调、切歌、导航这类指令");
@@ -1256,7 +1269,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
             LlmConfig lc = LlmConfig.from(cfg);
             if (!lc.usable()) {
                 String[] out = {null};
-                if (ChatSkills.localAnswer(text, out)) {
+                boolean hit = ChatSkills.localAnswer(text, out);
+                if (!llmCurrent(turn, sid)) return;
+                if (hit) {
                     finishTurn(text, out[0]);
                 } else {
                     finishTurn(text, "还没配置对话服务，可以去设置里填写，或者直接说开空调、切歌这类指令");
@@ -1265,6 +1280,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             }
 
             // 4) LLM 工具调用
+            if (!llmCurrent(turn, sid)) return;
             llmTurn(text, lc, 0);
         });
     }
