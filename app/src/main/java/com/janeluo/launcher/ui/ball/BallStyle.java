@@ -66,7 +66,7 @@ public enum BallStyle {
         switch (this) {
             case SPEED: {
                 VehicleState v = DataHub.get().vehicle;
-                if (!v.hasData) return EMPTY;
+                if (!v.speedValid) return EMPTY;
                 return new Reading(String.valueOf(v.vehicle_speed), "km/h", "");
             }
             case TEMPERATURE: {

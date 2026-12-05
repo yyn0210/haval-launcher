@@ -4,6 +4,8 @@ package com.janeluo.launcher.data;
 public class VehicleState {
     public boolean hasData;
     public int vehicle_speed;                       // km/h
+    /** 至少收到过一次有效车速（悬浮球无效时显示「—」而非 0）。 */
+    public boolean speedValid;
     public int remain_odometer;                     // 总续航 km
     public int electric_mode_remain_odometer;       // 纯电续航 km
     public int fuel_mode_remain_odometer;           // 燃油续航 km
@@ -34,7 +36,7 @@ public class VehicleState {
     public boolean socValid, totalOdoValid, journeyValid, avgFuelValid, gearValid;
 
     public void reset() {
-        hasData = false; vehicle_speed = 0; remain_odometer = 0; electric_mode_remain_odometer = 0;
+        hasData = false; vehicle_speed = 0; speedValid = false; remain_odometer = 0; electric_mode_remain_odometer = 0;
         fuel_mode_remain_odometer = 0; cur_battery_power_percentage = 0; total_odometer = 0;
         cur_journey_odometer = 0; avg_fuel_hundred_km_consumption = 0; avg_ev_hundred_km_consumption = 0;
         remain_fuel_percentage = 0; outside_temp = 0; gear_status = "P"; power_mode = 0;

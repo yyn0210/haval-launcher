@@ -16,6 +16,13 @@ public class VehicleBridge {
     protected final Context ctx;
     protected volatile boolean demo;
     private long lastSpeedLogAt;
+    /**
+     * 最近一次来自 Aptiv VHAL 的车速时间（uptimeMillis）。灵控球悬浮球只取这条
+     * {@code VehicleActor.getSpeed()} 通路；10s 内的样本优先于 adapter 的
+     * {@code car.basic.vehicle_speed}（后者是另一条 0.1km/h 总线，可能与前者打架）。
+     */
+    private volatile long aptivSpeedAtMs;
+    private static final long APTIV_SPEED_PRIORITY_MS = 10_000L;
     private final GwmAdapterClient client = GwmAdapterClient.getInstance();
 
     /** 订阅键表（附录 B 键速查） */
@@ -107,6 +114,7 @@ public class VehicleBridge {
                     VehicleState s = DataHub.get().vehicle;
                     s.hasData = true;
                     s.vehicle_speed = speed;
+                    s.speedValid = true;
                     push(EventConstant.VEHICLE_CAR_SPEED);
                     push(EventConstant.VEHICLE_CAR_STATE);
                     L.i("demo speed = " + speed);
@@ -174,12 +182,19 @@ public class VehicleBridge {
         try {
             switch (key) {
                 case "car.basic.vehicle_speed": {
-                    // 实车 adapter 该键为 0.1km/h 定点值（表显 30 多 → 300 多，2026-11-28
-                    // 用户反馈）；SpeedUnit 统一换算 km/h 并夹取，避免驾驶锁与
-                    // 悬浮球/卡片显示 10 倍。
+                    // adapter 该键为 0.1km/h 定点值（表显 30 多 → 300 多）。Aptiv VHAL
+                    // 通路（灵控球同源）10s 内有样本时以它为准，避免两条总线互相覆盖。
+                    long nowMs = android.os.SystemClock.uptimeMillis();
+                    if (nowMs - aptivSpeedAtMs < APTIV_SPEED_PRIORITY_MS) {
+                        if (nowMs - lastSpeedLogAt >= 2000) {
+                            lastSpeedLogAt = nowMs;
+                            L.i("vehicle adapter speed raw=" + value + " ignored (aptiv wins)");
+                        }
+                        break;
+                    }
                     int kmh = SpeedUnit.adapterKmh(value);
                     s.vehicle_speed = kmh;
-                    long nowMs = android.os.SystemClock.uptimeMillis();
+                    s.speedValid = true;
                     if (nowMs - lastSpeedLogAt >= 2000) {
                         lastSpeedLogAt = nowMs;
                         L.i("vehicle adapter speed raw=" + value + " -> " + kmh + "km/h");
@@ -298,15 +313,20 @@ public class VehicleBridge {
         return any;
     }
 
-    /** 车速/档位/总里程（库存 VehicleV3ActorSpeed 同源；本车无 adapter 时的唯一真实源） */
+    /** 车速/档位/总里程（灵控球 v9 VehicleActor.getSpeed 同源） */
     private void onAptivVehicle(int speed, int gear, int odometer) {
         if (demo) return;
         VehicleState s = DataHub.get().vehicle;
         boolean stateChanged = false;
-        if (speed >= 0 && s.vehicle_speed != speed) {
-            s.vehicle_speed = speed;
+        if (speed >= 0) {
+            // 数值未变也要刷新时间戳：证明 Aptiv 通路仍在线，避免被 adapter 反超。
+            aptivSpeedAtMs = android.os.SystemClock.uptimeMillis();
             s.hasData = true;
-            push(EventConstant.VEHICLE_CAR_SPEED);
+            s.speedValid = true;
+            if (s.vehicle_speed != speed) {
+                s.vehicle_speed = speed;
+                push(EventConstant.VEHICLE_CAR_SPEED);
+            }
         }
         if (gear >= 0) {
             String g = gearLabel(gear);
@@ -588,6 +608,7 @@ public class VehicleBridge {
         VehicleState s = DataHub.get().vehicle;
         s.hasData = true;
         s.vehicle_speed = 0;
+        s.speedValid = true;
         s.remain_odometer = 632;
         s.electric_mode_remain_odometer = 84;
         s.fuel_mode_remain_odometer = 548;

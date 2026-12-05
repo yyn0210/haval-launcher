@@ -223,8 +223,6 @@ public final class AptivFunctionClient {
     private volatile DisplayModeListener displayModeListener;
     private volatile PowertrainListener powertrainListener;
     private int lastSpeed = -2, lastGear = -2, lastOdo = -2;
-    /** 车速原始量纲：0.1=原始值为 0.1km/h；1=km/h；-1=待判定。 */
-    private volatile float speedRawScale = -1f;
     private int lastLowBeam = -2, lastNight = -2;
     private int lastDisplayUser = -2, lastDisplayCurrent = -2;
     private boolean lightRawLogged;
@@ -535,19 +533,16 @@ public final class AptivFunctionClient {
                 final int fid = id, fv = currentValue(id), fs = currentState(id);
                 main.post(() -> dispatch(fid, fv, fs));
             }
-            // 行车变量：库存桌面 VehicleV3ActorSetting.getVehicleSpeed()/getVehicleGear() 同源。
-            // 本车无 adapter，car.basic.vehicle_speed 永远不来，驾驶锁必须靠这里。
+            // 行车变量：库存桌面 VehicleActor.getSpeed()/getVehicleGear() 同源。
+            // 灵控球 v9 的悬浮球车速就是 speedWithQnx(0x11600207 原始 float)
+            // = raw<1 ? 0 : round(raw*1.03+1.3)，不存在 0.1 量纲分支。
             if (vehicleListener != null) {
                 int speed = -1, gear = -1, odo = -1;
-                float rawSpeed = -1f, rawScale = 1f;
+                float rawSpeed = -1f;
                 try {
-                    // 与库存 VehicleV3ActorSpeed 的 callback 一致：直接读 0x11600207 的 float。
-                    // 但实车 VHAL 可能以 0.1km/h 上报（2026-11-28 用户反馈：表显 30 多、
-                    // 悬浮球 300 多），因此先按 CarPropertyConfig.max 判定量纲，再换算。
                     rawSpeed = readFloatProperty(propertyManager, 0x11600207);
                     if (rawSpeed >= 0f) {
-                        rawScale = speedRawScale(rawSpeed);
-                        speed = SpeedUnit.vhalKmh(rawSpeed, rawScale);
+                        speed = SpeedUnit.vhalKmh(rawSpeed);
                     }
                 } catch (Throwable ignored) {}
                 try {
@@ -568,14 +563,17 @@ public final class AptivFunctionClient {
                     lastGear = gear;
                     lastOdo = odo;
                     final int fs = speed, fg = gear, fo = odo;
-                    final float fr = rawSpeed, fsc = rawScale;
+                    final float fr = rawSpeed;
                     L.i("aptiv vehicle speed=" + fs + " gear=" + fg
-                            + " odo=" + fo + " rawSpeed=" + fr + " rawScale=" + fsc);
-                    main.post(() -> {
-                        VehicleListener l = vehicleListener;
-                        if (l != null) l.onVehicle(fs, fg, fo);
-                    });
+                            + " odo=" + fo + " rawSpeed=" + fr);
                 }
+                // 每轮都回放当前值（不只变化时）：车速长时间不变时，上层仍需知道
+                // Aptiv 通路在线，悬浮球才不会在 10s 后被 adapter 的 0.1 总线反超。
+                final int fs = speed, fg = gear, fo = odo;
+                main.post(() -> {
+                    VehicleListener l = vehicleListener;
+                    if (l != null) l.onVehicle(fs, fg, fo);
+                });
             }
             // 车灯/夜间：自动深浅色的数据源。低灯关闭也要能切回浅色，因此必须常轮询。
             if (lightListener != null) {
@@ -709,41 +707,6 @@ public final class AptivFunctionClient {
         } catch (Throwable ignored) {
             return "";
         }
-    }
-
-    /**
-     * 原始车速量纲判定：部分 VHAL 以 0.1km/h 上报（实车表显 30 多、悬浮球 300 多）。
-     * 优先用 CarPropertyConfig.max 判定（>300 视为 0.1 单位）；配置不可用且原始值越过
-     * 240km/h 现实上限时按 0.1 兜底。配置未知的低速样本暂按 km/h 且不缓存，
-     * 等配置可读或出现高速样本后再定，避免一次误判锁死量纲。
-     */
-    private float speedRawScale(float raw) {
-        float s = speedRawScale;
-        if (s > 0f) return s;
-        s = 1f;
-        boolean known = false;
-        try {
-            Object cfg = propertyManager.getClass()
-                    .getMethod("getCarPropertyConfig", int.class)
-                    .invoke(propertyManager, 0x11600207);
-            if (cfg != null) {
-                Object maxObj = cfg.getClass().getMethod("getMaxValue").invoke(cfg);
-                double max = maxObj instanceof Number ? ((Number) maxObj).doubleValue() : -1;
-                if (max > 0) {
-                    known = true;
-                    if (max > 300) s = 0.1f;
-                }
-                L.i("aptiv speed config" + configRange(cfg) + " -> rawScale=" + s);
-            }
-        } catch (Throwable t) {
-            L.i("aptiv speed config unavailable: " + t);
-        }
-        if (raw > 260f) {
-            s = 0.1f;
-            L.i("aptiv speed raw=" + raw + " >260, assume 0.1km/h unit");
-        }
-        if (known || s < 1f) speedRawScale = s;
-        return s;
     }
 
     /**
