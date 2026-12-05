@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.janeluo.launcher.data.VoiceState;
 import com.janeluo.launcher.ui.GlassDialog;
 import com.janeluo.launcher.ui.settings.SettingsRows;
 import com.janeluo.launcher.util.Design;
@@ -185,6 +186,13 @@ public final class VoiceSettingsPanel extends ScrollView {
         LinearLayout debug = SettingsRows.section(ctx, column, "调试");
         SettingsRows.toggle(ctx, debug, "演示 / 自检模式", "不接后端也能跑通链路", cfg.demo(),
                 on -> VoiceAssistant.get().setDemoMode(on));
+        valueRow(debug, "三形态预览", "卡片 / 全屏 / 胶囊（QA 截图入口）",
+                v -> GlassDialog.menu(ctx, "三形态预览",
+                        new String[]{"卡片 720×512 右对齐", "全屏 1920×720", "胶囊 52 高"}, -1,
+                        which -> VoiceAssistant.get().debugShowForm(
+                                which == 1 ? VoiceState.FORM_FULL
+                                        : which == 2 ? VoiceState.FORM_CAPSULE
+                                        : VoiceState.FORM_CARD)));
         valueRow(debug, "语义组装", semanticLabel(), v -> pickSemanticMode());
         valueRow(debug, "语义映射覆盖", cfg.semanticOverride().isEmpty() ? "使用内置默认" : "已自定义",
                 v -> GlassDialog.menu(ctx, "语义映射覆盖",

@@ -110,6 +110,9 @@ public final class VoiceAssistant implements WakeManager.Listener {
     /** 流式字幕失败时保留的 partial，用于本地快表降级接管车控指令。 */
     private volatile String degradedPartial = "";
 
+    /** 错误态 5s 倒计时；任意用户动作都会 cancel（§7.5 / 项目经理决策）。 */
+    private final ErrorDwell errorDwell = new ErrorDwell();
+
     // ---------------- ASR 状态机切点（契约 §5 / §9） ----------------
     /** 识别请求序号：新请求/打断时自增，旧回调一律丢弃。 */
     private int asrSeq;
@@ -255,6 +258,14 @@ public final class VoiceAssistant implements WakeManager.Listener {
                             intent.getStringExtra("detail"));
                     return;
                 }
+                if ("com.janeluo.launcher.action.VOICE_FORM".equals(action)) {
+                    String form = intent.getStringExtra("form");
+                    int f = "full".equalsIgnoreCase(form) ? VoiceState.FORM_FULL
+                            : "capsule".equalsIgnoreCase(form) ? VoiceState.FORM_CAPSULE
+                            : VoiceState.FORM_CARD;
+                    debugShowForm(f);
+                    return;
+                }
                 String iconType = intent.getStringExtra("icon_type");
                 if (iconType == null) iconType = intent.getStringExtra("iconType");
                 wakeFromDock(action, iconType);
@@ -266,6 +277,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         f.addAction("com.janeluo.launcher.action.VOICE_WAKE");
         f.addAction("com.janeluo.launcher.action.VOICE_MOCK_TEXT");
         f.addAction("com.janeluo.launcher.action.VOICE_TEXT");
+        f.addAction("com.janeluo.launcher.action.VOICE_FORM");
         f.setPriority(600);
         try {
             app.registerReceiver(dockReceiver, f);
@@ -403,6 +415,53 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.undoLabel = "";
     }
 
+    /**
+     * 调试/QA 入口：直接打开三形态之一，便于模拟器按固定坐标截图。
+     * 不启动录音与 TTS，只填一组静态演示文案；关闭走正常 dismiss。
+     *
+     * adb：
+     *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form card
+     *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form full
+     *   am broadcast -a com.janeluo.launcher.action.VOICE_FORM --es form capsule
+     */
+    public void debugShowForm(int form) {
+        if (cfg == null) return;
+        final int f = form == VoiceState.FORM_CAPSULE || form == VoiceState.FORM_FULL
+                ? form : VoiceState.FORM_CARD;
+        VoiceProbe.log("调试", "形态预览 form=" + f);
+        interruptErrorDwell();
+        main.removeCallbacks(hideRunnable);
+        main.removeCallbacks(capsuleHoldEnd);
+        main.removeCallbacks(followUpTick);
+        followUpWindow = false;
+        followUpEligible = false;
+        invalidateAsr();
+        if (cloudAsr != null) cloudAsr.cancel();
+        if (recorder.isRunning()) { textOverride = true; recorder.stop(); }
+        tts.stop();
+        cancelStreaming();
+
+        sessionId++;
+        state.sessionId = sessionId;
+        state.demo = cfg.demo();
+        state.form = f;
+        state.capsuleHold = false;
+        state.followUp = false;
+        state.followUpMs = 0L;
+        state.errorKind = VoiceState.ERR_NONE;
+        state.hint = "";
+        clearResult();
+        state.userText = "我有点热";
+        state.answerText = "已经把主驾空调调到二十度，风量三档。";
+        state.partialText = f == VoiceState.FORM_CAPSULE ? "打开空调" : "";
+        state.speakSentence = f == VoiceState.FORM_CAPSULE ? "" : state.answerText;
+        state.speakCharIndex = f == VoiceState.FORM_CAPSULE ? -1 : 9;
+        state.level = 0.42f;
+
+        setVisible(true);
+        setStage(f == VoiceState.FORM_CAPSULE ? VoiceState.LISTENING : VoiceState.SPEAKING);
+    }
+
     public int stage() { return stage; }
 
     public String stageName() { return VoiceState.stageName(stage); }
@@ -422,6 +481,8 @@ public final class VoiceAssistant implements WakeManager.Listener {
         if (source == WakeManager.SOURCE_STOCK_WAKE && cfg.suppressStock()) {
             com.janeluo.launcher.voice.wake.SuppressHelper.dismissStockUi(app);
         }
+        // 错误态不阻塞下一次语音：唤醒先作废 5s 倒计时
+        interruptErrorDwell();
         int s = stage;
         if (s == VoiceState.LISTENING && cfg.demo()) {
             // 演示模式不跑录音线程，直接重开一轮
@@ -491,6 +552,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     /** @param reason 关闭来源：tap-outside / back / swipe-down / close-button / user */
     public void dismiss(String reason) {
+        interruptErrorDwell();
         if (stage == VoiceState.IDLE && !state.capsuleHold
                 && streamTurn == null && (recorder == null || !recorder.isRunning())) {
             main.removeCallbacks(hideRunnable);
@@ -555,6 +617,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
 
     // ---------------- 会话流程 ----------------
     private void startSession() {
+        interruptErrorDwell();
         sessionId++;
         state.sessionId = sessionId;
         state.demo = cfg.demo();
@@ -1415,6 +1478,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
      */
     public void submitText(final String raw) {
         if (cfg == null || raw == null || raw.trim().isEmpty()) return;
+        interruptErrorDwell();
         final String text = raw.trim();
         VoiceProbe.log("理解", LogPrivacy.textHint("建议词", text));
         followUpWindow = false;
@@ -1571,26 +1635,34 @@ public final class VoiceAssistant implements WakeManager.Listener {
         return com.janeluo.launcher.ui.voice.VoiceErrorKind.recorder(message);
     }
 
-    /** 错误态 15s 无人处理则收起，避免一直占着屏幕。 */
+    /** 错误态 5s 无人处理则收起；任何用户动作会先作废倒计时。 */
     private final Runnable errorHide = () -> {
-        if (stage == VoiceState.ERROR) {
-            state.capsuleHold = false;
-            setStage(VoiceState.IDLE);
-            setVisible(false);
-        }
+        if (stage != VoiceState.ERROR) return;
+        if (!errorDwell.shouldDismiss(SystemClock.elapsedRealtime())) return;
+        errorDwell.cancel();
+        state.capsuleHold = false;
+        setStage(VoiceState.IDLE);
+        setVisible(false);
     };
 
     private void dismissErrorLater() {
         main.removeCallbacks(errorHide);
         // 设计基线 §7.5：错误块停留 5s，给驾驶员读完 + 点恢复动作
-        main.postDelayed(errorHide, 5000L);
+        errorDwell.start(SystemClock.elapsedRealtime());
+        main.postDelayed(errorHide, ErrorDwell.DURATION_MS);
+    }
+
+    /** 任意用户动作（唤醒/关闭/新指令/重试）都立即打断错误态倒计时。 */
+    private void interruptErrorDwell() {
+        errorDwell.cancel();
+        main.removeCallbacks(errorHide);
     }
 
     /** 错误态「再说一次」：留在同一会话里重新聆听。 */
     public void retryListening() {
         if (cfg == null) return;
         VoiceProbe.log("会话", "错误态重试聆听");
-        main.removeCallbacks(errorHide);
+        interruptErrorDwell();
         main.removeCallbacks(hideRunnable);
         main.removeCallbacks(capsuleHoldEnd);
         cancelStreaming();
