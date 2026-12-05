@@ -13,6 +13,15 @@ public final class RecordFocusController {
         void abandon();
     }
 
+    public enum GrantResult {
+        /** 当前请求拿到焦点。 */
+        HELD,
+        /** 当前请求被拒绝。 */
+        DENIED,
+        /** 请求已被 cancel/新请求取代；迟到的 grant 已 abandon，不得改动当前持有状态。 */
+        STALE
+    }
+
     private int seq;
     private boolean held;
 
@@ -24,18 +33,15 @@ public final class RecordFocusController {
 
     /**
      * grant 返回时调用（与 {@link #release(Abandoner)} 同一把锁）：
-     * 请求已失效则立即 abandon，并保持未持有。
-     *
-     * @return 最终是否持有焦点
+     * 请求已失效则 abandon 本次 grant，并**保持当前持有状态不变**（不能清掉新请求的焦点）。
      */
-    public synchronized boolean onGrant(int request, boolean granted, Abandoner abandoner) {
+    public synchronized GrantResult onGrant(int request, boolean granted, Abandoner abandoner) {
         if (request != seq) {
             if (granted && abandoner != null) abandoner.abandon();
-            held = false;
-            return false;
+            return GrantResult.STALE;
         }
         held = granted;
-        return held;
+        return granted ? GrantResult.HELD : GrantResult.DENIED;
     }
 
     /** 取消/释放：让在途 grant 失效，并在仍持有时 abandon（幂等）。 */
