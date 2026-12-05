@@ -143,7 +143,7 @@ public final class MockLlmServer {
             return;
         }
         String content = fallbackText(userText);
-        VoiceProbe.log("LLM", "mock 文本回复: " + content);
+        VoiceProbe.log("LLM", "mock 文本回复 " + LogPrivacy.textHint("text", content));
         streamText(out, content);
     }
 

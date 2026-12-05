@@ -902,7 +902,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
             boolean opened = asrBreaker.onFailure(f);
             if (opened) {
                 VoiceProbe.log("ASR", "熔断打开：连续 " + asrBreaker.consecutiveFailures()
-                        + " 次真实失败，" + "60s 内不再请求云端");
+                        + " 次真实失败，冷却期内跳过云端");
             }
         }
 
@@ -1350,7 +1350,7 @@ public final class VoiceAssistant implements WakeManager.Listener {
         state.partialText = "";
         state.answerText = text;
         pushState();
-        VoiceProbe.log("会话", "提示: " + text);
+        VoiceProbe.log("会话", "提示 " + LogPrivacy.textHint("text", text));
         if (!cfg.ttsEnabled()) {
             if (afterSpeak != null) afterSpeak.run();
             else if (endAfter) ackAndEnd();

@@ -209,7 +209,7 @@ public final class MediaSkills {
                         Thread.sleep(450L);
                         String title = title(mc.getMetadata());
                         VoiceProbe.log("媒体", "playFromSearch " + LogPrivacy.textHint("query", query) + " -> "
-                                + mc.getPackageName() + " title=" + title);
+                                + mc.getPackageName() + " " + LogPrivacy.textHint("title", title));
                         return title.isEmpty() ? ("正在播放" + query) : ("正在播放" + title);
                     } catch (Throwable t) {
                         VoiceProbe.log("媒体", "playFromSearch 失败(" + mc.getPackageName() + "): " + t);

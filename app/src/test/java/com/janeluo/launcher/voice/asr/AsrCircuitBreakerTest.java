@@ -62,8 +62,20 @@ public class AsrCircuitBreakerTest {
         assertFalse(b.isOpen());
     }
 
-    @Test public void failedProbeReopensImmediately() {
+    /** P1：半开探针收到确定性失败（400/401/空识别）→ 服务可达，直接 CLOSED，不空占 15s。 */
+    @Test public void deterministicFailureInHalfOpenClosesImmediately() {
         long[] now = {0L};
+        AsrCircuitBreaker b = new AsrCircuitBreaker(1, COOLDOWN, () -> now[0]);
+        b.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));
+
+        now[0] = COOLDOWN;
+        assertFalse("冷却结束放行探针", b.isOpen());
+        assertFalse("确定性失败不应重新打开", b.onFailure(AsrFailure.of(AsrFailure.Kind.BAD_REQUEST)));
+        assertFalse("应立即恢复，而不是继续跳过 15s", b.isOpen());
+        assertEquals(0, b.consecutiveFailures());
+    }
+
+    @Test public void failedProbeReopensImmediately() {        long[] now = {0L};
         AsrCircuitBreaker b = new AsrCircuitBreaker(1, COOLDOWN, () -> now[0]);
         b.onFailure(AsrFailure.of(AsrFailure.Kind.NETWORK));
 

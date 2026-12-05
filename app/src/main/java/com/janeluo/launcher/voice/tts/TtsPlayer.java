@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.janeluo.launcher.voice.LogPrivacy;
 import com.janeluo.launcher.voice.VoiceProbe;
 import com.janeluo.launcher.voice.audio.AudioFocusHelper;
 
@@ -181,7 +182,7 @@ public final class TtsPlayer {
         focus.requestTtsFocus();
         Listener l = listener;
         if (l != null) l.onSpeakStart(sentence);
-        VoiceProbe.log("TTS", "播报: " + sentence);
+        VoiceProbe.log("TTS", "播报 " + LogPrivacy.textHint("sentence", sentence));
 
         speakWith(candidates, 0, sentence);
     }

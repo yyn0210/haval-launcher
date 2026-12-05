@@ -30,9 +30,25 @@ public class AsrFailureTest {
     }
 
     @Test public void vendorErrorBodyIsNotTreatedAsEmpty() {
-        AsrFailure f = AsrFailure.fromVendorBody("20012", "invalid audio");
+        AsrFailure f = AsrFailure.fromVendorBody(200, "20012", "invalid audio");
         assertEquals(AsrFailure.Kind.BAD_REQUEST, f.kind());
         assertEquals("没听清，再说一次", f.userMessage());
+        assertEquals("保留原始 2xx 状态码", 200, f.httpCode());
+        assertEquals(AsrFailure.Kind.OVERLOADED,
+                AsrFailure.fromVendorBody(200, "50505", "overloaded").kind());
+    }
+
+    @Test public void retryableFollowsContractSet() {
+        assertTrue(AsrFailure.fromHttp(500, "", "").retryable());
+        assertTrue(AsrFailure.fromHttp(502, "", "").retryable());
+        assertTrue(AsrFailure.fromHttp(503, "", "").retryable());
+        assertTrue(AsrFailure.fromHttp(504, "", "").retryable());
+        assertFalse(AsrFailure.fromHttp(501, "", "").retryable());
+        assertFalse(AsrFailure.fromHttp(505, "", "").retryable());
+        assertFalse(AsrFailure.fromHttp(507, "", "").retryable());
+        assertFalse(AsrFailure.of(AsrFailure.Kind.AUTH).retryable());
+        assertFalse(AsrFailure.of(AsrFailure.Kind.EMPTY).retryable());
+        assertFalse(AsrFailure.of(AsrFailure.Kind.BAD_REQUEST).retryable());
     }
 
     @Test public void carPromptsAreShortAndMapped() {

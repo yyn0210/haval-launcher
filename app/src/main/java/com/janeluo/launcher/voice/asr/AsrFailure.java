@@ -117,11 +117,11 @@ public final class AsrFailure {
 
     /**
      * 2xx 却带错误体（硅基流动部分网关返回 {@code {"code":20012,...}}）：
-     * 按错误体处理，不能降级成"空识别"。
+     * 按错误体处理，不能降级成"空识别"；保留原始 HTTP 状态码（200）以便追单。
      */
-    public static AsrFailure fromVendorBody(String providerCode, String providerMsg) {
-        // 复用 400 的分类口径；已知过载码单独抬成 OVERLOADED
-        return fromHttp(400, providerCode, providerMsg);
+    public static AsrFailure fromVendorBody(int httpCode, String providerCode, String providerMsg) {
+        Kind kind = "50505".equals(providerCode) ? Kind.OVERLOADED : Kind.BAD_REQUEST;
+        return new AsrFailure(kind, httpCode, providerCode, providerMsg);
     }
 
     public Kind kind() { return kind; }
@@ -141,6 +141,24 @@ public final class AsrFailure {
         return kind == Kind.NETWORK || kind == Kind.TIMEOUT
                 || kind == Kind.OVERLOADED || kind == Kind.RATE_LIMIT
                 || kind == Kind.SERVER;
+    }
+
+    /**
+     * 契约 v1.1 §6：只对 500/502/503/504 与网络类重试；
+     * 501/505/507 等其它 5xx 归 SERVER 但不重试。
+     */
+    public boolean retryable() {
+        switch (kind) {
+            case NETWORK:
+            case TIMEOUT:
+            case OVERLOADED:
+            case RATE_LIMIT:
+                return true;
+            case SERVER:
+                return httpCode == 500 || httpCode == 502;
+            default:
+                return false;
+        }
     }
 
     /** 车机提示：单行、≤14 字、不弹模态框、不塞操作指引。 */

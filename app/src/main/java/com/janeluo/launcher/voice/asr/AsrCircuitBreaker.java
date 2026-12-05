@@ -91,7 +91,18 @@ public final class AsrCircuitBreaker {
      * @return 调用后是否处于跳过状态
      */
     public synchronized boolean onFailure(AsrFailure failure) {
-        if (failure == null || !failure.connectivity() || failure.kind() == AsrFailure.Kind.CANCELLED) {
+        if (failure == null || failure.kind() == AsrFailure.Kind.CANCELLED) {
+            return state != State.CLOSED;
+        }
+        if (!failure.connectivity()) {
+            // 半开探针收到 400/401/空识别这类确定性失败：服务是可达的，
+            // 直接转 CLOSED，别让探针名额空占 15s。
+            if (state == State.HALF_OPEN) {
+                state = State.CLOSED;
+                consecutiveFailures = 0;
+                openUntilMs = 0L;
+                lastFailure = null;
+            }
             return state != State.CLOSED;
         }
         long now = clock.getAsLong();

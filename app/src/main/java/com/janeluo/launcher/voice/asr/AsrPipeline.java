@@ -5,6 +5,10 @@ import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
@@ -44,6 +48,14 @@ public final class AsrPipeline {
     /** 契约 §7：< 1KB 认为录音没起来。 */
     public static final int MIN_AUDIO_BYTES = 1024;
 
+    /** 到点强制 abort 的看门狗：上传阻塞、慢速滴流也能被掐断。 */
+    private static final ScheduledExecutorService WATCHDOG =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "voice-asr-watchdog");
+                t.setDaemon(true);
+                return t;
+            });
+
     private final AsrTransport.Factory transportFactory;
     private final Endpoint endpoint;
     private final AsrRetryPolicy policy;
@@ -51,18 +63,27 @@ public final class AsrPipeline {
     private final Executor callbacks;
     private final Logger logger;
     private final LongSupplier nanoClock;
+    private final long totalBudgetMs;
 
     private final Object lock = new Object();
     private Job current;
 
     public AsrPipeline(AsrTransport.Factory transportFactory, Endpoint endpoint,
                        AsrRetryPolicy policy, Sleeper sleeper, Executor callbacks, Logger logger) {
-        this(transportFactory, endpoint, policy, sleeper, callbacks, logger, System::nanoTime);
+        this(transportFactory, endpoint, policy, sleeper, callbacks, logger,
+                System::nanoTime, AsrRetryPolicy.TOTAL_BUDGET_MS);
     }
 
     public AsrPipeline(AsrTransport.Factory transportFactory, Endpoint endpoint,
                        AsrRetryPolicy policy, Sleeper sleeper, Executor callbacks, Logger logger,
                        LongSupplier nanoClock) {
+        this(transportFactory, endpoint, policy, sleeper, callbacks, logger,
+                nanoClock, AsrRetryPolicy.TOTAL_BUDGET_MS);
+    }
+
+    public AsrPipeline(AsrTransport.Factory transportFactory, Endpoint endpoint,
+                       AsrRetryPolicy policy, Sleeper sleeper, Executor callbacks, Logger logger,
+                       LongSupplier nanoClock, long totalBudgetMs) {
         this.transportFactory = transportFactory;
         this.endpoint = endpoint;
         this.policy = policy == null ? new AsrRetryPolicy() : policy;
@@ -70,6 +91,7 @@ public final class AsrPipeline {
         this.callbacks = callbacks == null ? Runnable::run : callbacks;
         this.logger = logger == null ? (c, d) -> { } : logger;
         this.nanoClock = nanoClock == null ? System::nanoTime : nanoClock;
+        this.totalBudgetMs = totalBudgetMs > 0 ? totalBudgetMs : AsrRetryPolicy.TOTAL_BUDGET_MS;
     }
 
     /**
@@ -100,7 +122,7 @@ public final class AsrPipeline {
         }
 
         long startNs = nanoClock.getAsLong();
-        long deadlineNs = startNs + AsrRetryPolicy.TOTAL_BUDGET_MS * 1_000_000L;
+        long deadlineNs = startNs + totalBudgetMs * 1_000_000L;
         AsrFailure last = null;
         int attempts = 0;
 
@@ -134,6 +156,12 @@ public final class AsrPipeline {
             int readTimeout = (int) readBudget;
 
             AsrHttpResponse response = null;
+            // 墙钟看门狗：到 deadline 直接 abort，覆盖上传阻塞/慢速滴流
+            final AsrTransport wdTransport = transport;
+            long watchdogMs = Math.max(1L, remainingMs(deadlineNs));
+            ScheduledFuture<?> watchdog = WATCHDOG.schedule(() -> {
+                try { wdTransport.abort(); } catch (Throwable ignored) { }
+            }, watchdogMs, TimeUnit.MILLISECONDS);
             try {
                 response = transport.post(url, key, newBoundary(), model, wav,
                         connectTimeout, readTimeout);
@@ -150,7 +178,7 @@ public final class AsrPipeline {
                     String providerCode = extractProviderCode(response.body);
                     if (!providerCode.isEmpty()) {
                         // 2xx 却带错误体：按错误处理，不能降级成"没听清"
-                        last = AsrFailure.fromVendorBody(providerCode,
+                        last = AsrFailure.fromVendorBody(response.code, providerCode,
                                 extractProviderMessage(response.body));
                         log(job, "trace=" + dash(response.traceId) + " http=" + response.code
                                 + " vendor=" + providerCode + " " + last.kind()
@@ -177,13 +205,20 @@ public final class AsrPipeline {
                 log(job, "NETWORK(中断) 尝试=" + attempts);
             } catch (IOException e) {
                 if (job.cancelled || !isCurrent(job)) return;
-                last = AsrFailure.of(AsrFailure.Kind.NETWORK, e.toString());
-                log(job, "NETWORK 尝试=" + attempts + " " + dash(e.getClass().getSimpleName()));
+                if (remainingMs(deadlineNs) <= 0L) {
+                    last = AsrFailure.of(AsrFailure.Kind.TIMEOUT, "watchdog deadline");
+                    log(job, "WATCHDOG 到点中止 尝试=" + attempts
+                            + " 耗时=" + elapsedMs(startNs) + "ms");
+                } else {
+                    last = AsrFailure.of(AsrFailure.Kind.NETWORK, e.toString());
+                    log(job, "NETWORK 尝试=" + attempts + " " + dash(e.getClass().getSimpleName()));
+                }
             } catch (Throwable t) {
                 if (job.cancelled || !isCurrent(job)) return;
                 last = AsrFailure.of(AsrFailure.Kind.SERVER, t.toString());
                 log(job, "SERVER 尝试=" + attempts + " " + dash(t.getClass().getSimpleName()));
             } finally {
+                watchdog.cancel(false);
                 job.transport = null;
                 try { transport.abort(); } catch (Throwable ignored) { }
             }

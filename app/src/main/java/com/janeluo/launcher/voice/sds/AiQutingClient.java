@@ -110,9 +110,9 @@ public final class AiQutingClient {
                 @Override public void handleMessage(Message m) {
                     Bundle b = m.getData();
                     VoiceProbe.log("媒体", "爱趣听回调 what=" + m.what
-                            + " result=" + (b == null ? null : b.getString("semantic_result"))
+                            + " " + LogPrivacy.textHint("result", b == null ? null : b.getString("semantic_result"))
                             + " match=" + (b == null ? -1 : b.getInt("semantic_match_code"))
-                            + " replay=" + (b == null ? null : b.getString("semantic_replay")));
+                            + " " + LogPrivacy.textHint("replay", b == null ? null : b.getString("semantic_replay")));
                 }
             });
             new Messenger(binder).send(msg);

@@ -123,7 +123,7 @@ public final class NavigationSkills {
                 // startActivity 必须在主线程
                 com.janeluo.launcher.voice.VoiceAssistant.get()
                         .ui(() -> AppRepo.get(ctx).launch(ctx, AMAP_PKG));
-                VoiceProbe.log("导航", "已尝试打开高德: " + target);
+                VoiceProbe.log("导航", "已尝试打开高德 " + LogPrivacy.textHint("dest", target));
                 return "已打开高德，请确认目的地" + (target.isEmpty() ? "" : "：" + target);
             } catch (Throwable t) {
                 VoiceProbe.log("导航", "打开高德失败: " + t);

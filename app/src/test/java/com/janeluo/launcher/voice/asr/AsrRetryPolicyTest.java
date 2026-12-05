@@ -25,7 +25,12 @@ public class AsrRetryPolicyTest {
         assertTrue(policy.shouldRetry(1, AsrFailure.of(AsrFailure.Kind.NETWORK), -1));
         assertTrue(policy.shouldRetry(1, AsrFailure.of(AsrFailure.Kind.TIMEOUT), -1));
         assertTrue(policy.shouldRetry(1, AsrFailure.of(AsrFailure.Kind.OVERLOADED), -1));
-        assertTrue(policy.shouldRetry(1, AsrFailure.of(AsrFailure.Kind.SERVER), -1));
+        assertTrue(policy.shouldRetry(1, AsrFailure.fromHttp(500, "", ""), -1));
+        assertTrue(policy.shouldRetry(1, AsrFailure.fromHttp(502, "", ""), -1));
+        assertFalse("501 不在契约重试集合内",
+                policy.shouldRetry(1, AsrFailure.fromHttp(501, "", ""), -1));
+        assertFalse("507 不在契约重试集合内",
+                policy.shouldRetry(1, AsrFailure.fromHttp(507, "", ""), -1));
     }
 
     @Test public void neverRetriesDeterministicFailures() {

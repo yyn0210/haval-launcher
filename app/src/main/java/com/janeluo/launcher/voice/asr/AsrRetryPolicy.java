@@ -52,18 +52,11 @@ public final class AsrRetryPolicy {
      */
     public boolean shouldRetry(int attemptsDone, AsrFailure failure, long retryAfterMs) {
         if (failure == null || attemptsDone >= MAX_ATTEMPTS) return false;
-        switch (failure.kind()) {
-            case NETWORK:
-            case TIMEOUT:
-            case OVERLOADED:
-            case SERVER:
-                return true;
-            case RATE_LIMIT:
-                long wait = retryAfterMs >= 0 ? retryAfterMs : DEFAULT_RATE_LIMIT_WAIT_MS;
-                return wait <= MAX_RATE_LIMIT_WAIT_MS;
-            default:
-                return false;
+        if (failure.kind() == AsrFailure.Kind.RATE_LIMIT) {
+            long wait = retryAfterMs >= 0 ? retryAfterMs : DEFAULT_RATE_LIMIT_WAIT_MS;
+            return wait <= MAX_RATE_LIMIT_WAIT_MS;
         }
+        return failure.retryable();
     }
 
     /** 下一次尝试前的等待时长（含抖动）。 */

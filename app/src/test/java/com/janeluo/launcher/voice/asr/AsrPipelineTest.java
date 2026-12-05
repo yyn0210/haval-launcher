@@ -95,7 +95,10 @@ public class AsrPipelineTest {
                         @Override public String model() { return model; }
                     },
                     new AsrRetryPolicy(),
-                    ms -> state.sleepMs.add(ms),
+                    ms -> {
+                        state.sleepMs.add(ms);
+                        advanceMs(ms); // 假 sleeper 推进假时钟，模拟真实退避
+                    },
                     Runnable::run,
                     (channel, detail) -> logs.add(channel + "|" + detail),
                     () -> nowNs[0]);
@@ -135,6 +138,77 @@ public class AsrPipelineTest {
         assertEquals(Integer.valueOf(3000), h.state.connectTimeouts.get(0));
     }
 
+    /** P1：退避推进后，第二次尝试的读超时必须被剩余预算压缩，而不是继续给满 12s。 */
+    @Test public void retryReadTimeoutShrinksWithRemainingBudget() {
+        final Harness h = new Harness();
+        h.state.responders.add(i -> {
+            if (i == 0) {
+                h.advanceMs(5000L); // 首轮耗时 5s
+                return new AsrHttpResponse(503, "{}", "", -1);
+            }
+            return new AsrHttpResponse(200, "{\"text\":\"ok\"}", "", -1);
+        });
+        h.pipeline.recognize(audio(8000), new Recorder());
+        assertEquals(2, h.state.calls.get());
+        int first = h.state.readTimeouts.get(0);
+        int second = h.state.readTimeouts.get(1);
+        assertEquals(12000, first);
+        assertTrue("第二次读超时应 < 12s，实际 " + second, second < first);
+        assertTrue("第二次读超时应按剩余预算压缩，实际 " + second,
+                second > 8000 && second < 9000);
+        assertTrue("第二次连接超时应被压到 1s 内，实际 " + h.state.connectTimeouts.get(1),
+                h.state.connectTimeouts.get(1) <= 1000);
+    }
+
+    /** P1：墙钟看门狗——上传被阻塞时到点 abort，不能只靠 read timeout。 */
+    @Test public void watchdogAbortsBlockingUploadAtWallClockDeadline() throws Exception {
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicInteger aborts = new AtomicInteger();
+
+        AsrPipeline pipeline = new AsrPipeline(
+                () -> new AsrTransport() {
+                    @Override public AsrHttpResponse post(String url, String apiKey, String boundary,
+                                                         String model, byte[] wav,
+                                                         int connectTimeoutMs, int readTimeoutMs)
+                            throws IOException {
+                        entered.countDown();
+                        try {
+                            release.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            throw new java.io.InterruptedIOException();
+                        }
+                        throw new IOException("aborted");
+                    }
+
+                    @Override public void abort() {
+                        aborts.incrementAndGet();
+                        release.countDown();
+                    }
+                },
+                new AsrPipeline.Endpoint() {
+                    @Override public String url() { return "https://example.test/v1/audio/transcriptions"; }
+                    @Override public String apiKey() { return "sk-test-123456"; }
+                    @Override public String model() { return "m"; }
+                },
+                new AsrRetryPolicy(), ms -> { }, Runnable::run, (c, d) -> { },
+                System::nanoTime, 1300L);
+
+        final Recorder cb = new Recorder();
+        long start = System.nanoTime();
+        Thread worker = new Thread(() -> pipeline.recognize(audio(8000), cb));
+        worker.start();
+        assertTrue(entered.await(2, TimeUnit.SECONDS));
+        worker.join(5000);
+        long wallMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertFalse(worker.isAlive());
+        assertTrue("墙钟应在预算附近结束，实际 " + wallMs + "ms", wallMs < 4000L);
+        assertEquals(1, cb.failures.size());
+        assertEquals(AsrFailure.Kind.TIMEOUT, cb.failures.get(0).kind());
+        assertTrue("看门狗必须调用 abort", aborts.get() >= 1);
+    }
+
     @Test public void traceIdIsLoggedButNotAudio() {
         Harness h = new Harness();
         h.state.responders.add(i -> new AsrHttpResponse(200,
@@ -165,6 +239,17 @@ public class AsrPipelineTest {
         assertEquals(1, h.state.calls.get());
         assertEquals(AsrFailure.Kind.BAD_REQUEST, cb.failures.get(0).kind());
         assertEquals("20012", cb.failures.get(0).providerCode());
+        assertEquals("保留原始 2xx 状态码", 200, cb.failures.get(0).httpCode());
+    }
+
+    /** 契约 v1.1：501/505 等其它 5xx 不重试。 */
+    @Test public void otherServerErrorsAreNotRetried() {
+        Harness h = new Harness();
+        h.state.responders.add(i -> new AsrHttpResponse(501, "not implemented", "", -1));
+        Recorder cb = new Recorder();
+        h.pipeline.recognize(audio(8000), cb);
+        assertEquals(1, h.state.calls.get());
+        assertEquals(AsrFailure.Kind.SERVER, cb.failures.get(0).kind());
     }
 
     // ---------------- 不重试分支 ----------------
