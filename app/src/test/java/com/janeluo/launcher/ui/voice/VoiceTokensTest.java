@@ -11,11 +11,13 @@ import org.junit.Test;
  */
 public class VoiceTokensTest {
 
-    @Test public void cardIsFixedAndRightAligned() {
+    @Test public void cardIsFixedAndCentered() {
         assertEquals(720, VoiceTokens.CARD_W);
         assertEquals(512, VoiceTokens.CARD_H);
-        assertEquals(1152, VoiceTokens.CARD_X);
-        assertEquals(1920 - 48 - 720, VoiceTokens.CARD_X);
+        assertEquals(600, VoiceTokens.CARD_X);
+        assertEquals(600, VoiceTokens.cardX(1920, VoiceTokens.CARD_W));
+        assertEquals(300, VoiceTokens.cardX(1320, VoiceTokens.CARD_W));
+        assertEquals("窄屏不能为负", 0, VoiceTokens.cardX(640, VoiceTokens.CARD_W));
         assertEquals(104, VoiceTokens.CARD_Y);
     }
 

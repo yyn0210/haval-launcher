@@ -20,7 +20,7 @@ import com.janeluo.launcher.voice.VoiceProbe;
  * TYPE_APPLICATION_OVERLAY → TYPE_PHONE → TYPE_SYSTEM_ALERT 回退。
  * 窗口尺寸随 {@link VoiceState#form} 切换：
  *  - 全屏：MATCH_PARENT，可聚焦（BACK 收起到卡片）；
- *  - 卡片：MATCH_PARENT 透明窗口（卡外点击关闭），卡片视图自身定位到右侧；
+ *  - 卡片：MATCH_PARENT 透明窗口（卡外点击关闭），卡片视图自身水平居中；
  *  - 胶囊：顶部 WRAP_CONTENT 小窗，不抢焦点、不拦截其他区域。
  *
  * 视图本身不订阅 EventCenter；控制器是唯一入口，保证窗口形态与状态一致。

@@ -3,18 +3,21 @@ package com.janeluo.launcher.ui.voice;
 /**
  * 语音助手设计基线（2026-12-05）的尺寸/坐标常量，全部为设计 px。
  *
- * 唯一用途：把散落在各 View 里的坐标收成一处——尤其是卡片位置。
- * 如果产品最终决定「卡片靠左（镜像）」，只改 {@link #CARD_X} 与
- * {@link #CARD_DIRECTION}，其余布局不需要动（§15 待定项 3）。
+ * 卡片位置不再写死 1920：运行时用 {@link #cardX(int, int)} 按实际屏宽水平居中。
  */
 final class VoiceTokens {
-    // ---- 卡片形态（§6.2）：720×512 固定，右对齐 ----
+    // ---- 卡片形态（§6.2）：720×512 固定，水平居中 ----
     static final int CARD_W = 720;
     static final int CARD_H = 512;
-    /** 右对齐：x = 1920 - 48 - 720。镜像时改成 48。 */
-    static final int CARD_X = 1152;
+    /** 1920×720 基准下的居中 x：x = (1920 − 720) / 2。 */
+    static final int CARD_X = 600;
     static final int CARD_Y = 104;
     static final int CARD_RADIUS = 28;
+
+    /** 按实际屏宽计算卡片居中 x，不写死 1920；窄屏不为负。 */
+    static int cardX(int screenWidthPx, int cardWidthPx) {
+        return Math.max(0, (screenWidthPx - cardWidthPx) / 2);
+    }
 
     // ---- 胶囊形态（§6.1） ----
     static final int CAPSULE_H = 52;

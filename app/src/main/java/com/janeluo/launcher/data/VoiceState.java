@@ -18,7 +18,7 @@ public final class VoiceState {
     // ---- 形态（2026-12-05 设计基线 §6 / §8） ----
     /** 胶囊：卡片族收起态，跨应用常驻。 */
     public static final int FORM_CAPSULE = 1;
-    /** 卡片：默认工作形态，720×512 右对齐。 */
+    /** 卡片：默认工作形态，720×512 居中。 */
     public static final int FORM_CARD = 2;
     /** 全屏：沉浸态，仅显式触发。 */
     public static final int FORM_FULL = 3;

@@ -339,6 +339,7 @@ public final class VoicePanelView extends FrameLayout {
     /** 外部（窗口控制器）在重新展开时复位进出场位移。 */
     public void resetTransform() {
         setTranslationX(0f);
+        setTranslationY(0f);
         setAlpha(1f);
     }
 

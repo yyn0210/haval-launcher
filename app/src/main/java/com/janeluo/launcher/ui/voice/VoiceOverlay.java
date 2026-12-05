@@ -73,7 +73,8 @@ public final class VoiceOverlay extends FrameLayout {
         LayoutParams plp = new LayoutParams(
                 Ui.px(VoiceTokens.CARD_W), Ui.px(VoiceTokens.CARD_H),
                 Gravity.TOP | Gravity.START);
-        plp.leftMargin = Ui.px(VoiceTokens.CARD_X);
+        plp.leftMargin = VoiceTokens.cardX(
+                com.janeluo.launcher.util.Design.screenW(c), Ui.px(VoiceTokens.CARD_W));
         plp.topMargin = Ui.px(VoiceTokens.CARD_Y);
         addView(panel, plp);
 
@@ -180,8 +181,8 @@ public final class VoiceOverlay extends FrameLayout {
         requestFocus();
 
         panel.setAlpha(0f);
-        panel.setTranslationX(Ui.px(24));
-        panel.animate().alpha(1f).translationX(0f)
+        panel.setTranslationY(Ui.px(12));
+        panel.animate().alpha(1f).translationY(0f)
                 .setDuration(Design.DUR_V_SLOW)
                 .setInterpolator(Design.easeEnter()).start();
     }
@@ -205,10 +206,10 @@ public final class VoiceOverlay extends FrameLayout {
         full.playEnter();
     }
 
-    /** 卡片退场：180ms 向右滑 16 + 淡出。 */
+    /** 卡片退场：180ms 纵向轻微下移 + 淡出。 */
     public void animateCardOut(Runnable done) {
         panel.animate().cancel();
-        panel.animate().alpha(0f).translationX(Ui.px(16))
+        panel.animate().alpha(0f).translationY(Ui.px(8))
                 .setDuration(Design.DUR_V_BASE)
                 .setInterpolator(Design.easeExit())
                 .withEndAction(done).start();
