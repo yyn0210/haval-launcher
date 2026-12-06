@@ -594,8 +594,10 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     }
 
     private static void mark(boolean[][] occ, int cx, int cy, int sx, int sy, boolean val) {
-        for (int y = cy; y < cy + sy; y++)
-            for (int x = cx; x < cx + sx; x++) occ[y][x] = val;
+        // 占用矩阵是 ROWS×COLS：历史脏数据或越界矩形只标记网格内部分，
+        // 不能直接下标写入（PRODUCT-7：cellY=2 放大到 spanY=2 时 AIOOBE）。
+        for (int y = Math.max(0, cy); y < Math.min(GridGeometry.ROWS, cy + sy); y++)
+            for (int x = Math.max(0, cx); x < Math.min(GridGeometry.COLS, cx + sx); x++) occ[y][x] = val;
     }
 
     /** 仪表带是常驻 chrome：固定在状态栏下方、网格之上，不参与分页/编辑/持久化。 */
@@ -849,6 +851,13 @@ public class HomeActivity extends Activity implements EditModeController.Host {
      */
     private boolean evictOverlappedAndResize(CellLayout page, View card, LauncherDb.Favorite f,
                                              int next, int nx, int ny, int nsx, int nsy) {
+        // 放大后的矩形必须完整落在网格内：底部行（cellY=2）放大到 spanY=2 时
+        // 新矩形越界，占用快照写不下，迁移也无意义 —— 直接放弃，由调用方 toast 提示。
+        if (nx < 0 || ny < 0 || nx + nsx > GridGeometry.COLS || ny + nsy > GridGeometry.ROWS) {
+            com.janeluo.launcher.util.L.w("evict resize out of grid: "
+                    + nx + "," + ny + " " + nsx + "x" + nsy);
+            return false;
+        }
         // 1. 新矩形压到的卡片（矩形相交，不含自身）
         List<LauncherDb.Favorite> evicted = new ArrayList<>();
         for (int i = 0; i < page.getChildCount(); i++) {
