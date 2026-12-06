@@ -71,7 +71,9 @@ def resolveApksigner = { String bt ->
     if (found == null) {
         throw new GradleException("apksigner not found. Tried: ${candidates*.absolutePath.join(', ')}")
     }
-    if (configuredDir != null && !found.absolutePath.startsWith(configuredDir.absolutePath)) {
+    // 用 canonicalPath 比较目录本身，而不是字符串前缀：/opt/android 与 /opt/android-sdk
+    // 存在前缀关系，startsWith 会把回退到 SDK build-tools 的情况漏报。
+    if (configuredDir != null && found.parentFile.canonicalPath != configuredDir.canonicalPath) {
         logger.lifecycle("launcher.buildTools=${bt} 下没有可用的 apksigner，回退到 SDK build-tools ${android.buildToolsVersion}: ${found}")
     }
     found

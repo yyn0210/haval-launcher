@@ -7,7 +7,8 @@ name: Release
 # - 平台签名密钥来自仓库 Secrets（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64）。
 #   tag 正式发布缺少密钥时硬失败；`workflow_dispatch` 且 dry_run=true 时允许 unsigned，用于冒烟。
 # - workflow_dispatch 的 `tag` 输入既用于推导版本号，也会检出该 tag 指向的提交；
-#   发布前还会断言 HEAD 与该 tag 的 commit 一致（两道校验，见 docs/ci-release.md）。
+#   构建前与发布前各断言一次，保证产物与 tag 的 commit 一致（见 docs/ci-release.md）。
+# - 拆成 build / publish 两个 job：workflow 默认 contents: read，只有 publish 持有 contents: write。
 # 说明见 docs/ci-release.md。
 
 on:
@@ -25,9 +26,9 @@ on:
         type: boolean
         default: true
 
-# 整个 workflow 的 GITHUB_TOKEN 权限；发布步骤需要写 Release
+# 默认最小权限：构建只读。写 Release 的权限只在 publish job 内单独授予。
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -40,10 +41,14 @@ env:
   ANDROID_SIGNING_BUILD_TOOLS: '35.0.0'
 
 jobs:
-  release:
-    name: Build & publish release
+  build:
+    name: Build & verify release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      dry_run: ${{ steps.version.outputs.dry_run }}
+      commit: ${{ steps.version.outputs.commit }}
     env:
       # Secrets 不能直接写在 if: 里，这里先用 env 转成布尔标记
       HAS_PLATFORM_PK8: ${{ secrets.PLATFORM_PK8_BASE64 != '' }}
@@ -122,6 +127,9 @@ jobs:
             echo "version_base=$VERSION_BASE"
             echo "version_name=$VERSION_NAME"
             echo "version_code=$VERSION_CODE"
+            # 供 publish job 校验产物 commit 与 tag commit 一致；dry_run 供其决定是否发布
+            echo "dry_run=${DRY_RUN:-false}"
+            echo "commit=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -135,6 +143,18 @@ jobs:
           fi
 
           echo "tag='${TAG}' app=${VERSION_NAME:-默认} hvacguard=${VERSION_BASE:-默认} code=${VERSION_CODE:-默认}"
+
+      - name: Validate release intent (dry_run=false requires a tag)
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "false" ] && [ -z "$TAG" ]; then
+            echo "::error::dry_run=false 但没有 tag（也非 tag 触发）：本次只会上传 workflow artifact，不会创建 Release。请提供 tag，或改用 dry_run=true。"
+            exit 1
+          fi
+          echo "release intent: tag='${TAG:-（无）}' dry_run='${DRY_RUN:-false}'"
 
       - name: Verify checked-out commit matches tag
         if: steps.version.outputs.tag != ''
@@ -278,7 +298,8 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG="$TAG"
+          # 首个版本没有 PREV 时范围会覆盖整个历史，用 max-count 兜底，避免 Release 说明被全仓库提交淹没
+          CHANGELOG_MAX_COMMITS=100
           if [ -n "$TAG" ] && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
             if [ -n "$PREV" ]; then
@@ -286,7 +307,11 @@ jobs:
             else
               RANGE="$TAG"
             fi
-            git log --no-merges --pretty='- %s (%h)' "$RANGE" > "$RUNNER_TEMP/changes.txt" || true
+            git log --no-merges --max-count="$CHANGELOG_MAX_COMMITS" \
+              --pretty='- %s (%h)' "$RANGE" > "$RUNNER_TEMP/changes.txt" || true
+            if [ "$(git rev-list --count "$RANGE")" -gt "$CHANGELOG_MAX_COMMITS" ]; then
+              echo "- …（变更过多，仅列出最近 ${CHANGELOG_MAX_COMMITS} 条）" >> "$RUNNER_TEMP/changes.txt"
+            fi
             PREV_LABEL="${PREV:-（首个版本）}"
           else
             git log -20 --no-merges --pretty='- %s (%h)' > "$RUNNER_TEMP/changes.txt" || true
@@ -363,28 +388,80 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: steps.version.outputs.tag != '' && env.DRY_RUN != 'true'
+      - name: Summary
+        if: always()
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
+          {
+            echo "### Release 构建结果"
+            echo
+            echo "- tag: \`${TAG:-（无）}\`"
+            echo "- signing: \`${SIGNING_MODE:-未执行到产物收集}\`"
+            echo "- dry-run: \`${DRY_RUN:-false}\`"
+            echo "- 产物: workflow artifact \`release-apks\`"
+            if [ -z "$TAG" ] || [ "${DRY_RUN:-false}" = "true" ]; then
+              echo "- 发布: 已跳过（无 tag 或 dry-run）"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 发布单独成 job：只有这里持有 contents: write，构建步骤（会执行仓库代码）跑在只读 token 下。
+  # build 通过 workflow artifact 传递产物，publish 重新检出 tag 并校验产物 commit 与 tag commit 一致。
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: needs.build.outputs.tag != '' && needs.build.outputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-apks
+          path: dist
+
+      - name: Publish GitHub Release (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          BUILT_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
           set -euo pipefail
-          # 发布前再次断言：产物对应的提交必须就是该 tag 指向的提交
-          if [ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/tags/${TAG}^{commit}")" ]; then
-            echo "::error::发布前校验失败：HEAD 与 tag ${TAG} 指向的提交不一致"
+          # 发布前再次断言：构建产物对应的提交必须就是该 tag 指向的提交
+          tag_commit=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          if [ "$BUILT_COMMIT" != "$tag_commit" ]; then
+            echo "::error::发布前校验失败：构建产物来自 ${BUILT_COMMIT}，tag ${TAG} 指向 ${tag_commit}"
             exit 1
           fi
+          echo "产物 commit 与 tag ${TAG} 一致：${tag_commit}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在：清理本次未产出的旧资产，再覆盖上传"
-            gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
-              [ -z "$name" ] && continue
-              if [ ! -f "dist/$name" ]; then
-                echo "  删除旧资产 $name"
-                gh release delete-asset "$TAG" "$name" --yes
-              fi
-            done
+            echo "Release $TAG 已存在：清理本工作流命名的旧资产，再覆盖上传"
+            mapfile -t existing < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            if [ "${#existing[@]}" -gt 0 ]; then
+              for name in "${existing[@]}"; do
+                [ -z "$name" ] && continue
+                # 只清理本工作流产出的资产（H6Launcher-* / hvacguard-* / SHA256SUMS.txt），
+                # 人工挂到 Release 的其它附件保持不动。
+                case "$name" in
+                  H6Launcher-*|hvacguard-*|SHA256SUMS.txt) ;;
+                  *) echo "  保留非本工作流资产 $name"; continue ;;
+                esac
+                if [ ! -f "dist/$name" ]; then
+                  echo "  删除旧资产 $name"
+                  gh release delete-asset "$TAG" "$name" --yes
+                fi
+              done
+            fi
             gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
             # 草稿 Release 显式转为正式发布
             gh release edit "$TAG" --notes-file dist/release-notes.md --draft=false
@@ -399,13 +476,11 @@ jobs:
       - name: Summary
         if: always()
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           {
-            echo "### Release 构建结果"
+            echo "### Release 发布结果"
             echo
-            echo "- tag: \`${TAG:-（无）}\`"
-            echo "- signing: \`${SIGNING_MODE:-未执行到产物收集}\`"
-            echo "- dry-run: \`${DRY_RUN:-false}\`"
-            echo "- 产物: workflow artifact \`release-apks\`"
+            echo "- tag: \`${TAG}\`"
+            echo "- 产物 commit: \`${{ needs.build.outputs.commit }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
