@@ -1,0 +1,316 @@
+name: Release
+
+# 发布流水线：tag 触发构建 release APK、创建 GitHub Release 并附产物。
+# - v1.2.3（或 1.2.3）形式的 tag 会映射为 versionName=1.2.3 / versionCode=10203；
+#   其它 tag 使用 app/build.gradle 中的默认版本号。
+# - 平台签名密钥来自仓库 Secrets（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64）；
+#   未配置时退化为 unsigned APK，并在 Release 说明中显式标注。
+# - 手动 workflow_dispatch 默认 dry_run=true：只构建并留存 workflow artifact，不创建 Release。
+# 说明见 docs/ci-release.md。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要构建/发布的 tag（留空则使用当前 ref 名；dry_run=true 时留空即只构建）'
+        required: false
+        default: ''
+      dry_run:
+        description: '仅构建并上传 workflow artifact，不创建 GitHub Release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  JAVA_VERSION: '17'
+  ANDROID_PLATFORM: 'android-28'
+  ANDROID_AGP_BUILD_TOOLS: '30.0.3'
+  ANDROID_SIGNING_BUILD_TOOLS: '35.0.0'
+
+jobs:
+  release:
+    name: Build & publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Secrets 不能直接写在 if: 里，这里先用 env 转成布尔标记
+      HAS_PLATFORM_PK8: ${{ secrets.PLATFORM_PK8_BASE64 != '' }}
+      HAS_PLATFORM_CERT: ${{ secrets.PLATFORM_CERT_BASE64 != '' }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # 需要完整历史：计算上一个 tag 到当前 tag 的变更列表
+          fetch-depth: 0
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;${{ env.ANDROID_PLATFORM }}
+            build-tools;${{ env.ANDROID_AGP_BUILD_TOOLS }}
+            build-tools;${{ env.ANDROID_SIGNING_BUILD_TOOLS }}
+
+      - name: Set up Gradle (dependency & build cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version from tag
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          fi
+
+          VERSION_NAME=""
+          VERSION_CODE=""
+          if [[ "$TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR=$((10#${BASH_REMATCH[1]}))
+            MINOR=$((10#${BASH_REMATCH[2]}))
+            PATCH=$((10#${BASH_REMATCH[3]}))
+            VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
+            VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+            if [ "$VERSION_CODE" -gt 2100000000 ]; then
+              echo "::error::推导出的 versionCode ${VERSION_CODE} 超出 Android 上限 2100000000"
+              exit 1
+            fi
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ -n "$VERSION_NAME" ]; then
+            echo "VERSION_ARGS=-Plauncher.versionName=${VERSION_NAME} -Plauncher.versionCode=${VERSION_CODE}" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "VERSION_NAME=$VERSION_NAME"
+            echo "VERSION_CODE=$VERSION_CODE"
+          } >> "$GITHUB_ENV"
+
+          echo "tag='${TAG}' versionName='${VERSION_NAME}' versionCode='${VERSION_CODE}'"
+
+      - name: Validate signing secrets
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PLATFORM_PK8" != "$HAS_PLATFORM_CERT" ]; then
+            echo "::error::平台签名密钥配置不完整：PLATFORM_PK8_BASE64 与 PLATFORM_CERT_BASE64 必须同时配置（pk8=${HAS_PLATFORM_PK8}, cert=${HAS_PLATFORM_CERT}）。"
+            exit 1
+          fi
+          if [ "$HAS_PLATFORM_PK8" = "true" ]; then
+            echo "平台签名密钥已配置，将产出 platform 签名 APK。"
+          else
+            echo "::warning::未配置平台签名密钥，本次仅产出 unsigned APK（无法安装到车机），Release 说明会标注。"
+          fi
+
+      - name: Decode platform signing keys
+        if: env.HAS_PLATFORM_PK8 == 'true'
+        env:
+          PLATFORM_PK8_BASE64: ${{ secrets.PLATFORM_PK8_BASE64 }}
+          PLATFORM_CERT_BASE64: ${{ secrets.PLATFORM_CERT_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_DIR="$RUNNER_TEMP/platform-keys"
+          mkdir -p "$KEY_DIR"
+          printf '%s' "$PLATFORM_PK8_BASE64" | base64 --decode > "$KEY_DIR/platform.pk8"
+          printf '%s' "$PLATFORM_CERT_BASE64" | base64 --decode > "$KEY_DIR/platform.x509.pem"
+          echo "PLATFORM_KEY_PATH=$KEY_DIR/platform.pk8" >> "$GITHUB_ENV"
+          echo "PLATFORM_CERT_PATH=$KEY_DIR/platform.x509.pem" >> "$GITHUB_ENV"
+          echo "签名密钥已写入 \$RUNNER_TEMP/platform-keys（job 结束随 runner 销毁，不会进入仓库或产物）"
+
+      - name: Build release APKs (unsigned)
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace \
+            ${VERSION_ARGS:-} \
+            :app:assembleRelease \
+            :hvacguard:assembleRelease
+
+      - name: Sign & verify release APKs
+        if: env.HAS_PLATFORM_PK8 == 'true'
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace \
+            ${VERSION_ARGS:-} \
+            -Plauncher.platformKey="$PLATFORM_KEY_PATH" \
+            -Plauncher.platformCert="$PLATFORM_CERT_PATH" \
+            -Plauncher.buildTools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/${ANDROID_SIGNING_BUILD_TOOLS}" \
+            :app:signReleaseApk \
+            :app:verifyReleaseSignature \
+            :hvacguard:signReleaseApk \
+            :hvacguard:verifyReleaseSignature \
+            | tee "$RUNNER_TEMP/apksigner-verify.log"
+
+      - name: Collect release artifacts
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          LABEL="${TAG:-local-build}"
+          mkdir -p dist
+
+          signed_app="app/build/outputs/apk/release/com.janeluo.launcher-release.apk"
+          signed_guard="hvacguard/build/outputs/apk/release/hvacguard-release.apk"
+          unsigned_app="app/build/outputs/apk/release/release-unsigned.apk"
+          unsigned_guard="hvacguard/build/outputs/apk/release/release-unsigned.apk"
+
+          if [ -f "$signed_app" ]; then
+            cp "$signed_app" "dist/H6Launcher-${LABEL}-platform.apk"
+            cp "$signed_guard" "dist/hvacguard-${LABEL}-platform.apk"
+            echo "SIGNING_MODE=platform" >> "$GITHUB_ENV"
+          elif [ -f "$unsigned_app" ]; then
+            cp "$unsigned_app" "dist/H6Launcher-${LABEL}-unsigned.apk"
+            cp "$unsigned_guard" "dist/hvacguard-${LABEL}-unsigned.apk"
+            echo "SIGNING_MODE=unsigned" >> "$GITHUB_ENV"
+          else
+            echo "::error::未找到 release APK 产物（app/build/outputs/apk/release/）"
+            exit 1
+          fi
+
+          ( cd dist && sha256sum ./*.apk > SHA256SUMS.txt )
+          ls -lh dist
+
+      - name: Compose release notes
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="$TAG"
+          if [ -n "$TAG" ] && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            PREV=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+            if [ -n "$PREV" ]; then
+              RANGE="$PREV..$TAG"
+            else
+              RANGE="$TAG"
+            fi
+            git log --no-merges --pretty='- %s (%h)' "$RANGE" > "$RUNNER_TEMP/changes.txt" || true
+            PREV_LABEL="${PREV:-（首个版本）}"
+          else
+            git log -20 --no-merges --pretty='- %s (%h)' > "$RUNNER_TEMP/changes.txt" || true
+            PREV_LABEL='（未按 tag 构建，列出最近 20 条提交）'
+          fi
+          if [ ! -s "$RUNNER_TEMP/changes.txt" ]; then
+            echo '- 无提交记录' > "$RUNNER_TEMP/changes.txt"
+          fi
+
+          NOTES="dist/release-notes.md"
+          {
+            echo "## 变更"
+            echo
+            if [ -n "$TAG" ]; then
+              echo "范围：\`${PREV_LABEL}\` → \`${TAG}\`"
+            else
+              echo "范围：${PREV_LABEL}"
+            fi
+            echo
+            cat "$RUNNER_TEMP/changes.txt"
+            echo
+            echo "## 构建信息"
+            echo
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| Tag | ${TAG:-（无）} |"
+            echo "| versionName | ${VERSION_NAME:-（app/build.gradle 默认值）} |"
+            echo "| versionCode | ${VERSION_CODE:-（app/build.gradle 默认值）} |"
+            echo "| Commit | ${GITHUB_SHA} |"
+            echo "| JDK | ${JAVA_VERSION} (temurin) |"
+            echo "| Gradle | 7.6.1 (wrapper) |"
+            echo "| AGP | 7.4.2 |"
+            echo "| compileSdk / minSdk | 28 / 28（hvacguard minSdk 22） |"
+            echo
+            echo "## 产物"
+            echo
+            ls -1 dist/*.apk | sed 's#^dist/#- #'
+            echo
+            if [ "${SIGNING_MODE:-unsigned}" = "platform" ]; then
+              echo "签名：**platform 签名**（apksigner，pk8 + x509 platform 证书），仅适用于与车机平台同签名的设备。"
+              echo
+              echo "apksigner 校验（证书摘要）："
+              echo
+              echo '```'
+              grep -E 'Signer #1 certificate (DN:|SHA-256 digest)' "$RUNNER_TEMP/apksigner-verify.log" || echo '（未捕获到证书摘要，见 workflow 日志）'
+              echo '```'
+            else
+              echo "签名：**unsigned** —— 仓库未配置平台签名密钥（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64），产物不可直接安装，需要本地用 platform 密钥重新签名后安装。"
+            fi
+            echo
+            echo "SHA256："
+            echo
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "## 安装提示"
+            echo
+            echo "- 主桌面与 hvacguard 必须使用同一 platform 证书签名，否则 provider 的 signature 权限校验会拒绝调用。"
+            echo "- 车机安装前建议先 uninstall 旧包（签名/sharedUserId 变更会因数据不兼容安装失败）。"
+          } > "$NOTES"
+
+          cat "$NOTES" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apks
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: steps.version.outputs.tag != '' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，覆盖产物与说明"
+            gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file dist/release-notes.md
+          else
+            echo "创建 Release $TAG"
+            gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
+              --verify-tag \
+              --title "$TAG" \
+              --notes-file dist/release-notes.md
+          fi
+
+      - name: Summary
+        if: always()
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          {
+            echo "### Release 构建结果"
+            echo
+            echo "- tag: \`${TAG:-（无）}\`"
+            echo "- signing: \`${SIGNING_MODE:-未执行到产物收集}\`"
+            echo "- dry-run: \`${DRY_RUN:-false}\`"
+            echo "- 产物: workflow artifact \`release-apks\`"
+          } >> "$GITHUB_STEP_SUMMARY"

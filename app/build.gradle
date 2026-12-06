@@ -3,6 +3,9 @@ plugins { id 'com.android.application' }
 def platformKey = project.findProperty('launcher.platformKey') ?: 'platform.pk8'
 def platformCert = project.findProperty('launcher.platformCert') ?: 'platform.x509.pem'
 def buildToolsDir = project.findProperty('launcher.buildTools') ?: ''
+// 版本号默认值保持不变；CI/Release 可用 -Plauncher.versionName / -Plauncher.versionCode 从 tag 注入
+def versionNameOverride = project.findProperty('launcher.versionName')
+def versionCodeOverride = project.findProperty('launcher.versionCode')
 project.ext.set('platformKey', platformKey)
 project.ext.set('platformCert', platformCert)
 project.ext.set('buildToolsDir', buildToolsDir)
@@ -16,8 +19,8 @@ android {
         applicationId 'com.janeluo.launcher'
         minSdk 28
         targetSdk 28
-        versionCode 10001
-        versionName '1.0.1-systemuid'
+        versionCode versionCodeOverride != null ? versionCodeOverride.toString().toInteger() : 10001
+        versionName versionNameOverride != null ? versionNameOverride.toString() : '1.0.1-systemuid'
         resConfigs 'zh', 'en'
     }
 
@@ -57,17 +60,30 @@ android {
 }
 
 // ---------- platform 签名（apksigner --key pk8 --cert x509），debug/release 同钥 ----------
-def signApk(variantName, unsignedFile, outFile) {
+// 注意：build-tools 目录里同时带 apksigner.bat（Windows）与 apksigner（Linux/macOS shell 脚本）。
+// 旧实现无条件优先 apksigner.bat，在 Linux CI 上会被 cmd /c 调用而失败；这里按宿主系统选择。
+def isWindowsHost = System.getProperty('os.name').toLowerCase().contains('windows')
+
+def resolveApksigner = { String bt ->
+    def apksignerName = isWindowsHost ? 'apksigner.bat' : 'apksigner'
+    def candidates = []
+    if (bt?.trim()) {
+        candidates << new File(bt, apksignerName)
+        candidates << new File(bt, 'apksigner')
+    }
+    candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/${apksignerName}")
+    candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
+    def found = candidates.find { it.exists() }
+    if (found == null) {
+        throw new GradleException("apksigner not found. Tried: ${candidates*.absolutePath.join(', ')}")
+    }
+    found
+}
+
+def signApk = { String variantName, File unsignedFile, File outFile ->
     def key = project.platformKey
     def cert = project.platformCert
-    def bt = project.buildToolsDir
-    def apksigner
-    if (bt?.trim()) {
-        apksigner = new File(bt, 'apksigner.bat')
-        if (!apksigner.exists()) apksigner = new File(bt, 'apksigner')
-    } else {
-        apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat")
-    }
+    def apksigner = resolveApksigner(project.buildToolsDir)
     def out = new ByteArrayOutputStream()
     def err = new ByteArrayOutputStream()
     def exec = project.exec {
@@ -117,20 +133,20 @@ android.applicationVariants.all { variant ->
         description = 'apksigner verify — platform 证书校验（A1）'
         dependsOn signTask
         doLast {
-            def bt = project.buildToolsDir
-            def apksigner = (bt?.trim() ? new File(bt, 'apksigner.bat')
-                    : new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat"))
-            if (!apksigner.exists()) apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
+            def apksigner = resolveApksigner(project.buildToolsDir)
             def res = new ByteArrayOutputStream()
-            project.exec {
+            def err = new ByteArrayOutputStream()
+            def exec = project.exec {
                 if (apksigner.name.endsWith('.bat')) {
                     commandLine 'cmd', '/c', apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
                 } else {
                     commandLine apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
                 }
                 standardOutput = res
+                errorOutput = err
             }
             logger.lifecycle('apksigner verify:\n' + res.toString())
+            if (exec.exitValue != 0) throw new GradleException("apksigner verify failed: ${err.toString()}")
         }
     }
 }
