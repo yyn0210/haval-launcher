@@ -44,8 +44,8 @@ Runner 统一使用 `ubuntu-latest`。为此 `app/build.gradle` / `hvacguard/bui
 - **产物与 Release**：
   - `H6Launcher-<tag>-platform.apk`、`hvacguard-<tag>-platform.apk`（签名成功时）
   - 或 `-unsigned.apk`（仅 dry-run / 无 tag 构建）
-  - 附 `SHA256SUMS.txt`、`release-notes.md`；说明含：上一 tag → 当前 tag 的提交列表（最多 100 条，首个版本也不会把全仓库历史铺满）、构建信息（两个包的版本号/commit/JDK/Gradle/AGP/SDK）、apksigner 证书摘要、SHA256、安装提示
-  - **重跑幂等**：Release 已存在时，先列出已有资产，删除**本工作流命名**（`H6Launcher-*`、`hvacguard-*`、`SHA256SUMS.txt`）且本次 `dist/` 里没有的条目（避免 platform/unsigned 残留），再覆盖上传并更新说明；人工挂到 Release 的其它附件不动。若目标是草稿 Release，会显式 `--draft=false` 转为正式发布。
+  - 附 `SHA256SUMS.txt`、`release-notes.md`；说明含：上一 tag → 当前 tag 的提交列表（最多 100 条非 merge 提交，首个版本也不会把全仓库历史铺满）、构建信息（两个包的版本号/commit/JDK/Gradle/AGP/SDK）、apksigner 证书摘要、SHA256、安装提示
+  - **重跑幂等**：Release 已存在时，先列出已有资产，删除**本工作流实际产出的文件名**（`H6Launcher-*-platform.apk`、`H6Launcher-*-unsigned.apk`、`hvacguard-*-platform.apk`、`hvacguard-*-unsigned.apk`、`SHA256SUMS.txt`）且本次 `dist/` 里没有的条目（避免 platform/unsigned 残留），再覆盖上传并更新说明；人工挂到 Release 的其它附件不动。若目标是草稿 Release，会显式 `--draft=false` 转为正式发布。列表请求失败（`gh release view --json assets` 非 0）会直接失败，不会静默跳过清理。
 - **权限与凭据**：
   - 拆成 `build` / `publish` 两个 job。workflow 顶层 `permissions: contents: read`，只有 `publish` job 单独声明 `contents: write` 并注入 `GH_TOKEN`；构建步骤执行仓库代码，跑在只读 token 下。
   - 产物经 `actions/upload-artifact` / `download-artifact`（`release-apks`）在两个 job 间传递；`publish` 重新检出 tag，并比对 build job 记录的产物 commit 与 `refs/tags/<tag>^{commit}`，不一致则拒绝发布。
@@ -107,5 +107,5 @@ CI 用到的命令可直接在本机执行（Windows PowerShell，`ANDROID_HOME`
 | `apksigner not found` | `launcher.buildTools` 与 SDK 默认 build-tools 下都没有 apksigner。CI 显式传 `-Plauncher.buildTools=$ANDROID_HOME/build-tools/35.0.0`；本地留空则回退到 `android.buildToolsVersion`（会打印回退日志）。 |
 | 车机安装失败（签名不一致） | 产物不是 platform 签名，或换了证书。确认 Secrets 配置的是与车机相同的 platform 证书；可配置 `EXPECTED_APK_CERT_SHA256` 让流水线提前拦下。 |
 | Release 没有创建 | 手动触发的 `dry_run` 默认为 `true`；或 tag 为空（`dry_run=false` 且无 tag 现在会直接失败）；或 tag 在远端不存在（`gh release create --verify-tag` 会失败）。 |
-| 重跑后 Release 里混着旧产物 | 已处理：发布前只删除 `H6Launcher-*` / `hvacguard-*` / `SHA256SUMS.txt` 中本次 `dist/` 之外的旧资产，其它附件保留；若目标是草稿会转为正式。如仍异常，请检查 `gh release view --json assets` 输出。 |
+| 重跑后 Release 里混着旧产物 | 已处理：发布前只删除 `H6Launcher-*-platform.apk` / `H6Launcher-*-unsigned.apk` / `hvacguard-*-platform.apk` / `hvacguard-*-unsigned.apk` / `SHA256SUMS.txt` 中本次 `dist/` 之外的旧资产，其它附件保留；若目标是草稿会转为正式。如仍异常，请检查 `gh release view --json assets` 输出。 |
 | Gradle 下载慢/失败 | `settings.gradle` 优先走阿里云镜像，其次 `google()` / `mavenCentral()`；如镜像不可达可临时调整仓库顺序。 |

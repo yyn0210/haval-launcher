@@ -309,7 +309,7 @@ jobs:
             fi
             git log --no-merges --max-count="$CHANGELOG_MAX_COMMITS" \
               --pretty='- %s (%h)' "$RANGE" > "$RUNNER_TEMP/changes.txt" || true
-            if [ "$(git rev-list --count "$RANGE")" -gt "$CHANGELOG_MAX_COMMITS" ]; then
+            if [ "$(git rev-list --count --no-merges "$RANGE")" -gt "$CHANGELOG_MAX_COMMITS" ]; then
               echo "- …（变更过多，仅列出最近 ${CHANGELOG_MAX_COMMITS} 条）" >> "$RUNNER_TEMP/changes.txt"
             fi
             PREV_LABEL="${PREV:-（首个版本）}"
@@ -446,14 +446,20 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在：清理本工作流命名的旧资产，再覆盖上传"
-            mapfile -t existing < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+            # 用命令替换取列表：进程替换的退出码不会传回 mapfile，
+            # gh 列表请求失败时会被静默当成"没有资产"而跳过清理。
+            existing_raw=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            existing=()
+            if [ -n "$existing_raw" ]; then
+              mapfile -t existing <<< "$existing_raw"
+            fi
             if [ "${#existing[@]}" -gt 0 ]; then
               for name in "${existing[@]}"; do
                 [ -z "$name" ] && continue
-                # 只清理本工作流产出的资产（H6Launcher-* / hvacguard-* / SHA256SUMS.txt），
+                # 只清理本工作流实际产出的文件名（platform/unsigned 两种、两个包 + 校验和），
                 # 人工挂到 Release 的其它附件保持不动。
                 case "$name" in
-                  H6Launcher-*|hvacguard-*|SHA256SUMS.txt) ;;
+                  H6Launcher-*-platform.apk|H6Launcher-*-unsigned.apk|hvacguard-*-platform.apk|hvacguard-*-unsigned.apk|SHA256SUMS.txt) ;;
                   *) echo "  保留非本工作流资产 $name"; continue ;;
                 esac
                 if [ ! -f "dist/$name" ]; then
