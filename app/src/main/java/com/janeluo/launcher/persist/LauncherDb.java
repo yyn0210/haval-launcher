@@ -85,9 +85,21 @@ public final class LauncherDb extends SQLiteOpenHelper {
         return id;
     }
 
-    public void updateFavorite(Favorite f) {
+    public int updateFavorite(Favorite f) {
         SQLiteDatabase db = getWritableDatabase();
-        db.update(T_FAVORITES, f.toValues(), "_id=?", new String[]{String.valueOf(f.id)});
+        return db.update(T_FAVORITES, f.toValues(), "_id=?", new String[]{String.valueOf(f.id)});
+    }
+
+    /**
+     * 撤销删除：按原 _id 写回，让按实例 id 拼的 settings key（如 quick_tiles.visible.&lt;id&gt;）继续命中。
+     * 原行若仍以软删（del=1）存在，update 会连字段和 del 一起复位；行已被 clearFavorites 清掉时
+     * 按原 _id 重新 insert（AUTOINCREMENT 不复用旧 id，不会与现存卡片冲突）。
+     * 失败返回 -1，调用方可据此判断撤销未落库。
+     */
+    public long restoreFavorite(Favorite f) {
+        if (f.id <= 0) return insertFavorite(f);
+        if (updateFavorite(f) > 0) return f.id;
+        return insertFavorite(f);
     }
 
     public void deleteFavorite(long id) {
