@@ -966,7 +966,9 @@ public class HomeActivity extends Activity implements EditModeController.Host {
     public void removeFavorite(LauncherDb.Favorite f, View card) {
         if (f == null || card == null) return;
         final LauncherDb.Favorite snapshot = f.copy();
-        snapshot.id = 0;
+        // 保留原 _id：撤销时按同一 _id 写回，按实例 id 拼的 settings key（quick_tiles.visible.<id>）
+        // 才不会失联；单纯重新 insert 会拿到新 id，旧 key 变成孤儿、卡片回落到默认显隐。
+        snapshot.id = f.id;
         final String label = f.itemType == 1
                 ? (f.title == null ? getString(R.string.edit_shortcut_default) : f.title)
                 : WidgetSpec.typeLabel(f.widgetType);
@@ -1046,7 +1048,7 @@ public class HomeActivity extends Activity implements EditModeController.Host {
         int targetScreen = -1;
         LauncherDb db = LauncherDb.get(this);
         for (LauncherDb.Favorite f : undoSnapshots) {
-            db.insertFavorite(f);
+            db.restoreFavorite(f);
             targetScreen = Math.max(targetScreen, f.screen);
         }
         undoSnapshots.clear();
