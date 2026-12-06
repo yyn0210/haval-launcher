@@ -1,0 +1,111 @@
+name: CI
+
+# 持续集成：编译 + 单元测试 + lint（AGP 7.4.2 / Gradle 7.6.1 / JDK 17 / compileSdk 28）
+# 触发：任意分支 push、所有 pull_request，手动可重跑。
+# 说明见 docs/ci-release.md。
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 与 README「构建环境事实」一致：JDK 17 验证可用（AGP 7.4.2 最低 JDK 11）
+  JAVA_VERSION: '17'
+  # compileSdk / minSdk / targetSdk 均为 28
+  ANDROID_PLATFORM: 'android-28'
+  # AGP 7.4.2 默认使用的 build-tools（aapt2/d8 等）
+  ANDROID_AGP_BUILD_TOOLS: '30.0.3'
+  # 仓库 gradle.properties 约定的 apksigner 所在 build-tools（launcher.buildTools）
+  ANDROID_SIGNING_BUILD_TOOLS: '35.0.0'
+
+jobs:
+  build:
+    name: Build / Test / Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            platform-tools
+            platforms;${{ env.ANDROID_PLATFORM }}
+            build-tools;${{ env.ANDROID_AGP_BUILD_TOOLS }}
+            build-tools;${{ env.ANDROID_SIGNING_BUILD_TOOLS }}
+
+      - name: Set up Gradle (dependency & build cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Show toolchain versions
+        run: |
+          java -version
+          ./gradlew --version
+
+      - name: Compile debug + unsigned release (app + hvacguard) and run unit tests
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            :app:assembleDebug \
+            :app:assembleRelease \
+            :hvacguard:assembleDebug \
+            :hvacguard:assembleRelease \
+            :app:testDebugUnitTest
+
+      - name: Lint
+        run: |
+          ./gradlew --no-daemon --stacktrace \
+            :app:lint \
+            :hvacguard:lint
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-reports
+          path: |
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+            hvacguard/build/reports/lint-results-*.html
+            hvacguard/build/reports/lint-results-*.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload debug APKs
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apks
+          path: |
+            app/build/outputs/apk/debug/debug-unsigned.apk
+            hvacguard/build/outputs/apk/debug/debug-unsigned.apk
+          if-no-files-found: ignore
+          retention-days: 7

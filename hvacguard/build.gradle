@@ -17,6 +17,10 @@ plugins { id 'com.android.application' }
  * 安全：ContentProvider 用 signature 级自定义权限保护，只有同平台签名的桌面能调用；
  * 导出的 receiver 只支持 assert(2)/get，不支持 release(1)，防止第三方恢复原车面板。
  */
+// 版本号默认值保持不变；Release 可用 -Plauncher.hvacguard.versionName / launcher.hvacguard.versionCode 注入
+def versionNameOverride = project.findProperty('launcher.hvacguard.versionName')
+def versionCodeOverride = project.findProperty('launcher.hvacguard.versionCode')
+
 android {
     namespace 'com.janeluo.launcher.hvacguard'
     compileSdk 28
@@ -25,8 +29,8 @@ android {
         applicationId 'com.janeluo.launcher.hvacguard'
         minSdk 22
         targetSdk 22
-        versionCode 1
-        versionName '1.0'
+        versionCode versionCodeOverride != null ? versionCodeOverride.toString().toInteger() : 1
+        versionName versionNameOverride != null ? versionNameOverride.toString() : '1.0'
     }
 
     buildTypes {
@@ -50,14 +54,31 @@ def platformKey = project.findProperty('launcher.platformKey') ?: 'platform.pk8'
 def platformCert = project.findProperty('launcher.platformCert') ?: 'platform.x509.pem'
 def buildToolsDir = project.findProperty('launcher.buildTools') ?: ''
 
-def signApk = { File unsignedFile, File outFile ->
-    def apksigner
-    if (buildToolsDir?.trim()) {
-        apksigner = new File(buildToolsDir, 'apksigner.bat')
-        if (!apksigner.exists()) apksigner = new File(buildToolsDir, 'apksigner')
-    } else {
-        apksigner = new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner.bat")
+// build-tools 同时带 apksigner.bat 与 apksigner；按宿主系统选择，保证 Linux CI 可用
+def isWindowsHost = System.getProperty('os.name').toLowerCase().contains('windows')
+
+def resolveApksigner = { String bt ->
+    def apksignerName = isWindowsHost ? 'apksigner.bat' : 'apksigner'
+    def configuredDir = bt?.trim() ? new File(bt) : null
+    def candidates = []
+    if (configuredDir != null) {
+        candidates << new File(configuredDir, apksignerName)
+        candidates << new File(configuredDir, 'apksigner')
     }
+    candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/${apksignerName}")
+    candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
+    def found = candidates.find { it.exists() }
+    if (found == null) {
+        throw new GradleException("apksigner not found. Tried: ${candidates*.absolutePath.join(', ')}")
+    }
+    if (configuredDir != null && !found.absolutePath.startsWith(configuredDir.absolutePath)) {
+        logger.lifecycle("launcher.buildTools=${bt} 下没有可用的 apksigner，回退到 SDK build-tools ${android.buildToolsVersion}: ${found}")
+    }
+    found
+}
+
+def signApk = { File unsignedFile, File outFile ->
+    def apksigner = resolveApksigner(buildToolsDir)
     def err = new ByteArrayOutputStream()
     def exec = project.exec {
         if (apksigner.name.endsWith('.bat')) {
@@ -84,13 +105,35 @@ android.applicationVariants.all { variant ->
     def signed = new File(project.buildDir, "outputs/apk/${variant.name}/hvacguard-${variant.name}.apk")
     variant.outputs.all { output -> output.outputFileName = "${variant.name}-unsigned.apk" }
 
-    tasks.register("sign${variantName}Apk") {
+    def signTask = tasks.register("sign${variantName}Apk") {
         group = 'build'
         dependsOn variant.assembleProvider
         doLast {
             if (!unsigned.exists()) throw new GradleException("hvacguard unsigned APK missing: $unsigned")
             signed.parentFile.mkdirs()
             signApk(unsigned, signed)
+        }
+    }
+
+    tasks.register("verify${variantName}Signature") {
+        group = 'verification'
+        description = "apksigner verify — hvacguard ${variant.name} APK 证书校验"
+        dependsOn signTask
+        doLast {
+            def apksigner = resolveApksigner(buildToolsDir)
+            def res = new ByteArrayOutputStream()
+            def err = new ByteArrayOutputStream()
+            def exec = project.exec {
+                if (apksigner.name.endsWith('.bat')) {
+                    commandLine 'cmd', '/c', apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
+                } else {
+                    commandLine apksigner.absolutePath, 'verify', '--print-certs', signed.absolutePath
+                }
+                standardOutput = res
+                errorOutput = err
+            }
+            logger.lifecycle('apksigner verify (hvacguard):\n' + res.toString())
+            if (exec.exitValue != 0) throw new GradleException("hvacguard apksigner verify failed: ${err.toString()}")
         }
     }
 }
