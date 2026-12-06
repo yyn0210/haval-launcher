@@ -117,7 +117,10 @@ public class QuickTilesWidget extends WidgetCard {
     /** 磁贴间距。 */
     private static final float TILE_GAP = 6f;
     /** 磁贴内图标（20dp：4 字名称+档位徽标在 132px 宽磁贴内仍有余量）。 */
-    private static final float TILE_ICON_DP = 20f, TILE_ICON_SCALE = 0.72f;
+    /** 图标槽（开启态圆章 / 关闭态占位）：26 -> 30dp。 */
+    private static final float TILE_ICON_CHIP_DP = 30f;
+    /** 图标视图 20dp + 0.9 = 实际 18dp 线稿（旧版 16*0.62≈10dp，这是「看不清」的根因）。 */
+    private static final float TILE_ICON_VIEW_DP = 20f, TILE_ICON_SCALE = 0.9f;
     /** 磁贴名称字号（15sp：4 个汉字完整可读，单行）。 */
     private static final float TILE_LABEL_SP = 14f;
     /** 编辑铅笔视觉尺寸（18dp；命中区由标题带提供）。 */
@@ -613,22 +616,22 @@ public class QuickTilesWidget extends WidgetCard {
         LinearLayout inner = new LinearLayout(c);
         inner.setOrientation(LinearLayout.HORIZONTAL);
         inner.setGravity(Gravity.CENTER_VERTICAL);
-        inner.setPadding(Ui.px(8), 0, Ui.px(4), 0);
+        inner.setPadding(Ui.px(6), 0, Ui.px(4), 0);
         cell.addView(inner, new FrameLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
         FrameLayout iconChip = new FrameLayout(c);
         iconChip.setBackground(on
-                ? Design.roundRect(Theme.accent(), Ui.px(13))
+                ? Design.roundRect(Theme.accent(), Ui.px(TILE_ICON_CHIP_DP / 2f))
                 : new ColorDrawable(0x00000000));
         IconView iv = new IconView(c);
         iv.icon(tile.icon).stroke(1.9f)
                 .color(on ? Theme.accentInk() : Theme.inkSecondary())
-                .iconScale(0.62f);
+                .iconScale(TILE_ICON_SCALE);
         iconChip.addView(iv, new FrameLayout.LayoutParams(
-                Ui.px(16), Ui.px(16), Gravity.CENTER));
+                Ui.px(TILE_ICON_VIEW_DP), Ui.px(TILE_ICON_VIEW_DP), Gravity.CENTER));
         inner.addView(iconChip, new LinearLayout.LayoutParams(
-                Ui.px(TILE_ICON_DP + 6f), Ui.px(TILE_ICON_DP + 6f)));
+                Ui.px(TILE_ICON_CHIP_DP), Ui.px(TILE_ICON_CHIP_DP)));
 
         TextView label = new TextView(c);
         label.setText(tile.label);
@@ -637,7 +640,7 @@ public class QuickTilesWidget extends WidgetCard {
         label.setMaxLines(1);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END); // 极端文案兜底
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        llp.leftMargin = Ui.px(6);
+        llp.leftMargin = Ui.px(5);
         inner.addView(label, llp);
 
         if (state != null) {
