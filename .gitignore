@@ -13,6 +13,13 @@ captures/
 # Build/sign logs
 *_out.txt
 
+# 签名材料（严禁入库）：platform 证书与 keystore
+platform.pk8
+platform.x509.pem
+*.jks
+*.keystore
+*.p12
+
 # Local work, analysis evidence, toolchain archives (not source)
 .tmp-analysis/
 _work/

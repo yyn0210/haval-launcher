@@ -60,11 +60,13 @@ jobs:
           java -version
           ./gradlew --version
 
-      - name: Compile (debug, app + hvacguard) and run unit tests
+      - name: Compile debug + unsigned release (app + hvacguard) and run unit tests
         run: |
           ./gradlew --no-daemon --stacktrace \
             :app:assembleDebug \
+            :app:assembleRelease \
             :hvacguard:assembleDebug \
+            :hvacguard:assembleRelease \
             :app:testDebugUnitTest
 
       - name: Lint

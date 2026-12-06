@@ -17,6 +17,10 @@ plugins { id 'com.android.application' }
  * 安全：ContentProvider 用 signature 级自定义权限保护，只有同平台签名的桌面能调用；
  * 导出的 receiver 只支持 assert(2)/get，不支持 release(1)，防止第三方恢复原车面板。
  */
+// 版本号默认值保持不变；Release 可用 -Plauncher.hvacguard.versionName / launcher.hvacguard.versionCode 注入
+def versionNameOverride = project.findProperty('launcher.hvacguard.versionName')
+def versionCodeOverride = project.findProperty('launcher.hvacguard.versionCode')
+
 android {
     namespace 'com.janeluo.launcher.hvacguard'
     compileSdk 28
@@ -25,8 +29,8 @@ android {
         applicationId 'com.janeluo.launcher.hvacguard'
         minSdk 22
         targetSdk 22
-        versionCode 1
-        versionName '1.0'
+        versionCode versionCodeOverride != null ? versionCodeOverride.toString().toInteger() : 1
+        versionName versionNameOverride != null ? versionNameOverride.toString() : '1.0'
     }
 
     buildTypes {
@@ -55,16 +59,20 @@ def isWindowsHost = System.getProperty('os.name').toLowerCase().contains('window
 
 def resolveApksigner = { String bt ->
     def apksignerName = isWindowsHost ? 'apksigner.bat' : 'apksigner'
+    def configuredDir = bt?.trim() ? new File(bt) : null
     def candidates = []
-    if (bt?.trim()) {
-        candidates << new File(bt, apksignerName)
-        candidates << new File(bt, 'apksigner')
+    if (configuredDir != null) {
+        candidates << new File(configuredDir, apksignerName)
+        candidates << new File(configuredDir, 'apksigner')
     }
     candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/${apksignerName}")
     candidates << new File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
     def found = candidates.find { it.exists() }
     if (found == null) {
         throw new GradleException("apksigner not found. Tried: ${candidates*.absolutePath.join(', ')}")
+    }
+    if (configuredDir != null && !found.absolutePath.startsWith(configuredDir.absolutePath)) {
+        logger.lifecycle("launcher.buildTools=${bt} 下没有可用的 apksigner，回退到 SDK build-tools ${android.buildToolsVersion}: ${found}")
     }
     found
 }

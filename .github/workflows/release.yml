@@ -1,11 +1,13 @@
 name: Release
 
 # 发布流水线：tag 触发构建 release APK、创建 GitHub Release 并附产物。
-# - v1.2.3（或 1.2.3）形式的 tag 会映射为 versionName=1.2.3 / versionCode=10203；
-#   其它 tag 使用 app/build.gradle 中的默认版本号。
-# - 平台签名密钥来自仓库 Secrets（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64）；
-#   未配置时退化为 unsigned APK，并在 Release 说明中显式标注。
-# - 手动 workflow_dispatch 默认 dry_run=true：只构建并留存 workflow artifact，不创建 Release。
+# - v1.2.3（或 1.2.3）这类 tag 会映射为 versionCode=10203；
+#   app versionName=1.2.3-systemuid（维持现有惯例），hvacguard versionName=1.2.3（与主包同版本号）。
+# - `v*` 但不匹配 X.Y.Z 的 tag 直接失败，不会静默回退默认版本号（避免 versionCode 回退导致车机升不上去）。
+# - 平台签名密钥来自仓库 Secrets（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64）。
+#   tag 正式发布缺少密钥时硬失败；`workflow_dispatch` 且 dry_run=true 时允许 unsigned，用于冒烟。
+# - workflow_dispatch 的 `tag` 输入既用于推导版本号，也会检出该 tag 指向的提交；
+#   发布前还会断言 HEAD 与该 tag 的 commit 一致（两道校验，见 docs/ci-release.md）。
 # 说明见 docs/ci-release.md。
 
 on:
@@ -15,14 +17,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要构建/发布的 tag（留空则使用当前 ref 名；dry_run=true 时留空即只构建）'
+        description: '要构建/发布的 tag（如 v1.2.3）；会检出该 tag 的提交。留空则构建当前 ref'
         required: false
         default: ''
       dry_run:
-        description: '仅构建并上传 workflow artifact，不创建 GitHub Release'
+        description: '仅构建并上传 workflow artifact，不创建 GitHub Release（允许无签名冒烟）'
         type: boolean
         default: true
 
+# 整个 workflow 的 GITHUB_TOKEN 权限；发布步骤需要写 Release
 permissions:
   contents: write
 
@@ -46,12 +49,18 @@ jobs:
       HAS_PLATFORM_PK8: ${{ secrets.PLATFORM_PK8_BASE64 != '' }}
       HAS_PLATFORM_CERT: ${{ secrets.PLATFORM_CERT_BASE64 != '' }}
       DRY_RUN: ${{ inputs.dry_run }}
+      # 可选的期望证书 SHA-256（仓库变量或 Secret 均可，不配则跳过比对）
+      EXPECTED_APK_CERT_SHA256: ${{ vars.EXPECTED_APK_CERT_SHA256 || secrets.EXPECTED_APK_CERT_SHA256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          # B1：手工指定 tag 时必须检出该 tag 的提交，而不是触发分支的 HEAD
+          ref: ${{ inputs.tag || github.ref }}
           # 需要完整历史：计算上一个 tag 到当前 tag 的变更列表
           fetch-depth: 0
+          # 不让 token 写入 .git/config：后续 Gradle 构建执行的是仓库代码
+          persist-credentials: false
 
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v4
@@ -82,37 +91,69 @@ jobs:
             TAG="$GITHUB_REF_NAME"
           fi
 
+          VERSION_BASE=""
           VERSION_NAME=""
           VERSION_CODE=""
-          if [[ "$TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            MAJOR=$((10#${BASH_REMATCH[1]}))
-            MINOR=$((10#${BASH_REMATCH[2]}))
-            PATCH=$((10#${BASH_REMATCH[3]}))
-            VERSION_NAME="${MAJOR}.${MINOR}.${PATCH}"
-            VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
-            if [ "$VERSION_CODE" -gt 2100000000 ]; then
-              echo "::error::推导出的 versionCode ${VERSION_CODE} 超出 Android 上限 2100000000"
+          if [ -n "$TAG" ]; then
+            if [[ "$TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              MAJOR=$((10#${BASH_REMATCH[1]}))
+              MINOR=$((10#${BASH_REMATCH[2]}))
+              PATCH=$((10#${BASH_REMATCH[3]}))
+              if [ "$MINOR" -ge 100 ] || [ "$PATCH" -ge 100 ]; then
+                echo "::error::tag '${TAG}' 的 minor/patch 必须 < 100（否则 versionCode 会与相邻版本碰撞）"
+                exit 1
+              fi
+              VERSION_BASE="${MAJOR}.${MINOR}.${PATCH}"
+              # 维持现有惯例：主包 versionName 带 -systemuid 后缀
+              VERSION_NAME="${VERSION_BASE}-systemuid"
+              VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+              if [ "$VERSION_CODE" -gt 2100000000 ]; then
+                echo "::error::推导出的 versionCode ${VERSION_CODE} 超出 Android 上限 2100000000"
+                exit 1
+              fi
+            else
+              echo "::error::tag '${TAG}' 不符合 <major>.<minor>.<patch>（可带 v 前缀，minor/patch < 100）。不会回退到默认 versionCode，避免发出版本号倒退的包。"
               exit 1
             fi
           fi
 
           {
             echo "tag=$TAG"
+            echo "version_base=$VERSION_BASE"
             echo "version_name=$VERSION_NAME"
             echo "version_code=$VERSION_CODE"
           } >> "$GITHUB_OUTPUT"
 
-          if [ -n "$VERSION_NAME" ]; then
-            echo "VERSION_ARGS=-Plauncher.versionName=${VERSION_NAME} -Plauncher.versionCode=${VERSION_CODE}" >> "$GITHUB_ENV"
-          fi
           {
             echo "VERSION_NAME=$VERSION_NAME"
             echo "VERSION_CODE=$VERSION_CODE"
+            echo "VERSION_BASE=$VERSION_BASE"
           } >> "$GITHUB_ENV"
 
-          echo "tag='${TAG}' versionName='${VERSION_NAME}' versionCode='${VERSION_CODE}'"
+          if [ -n "$VERSION_BASE" ]; then
+            echo "VERSION_ARGS=-Plauncher.versionName=${VERSION_NAME} -Plauncher.versionCode=${VERSION_CODE} -Plauncher.hvacguard.versionName=${VERSION_BASE} -Plauncher.hvacguard.versionCode=${VERSION_CODE}" >> "$GITHUB_ENV"
+          fi
+
+          echo "tag='${TAG}' app=${VERSION_NAME:-默认} hvacguard=${VERSION_BASE:-默认} code=${VERSION_CODE:-默认}"
+
+      - name: Verify checked-out commit matches tag
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag_commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          head_commit=$(git rev-parse --verify HEAD)
+          echo "HEAD:        $head_commit"
+          echo "refs/tags/${TAG}: $tag_commit"
+          if [ "$tag_commit" != "$head_commit" ]; then
+            echo "::error::检出提交与 tag ${TAG} 不一致（HEAD=$head_commit, tag=$tag_commit）。请用 workflow_dispatch 的 tag 输入或直接 push tag。"
+            exit 1
+          fi
 
       - name: Validate signing secrets
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           if [ "$HAS_PLATFORM_PK8" != "$HAS_PLATFORM_CERT" ]; then
@@ -121,8 +162,11 @@ jobs:
           fi
           if [ "$HAS_PLATFORM_PK8" = "true" ]; then
             echo "平台签名密钥已配置，将产出 platform 签名 APK。"
+          elif [ -z "$TAG" ] || [ "$DRY_RUN" = "true" ]; then
+            echo "::warning::未配置平台签名密钥：本次是无 tag 构建或 dry-run，仅产出 unsigned APK（不可安装到车机）。"
           else
-            echo "::warning::未配置平台签名密钥，本次仅产出 unsigned APK（无法安装到车机），Release 说明会标注。"
+            echo "::error::正式发布必须有 platform 签名密钥。请先配置 PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64；如需无签名冒烟，请用 workflow_dispatch 且 dry_run=true。"
+            exit 1
           fi
 
       - name: Decode platform signing keys
@@ -163,6 +207,42 @@ jobs:
             :hvacguard:signReleaseApk \
             :hvacguard:verifyReleaseSignature \
             | tee "$RUNNER_TEMP/apksigner-verify.log"
+
+      - name: Assert APK signatures (same cert, optional expected fingerprint)
+        if: env.HAS_PLATFORM_PK8 == 'true'
+        run: |
+          set -euo pipefail
+          APKSIGNER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/${ANDROID_SIGNING_BUILD_TOOLS}/apksigner"
+          fingerprint() {
+            "$APKSIGNER" verify --print-certs "$1" \
+              | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
+              | head -1
+          }
+          app_apk="app/build/outputs/apk/release/com.janeluo.launcher-release.apk"
+          guard_apk="hvacguard/build/outputs/apk/release/hvacguard-release.apk"
+          app_fp=$(fingerprint "$app_apk")
+          guard_fp=$(fingerprint "$guard_apk")
+          if [ -z "$app_fp" ] || [ -z "$guard_fp" ]; then
+            echo "::error::无法从 apksigner verify 输出解析证书 SHA-256 指纹"
+            exit 1
+          fi
+          echo "app 证书 SHA-256:        $app_fp"
+          echo "hvacguard 证书 SHA-256:  $guard_fp"
+          if [ "$app_fp" != "$guard_fp" ]; then
+            echo "::error::app 与 hvacguard 的签名证书不一致：hvacguard 的 provider 使用 signature 级权限，必须同一证书。"
+            exit 1
+          fi
+          if [ -n "${EXPECTED_APK_CERT_SHA256:-}" ]; then
+            expected=$(printf '%s' "$EXPECTED_APK_CERT_SHA256" | tr -d ' :' | tr 'A-F' 'a-f')
+            actual=$(printf '%s' "$app_fp" | tr -d ' :' | tr 'A-F' 'a-f')
+            if [ "$expected" != "$actual" ]; then
+              echo "::error::证书指纹与 EXPECTED_APK_CERT_SHA256 不符（期望 ${expected}，实际 ${actual}），可能不是车机平台证书。"
+              exit 1
+            fi
+            echo "证书指纹与 EXPECTED_APK_CERT_SHA256 一致"
+          else
+            echo "未配置 EXPECTED_APK_CERT_SHA256，跳过与车机期望指纹的比对"
+          fi
 
       - name: Collect release artifacts
         env:
@@ -233,8 +313,9 @@ jobs:
             echo "| 项 | 值 |"
             echo "| --- | --- |"
             echo "| Tag | ${TAG:-（无）} |"
-            echo "| versionName | ${VERSION_NAME:-（app/build.gradle 默认值）} |"
-            echo "| versionCode | ${VERSION_CODE:-（app/build.gradle 默认值）} |"
+            echo "| app versionName | ${VERSION_NAME:-（app/build.gradle 默认值）} |"
+            echo "| hvacguard versionName | ${VERSION_BASE:-（hvacguard/build.gradle 默认值）} |"
+            echo "| versionCode（两包相同） | ${VERSION_CODE:-（默认值）} |"
             echo "| Commit | ${GITHUB_SHA} |"
             echo "| JDK | ${JAVA_VERSION} (temurin) |"
             echo "| Gradle | 7.6.1 (wrapper) |"
@@ -254,7 +335,7 @@ jobs:
               grep -E 'Signer #1 certificate (DN:|SHA-256 digest)' "$RUNNER_TEMP/apksigner-verify.log" || echo '（未捕获到证书摘要，见 workflow 日志）'
               echo '```'
             else
-              echo "签名：**unsigned** —— 仓库未配置平台签名密钥（PLATFORM_PK8_BASE64 / PLATFORM_CERT_BASE64），产物不可直接安装，需要本地用 platform 密钥重新签名后安装。"
+              echo "签名：**unsigned** —— 本次为无 tag 构建或 dry-run，未使用 platform 密钥，产物不可直接安装。"
             fi
             echo
             echo "SHA256："
@@ -289,10 +370,24 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          # 发布前再次断言：产物对应的提交必须就是该 tag 指向的提交
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/tags/${TAG}^{commit}")" ]; then
+            echo "::error::发布前校验失败：HEAD 与 tag ${TAG} 指向的提交不一致"
+            exit 1
+          fi
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG 已存在，覆盖产物与说明"
+            echo "Release $TAG 已存在：清理本次未产出的旧资产，再覆盖上传"
+            gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
+              [ -z "$name" ] && continue
+              if [ ! -f "dist/$name" ]; then
+                echo "  删除旧资产 $name"
+                gh release delete-asset "$TAG" "$name" --yes
+              fi
+            done
             gh release upload "$TAG" dist/*.apk dist/SHA256SUMS.txt --clobber
-            gh release edit "$TAG" --notes-file dist/release-notes.md
+            # 草稿 Release 显式转为正式发布
+            gh release edit "$TAG" --notes-file dist/release-notes.md --draft=false
           else
             echo "创建 Release $TAG"
             gh release create "$TAG" dist/*.apk dist/SHA256SUMS.txt \
