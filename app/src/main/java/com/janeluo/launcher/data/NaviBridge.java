@@ -23,6 +23,11 @@ public class NaviBridge {
     protected volatile boolean demo;
     private volatile boolean started;
 
+    /** 最近一次「带路线数据」的 TBT 时刻（uptimeMillis）；0 = 本次进程还没收到过。 */
+    private volatile long lastTbtUptimeMs;
+    /** 保鲜看门狗是否已排期（避免重复 postDelayed）。 */
+    private boolean staleWatchOn;
+
     public static final String AMAP_SEND = "AUTONAVI_STANDARD_BROADCAST_SEND";
     public static final String AMAP_RECV = "AUTONAVI_STANDARD_BROADCAST_RECV";
 
@@ -39,7 +44,13 @@ public class NaviBridge {
 
     public void setDemo(boolean d) {
         demo = d;
-        if (d) fillDemo();
+        if (d) {
+            fillDemo();
+        } else {
+            // 演示导航没有 TBT 心跳：退出演示态时清掉演示态导航，否则 navigating 会一直为真
+            lastTbtUptimeMs = 0;
+            endNavigation("demo off");
+        }
     }
 
     public boolean realAvailable() { return naviAgent != null; }
@@ -85,12 +96,17 @@ public class NaviBridge {
 
     private void onTbtBundle(android.os.Bundle b) {
         NaviState n = DataHub.get().navi;
+        int seg = b.getInt("SEG_REMAIN_DIS", 0);
+        int total = b.getInt("ROUTE_ALL_DIS", b.getInt("ROUTE_REMAIN_DIS", 0));
+        // 只有带路线距离的 TBT 才算「正在导航」：空闲态高德也会推 TBT（只有路名/图标、
+        // 距离为 0），旧实现据此把 navigating 置真，于是没导航也显示导航胶囊（PRODUCT-23）。
+        // 无路线数据的包整包忽略：既不点亮/续期，也不要用 0 覆盖上一段有效读数。
+        if (!NaviSessionPolicy.hasRoute(seg, total)) return;
         n.navigating = true;
+        markTbtFresh();
         String next = b.getString("NEXT_ROAD_NAME", "");
         if (next == null || next.isEmpty()) next = b.getString("CUR_ROAD_NAME", "");
         if (next != null && !next.isEmpty()) n.nextRouteName = next;
-        int seg = b.getInt("SEG_REMAIN_DIS", 0);
-        int total = b.getInt("ROUTE_ALL_DIS", b.getInt("ROUTE_REMAIN_DIS", 0));
         n.residueDistance = fmtDist(seg > 0 ? seg : total);
         if (total > 0) n.remainDistance = fmtDist(total);
         String eta = b.getString("ETA_TEXT", "");
@@ -110,17 +126,59 @@ public class NaviBridge {
             case 8:  // ID_START_NAVIGATION
             case 10: // ID_START_SIMULATION_NAVIGATION
                 n.navigating = true;
+                // 刚开始导航时 TBT 还没到：以「刚开始」为保鲜起点，避免看门狗立刻判失鲜
+                markTbtFresh();
                 break;
             case 9:  // ID_EXIT_NAVIGATION
             case 12: // ID_EXIT_SIMULATION_NAVIGATION
             case 39: // ID_ARRIVE_DESTINATION
-                n.navigating = false;
-                n.turnBitmap = null;
-                n.turnType = 0;
-                break;
+                endNavigation("state " + state);
+                return;
             default:
                 return;
         }
+        EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE, n);
+    }
+
+    // ---------------- 导航态保鲜（PRODUCT-23） ----------------
+
+    /** 记录一次「导航仍在进行」的证据，并按需启动失鲜看门狗。 */
+    private void markTbtFresh() {
+        lastTbtUptimeMs = android.os.SystemClock.uptimeMillis();
+        if (staleWatchOn) return;
+        staleWatchOn = true;
+        main.postDelayed(staleWatch, NaviSessionPolicy.CHECK_INTERVAL_MS);
+    }
+
+    /**
+     * 失鲜看门狗：高德退出导航时常常不发状态 9/12/39（用户回桌面时它继续后台导航），
+     * 所以用「导航中必须有新鲜 TBT」兜底复位，保证悬浮球胶囊与导航卡左上信息不会常驻。
+     */
+    private final Runnable staleWatch = new Runnable() {
+        @Override public void run() {
+            staleWatchOn = false;
+            if (!started) return;
+            if (demo) return; // 演示数据没有 TBT 心跳，交给演示开关自己结束
+            NaviState n = DataHub.get().navi;
+            if (!n.navigating) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (NaviSessionPolicy.isStale(now, lastTbtUptimeMs)) {
+                L.i("navi stale " + (now - lastTbtUptimeMs) + "ms → exit navigation");
+                endNavigation("stale");
+                return;
+            }
+            staleWatchOn = true;
+            main.postDelayed(this, NaviSessionPolicy.CHECK_INTERVAL_MS);
+        }
+    };
+
+    /** 结束导航：清空引导字段并广播状态事件（70），UI 全部按 idle 重渲染。 */
+    private void endNavigation(String reason) {
+        NaviState n = DataHub.get().navi;
+        lastTbtUptimeMs = 0;
+        if (!n.navigating) return;
+        n.clearGuidance();
+        L.i("navi exit: " + reason);
         EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE, n);
     }
 
@@ -133,12 +191,17 @@ public class NaviBridge {
             NaviState n = DataHub.get().navi;
             switch (pid) {
                 case 1011: // TBT
-                    n.navigating = true;
-                    n.nextRouteName = t.optString("nextRoadName", t.optString("NEXT_ROAD_NAME", ""));
                     int seg = t.optInt("segRemainDis", t.optInt("SEG_REMAIN_DIS",
                             t.optInt("segmentRemainDistance", 0)));
                     int total = t.optInt("routeRemainDis", t.optInt("ROUTE_ALL_DIS",
                             t.optInt("naviRemainDistance", 0)));
+                    // 与 Bundle 通路同口径：无路线距离的 TBT 整包忽略（不点亮/不续期/不覆盖读数）
+                    if (!NaviSessionPolicy.hasRoute(seg, total)) {
+                        break;
+                    }
+                    n.navigating = true;
+                    markTbtFresh();
+                    n.nextRouteName = t.optString("nextRoadName", t.optString("NEXT_ROAD_NAME", ""));
                     n.residueDistance = fmtDist(seg > 0 ? seg : total);
                     if (total > 0) n.remainDistance = fmtDist(total);
                     String eta = t.optString("ETA_TEXT", t.optString("arriveTime", ""));
@@ -162,12 +225,11 @@ public class NaviBridge {
                     break;
                 case 1001:
                     n.navigating = true;
+                    markTbtFresh();
                     EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE, n);
                     break;
                 case 1002:
-                    n.navigating = false;
-                    n.turnBitmap = null; n.turnType = 0;
-                    EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE, n);
+                    endNavigation("legacy 1002");
                     break;
                 default:
                     break;

@@ -18,9 +18,24 @@ public class NaviState {
     public String companyAddress = "";
     public boolean hasHome, hasCompany;
 
+    /**
+     * 结束导航：只清「导航引导」字段，保留家/公司地址与海拔（它们来自独立事件，
+     * 退出导航后仍要继续可用）。退出后 UI 不应再渲染上一段路线的距离/路名/到达时刻。
+     */
+    public void clearGuidance() {
+        navigating = false;
+        turnBitmap = null;
+        turnType = 0;
+        nextRouteName = "";
+        residueDistance = "";
+        remainDistance = "";
+        arriveTime = "";
+        speed = "";
+    }
+
     public void reset() {
-        navigating = false; turnBitmap = null; turnType = 0; nextRouteName = "";
-        residueDistance = ""; remainDistance = ""; arriveTime = ""; speed = ""; altitude = "";
+        clearGuidance();
+        altitude = "";
         homeAddress = ""; companyAddress = ""; hasHome = false; hasCompany = false;
     }
 }

@@ -750,8 +750,10 @@ public class NaviWidget extends WidgetCard {
         // 导航信息胶囊只在导航中出现；展开功能球时让位
         guideBar.setVisibility(nav ? VISIBLE : GONE);
         guideBar.setAlpha(fabOpen ? 0f : 1f);
-        // 导航中隐藏左上“导航中”状态 chip，让位给转向卡；idle 保留“导航”信息 chip。
-        statusChip.setVisibility(nav ? GONE : VISIBLE);
+        // 左上角不留常驻胶囊（PRODUCT-23 #1）：空间闲时不显示「导航」chip；
+        // 导航中该位置本来就让位给转向信息胶囊，因此两种状态都不显示。
+        // 地图窗格本身可点，去掉 chip 不丢任何操作入口。
+        statusChip.setVisibility(GONE);
         // 用户要求 idle 只留「+」：不再显示“去哪儿？”提示。
         hint.setVisibility(GONE);
 
@@ -766,24 +768,34 @@ public class NaviWidget extends WidgetCard {
                     ? "预计到达" : "剩余 " + n.remainDistance);
             if (pureMap) {
                 // 纯地图档：车速收在导航胶囊里；12×3 驾驶台有自己的车速读数
-                int speed = DataHub.get().vehicle.vehicle_speed;
-                String sp = n.speed == null || n.speed.isEmpty()
-                        ? (speed > 0 ? speed + " km/h" : "") : n.speed;
-                speedChip.setText(sp);
-                speedChip.setVisibility(sp.isEmpty() ? GONE : VISIBLE);
+                String sp = validSpeedKmh();
+                speedChip.setText(sp == null ? "" : sp + " km/h");
+                speedChip.setVisibility(sp == null ? GONE : VISIBLE);
             }
         }
         renderPanel(nav);
         renderPanelTheme();
     }
 
+    /**
+     * 当前车速读数（km/h），无有效值时返回 null。
+     *
+     * <p>统一走 {@link com.janeluo.launcher.data.VehicleState}（PRODUCT-12 口径：VHAL
+     * {@code 0x11600207} 经 {@code speedWithQnx} 换算、adapter 0.1km/h 定点兜底，且 VHAL
+     * 10s 内优先）。不再读 {@code NaviState.speed}：该字段只有演示数据会写，实车恒为空串，
+     * 旧实现因此把「有没有车速」判在 {@code speed > 0} 上，无有效值时会把 0 或脏值画上屏。
+     */
+    private static String validSpeedKmh() {
+        com.janeluo.launcher.data.VehicleState v = DataHub.get().vehicle;
+        return v.speedValid ? String.valueOf(v.vehicle_speed) : null;
+    }
+
     /** 驾驶台读数（无面板的纯地图档直接跳过）。 */
     private void renderPanel(boolean nav) {
         if (pureMap) return;
         NaviState n = DataHub.get().navi;
-        int speed = DataHub.get().vehicle.vehicle_speed;
-        String speedText = n.speed != null && !n.speed.isEmpty()
-                ? n.speed.replace(" km/h", "") : (speed > 0 ? String.valueOf(speed) : "—");
+        String speedText = validSpeedKmh();
+        if (speedText == null) speedText = "—";
 
         if (panelTurn != null) panelTurn.setTurn(nav ? n.turnType : 0);
         boolean showNav = nav;
