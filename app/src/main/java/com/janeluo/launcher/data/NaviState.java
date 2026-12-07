@@ -35,6 +35,12 @@ public class NaviState {
         return navigating && !guidanceStale;
     }
 
+    /** 进入/确认导航：置真并复位失鲜标志。 */
+    public void beginNavigation() {
+        navigating = true;
+        guidanceStale = false;
+    }
+
     /** 标记引导数据失鲜（只降级可见性，不清字段）。 */
     public void markGuidanceStale() {
         if (navigating) guidanceStale = true;

@@ -48,12 +48,15 @@ public class NaviBridge {
      * 演示模式开关。{@code DataHub.applySourceMode()} 在 adapter 连接/断开、Aptiv 可用性变化、
      * 启动与设置开关时都会调用本方法，{@code false} 是常态而不是「关闭演示」事件，
      * 所以只在 demo true→false 的迁移点清理演示态导航，避免真实导航被连带清空（PRODUCT-23 返工）。
+     *
+     * <p>反过来，{@code true} 时每次调用都重填演示数据（{@link #fillDemo()} 幂等）：
+     * 演示态没有 TBT 心跳，任何清空/失鲜都不会自愈，只能靠这里补齐；也顺带复位失鲜标志。
      */
     public void setDemo(boolean d) {
         boolean wasDemo = demo;
         demo = d;
         if (d) {
-            if (!wasDemo) fillDemo();
+            fillDemo();
             return;
         }
         if (wasDemo) {
@@ -96,6 +99,9 @@ public class NaviBridge {
     private final BroadcastReceiver mAmapReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             try {
+                // 演示态以演示数据为准：真实高德的 TBT / 状态事件（含 9/12/39）一律不参与，
+                // 否则会把演示导航清掉，而演示态没有 TBT 心跳、无法自愈（PRODUCT-23 二审）。
+                if (demo) return;
                 int keyType = intent.getIntExtra("KEY_TYPE", Integer.MIN_VALUE);
                 android.os.Bundle b = intent.getExtras();
                 if (keyType == 10001 && b != null) { onTbtBundle(b); return; }
@@ -120,7 +126,8 @@ public class NaviBridge {
         NaviSessionPolicy.TbtAction action =
                 NaviSessionPolicy.decideTbt(n.navigating, seg, total);
         if (action == NaviSessionPolicy.TbtAction.IGNORE) return;
-        if (action == NaviSessionPolicy.TbtAction.START) n.navigating = true;
+        // 置真入口统一走 beginNavigation()：同时复位失鲜标志，避免「navigating=true 但永不展示」
+        if (action == NaviSessionPolicy.TbtAction.START) n.beginNavigation();
         markGuidanceFresh();
         String next = b.getString("NEXT_ROAD_NAME", "");
         if (next == null || next.isEmpty()) next = b.getString("CUR_ROAD_NAME", "");
@@ -143,7 +150,7 @@ public class NaviBridge {
         switch (state) {
             case 8:  // ID_START_NAVIGATION
             case 10: // ID_START_SIMULATION_NAVIGATION
-                n.navigating = true;
+                n.beginNavigation();
                 // 刚开始导航时 TBT 还没到：以「event 起始」为保鲜起点，避免随即被判失鲜
                 markGuidanceFresh();
                 break;
@@ -244,7 +251,7 @@ public class NaviBridge {
                     NaviSessionPolicy.TbtAction action =
                             NaviSessionPolicy.decideTbt(n.navigating, seg, total);
                     if (action == NaviSessionPolicy.TbtAction.IGNORE) break;
-                    if (action == NaviSessionPolicy.TbtAction.START) n.navigating = true;
+                    if (action == NaviSessionPolicy.TbtAction.START) n.beginNavigation();
                     markGuidanceFresh();
                     n.nextRouteName = t.optString("nextRoadName", t.optString("NEXT_ROAD_NAME", ""));
                     n.residueDistance = fmtDist(seg > 0 ? seg : total);
@@ -261,8 +268,10 @@ public class NaviBridge {
                     EventCenter.sendEvent(EventConstant.NAVI_CHANGE_INFO, n);
                     break;
                 case 1004: // 全程
-                    // 空闲态不写「上一段」的剩余里程/ETA（否则下一次点亮会先闪一段旧读数）
+                    // 1004 只是「全程剩余/ETA」的补充包，不作为起步信号；导航中收到即为
+                    // 导航仍在进行的证据，与 1011 同口径续期（否则只发 1004 的旧设备会 30s 后失鲜）。
                     if (!n.navigating) break;
+                    markGuidanceFresh();
                     int remain = t.optInt("naviRemainDistance",
                             t.optInt("routeRemainDis", t.optInt("ROUTE_ALL_DIS", 0)));
                     if (remain > 0) n.remainDistance = fmtDist(remain);
@@ -271,7 +280,7 @@ public class NaviBridge {
                     EventCenter.sendEvent(EventConstant.NAVI_CHANGE_INFO, n);
                     break;
                 case 1001:
-                    n.navigating = true;
+                    n.beginNavigation();
                     markGuidanceFresh();
                     EventCenter.sendEvent(EventConstant.NAVI_CHANGE_STATE, n);
                     break;
@@ -432,10 +441,11 @@ public class NaviBridge {
         return client.available() || client.servicePresent();
     }
 
-    /** 演示数据：导航态 + 家/公司地址（供大卡/简版渲染验收） */
+    /** 演示数据：导航态 + 家/公司地址（供大卡/简版渲染验收）。幂等：重复调用结果一致。 */
     private void fillDemo() {
         NaviState n = DataHub.get().navi;
-        n.navigating = true;
+        // 置真必须同时复位失鲜：否则「真实导航失鲜后开演示」会 navigating=true 但永不展示
+        n.beginNavigation();
         n.turnType = 2; // 右转
         n.nextRouteName = "朝阳南大街";
         n.residueDistance = "1.2km";

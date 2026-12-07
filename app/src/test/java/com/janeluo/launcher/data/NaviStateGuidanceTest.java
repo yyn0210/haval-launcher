@@ -34,10 +34,14 @@ public class NaviStateGuidanceTest {
 
     @Test public void clearGuidanceClearsOnlyGuidanceFields() {
         NaviState n = navigating();
+        n.markGuidanceStale();   // 先置失鲜：否则下面的 guidanceStale 断言是空转
+        assertTrue(n.guidanceStale);
+
         n.clearGuidance();
 
         assertFalse("退出后 navigating 必须为假", n.navigating);
-        assertFalse("退出后不应保留失鲜标志", n.guidanceStale);
+        assertFalse("退出必须清掉失鲜标志", n.guidanceStale);
+        assertFalse("退出后不展示", n.showGuidance());
         assertNull(n.turnBitmap);
         assertEquals(0, n.turnType);
         assertEquals("", n.nextRouteName);
@@ -51,6 +55,20 @@ public class NaviStateGuidanceTest {
         assertEquals("河北省保定市莲池区七一东路 1999 号", n.companyAddress);
         assertTrue(n.hasHome);
         assertTrue(n.hasCompany);
+    }
+
+    @Test public void beginNavigationResetsStale() {
+        NaviState n = navigating();
+        n.markGuidanceStale();
+        assertFalse(n.showGuidance());
+
+        // 所有「置真入口」（TBT START / 状态 8/10 / 旧协议 1001 / 演示数据）都必须复位失鲜，
+        // 否则状态机会停在 navigating=true 但永不展示的死角。
+        n.beginNavigation();
+        assertTrue("置真入口必须复位失鲜", n.navigating);
+        assertFalse(n.guidanceStale);
+        assertTrue(n.showGuidance());
+        assertEquals("300m", n.residueDistance);
     }
 
     @Test public void resetClearsAddressesToo() {
