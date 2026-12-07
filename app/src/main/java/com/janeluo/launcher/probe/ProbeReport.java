@@ -19,6 +19,7 @@ import com.janeluo.launcher.data.ConnectivityState;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.HvacState;
 import com.janeluo.launcher.data.MediaState;
+import com.janeluo.launcher.data.NaviBridge;
 import com.janeluo.launcher.data.NaviState;
 import com.janeluo.launcher.data.OffroadState;
 import com.janeluo.launcher.data.VehicleState;
@@ -480,6 +481,10 @@ public final class ProbeReport {
     private static void fillNavi(Section s) {
         NaviState n = DataHub.get().navi;
         s.put("navigating", n.navigating);
+        // 失鲜降级（PRODUCT-23）：navigating 仍为真但引导数据静默过久，UI 不展示旧读数
+        s.put("guidance_stale", n.guidanceStale);
+        NaviBridge bridge = DataHub.get().navi();
+        s.put("guidance_age_ms", bridge == null ? -1L : bridge.guidanceAgeMs());
         s.put("turn_type", n.turnType);
         s.put("turn_bitmap", n.turnBitmap == null ? "null"
                 : n.turnBitmap.getWidth() + "x" + n.turnBitmap.getHeight());
@@ -487,7 +492,6 @@ public final class ProbeReport {
         s.put("residue_distance", n.residueDistance);
         s.put("remain_distance", n.remainDistance);
         s.put("arrive_time", n.arriveTime);
-        s.put("speed", n.speed);
         s.put("altitude", n.altitude);
         s.put("home_address", n.homeAddress);
         s.put("company_address", n.companyAddress);

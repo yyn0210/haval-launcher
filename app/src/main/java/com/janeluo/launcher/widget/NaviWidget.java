@@ -18,6 +18,7 @@ import android.widget.TextView;
 import com.janeluo.launcher.data.DataHub;
 import com.janeluo.launcher.data.EventConstant;
 import com.janeluo.launcher.data.NaviState;
+import com.janeluo.launcher.data.VehicleState;
 import com.janeluo.launcher.data.adapter.AmapMapClient;
 import com.janeluo.launcher.persist.LauncherDb;
 import com.janeluo.launcher.ui.GridGeometry;
@@ -87,12 +88,9 @@ public class NaviWidget extends WidgetCard {
     private static final int BALL_BG = 0xB3101622, ACTION_BG = 0xC7111824;
 
     private final FrameLayout overlay;
-    private final LinearLayout statusChip;
-    private final TextView statusText;
     private final FrameLayout guideBar;
     private final TurnIcon turnIcon;
     private final TextView turnDist, turnRoad, arrive, remain, speedChip;
-    private final IconView dot;
 
     // ---- 悬浮球：所有功能按钮都收在这里，地图上不留常驻按钮 ----
     private final View fabScrim;
@@ -161,27 +159,9 @@ public class NaviWidget extends WidgetCard {
         overlay = new FrameLayout(c);
         mapPane.addView(overlay, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // 左上：状态 chip（信息，不是按钮）
-        statusChip = new LinearLayout(c);
-        statusChip.setOrientation(LinearLayout.HORIZONTAL);
-        statusChip.setGravity(Gravity.CENTER_VERTICAL);
-        statusChip.setPadding(Ui.px(12), Ui.px(6), Ui.px(14), Ui.px(6));
-        statusChip.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(16)));
-        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(
-                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        chipLp.leftMargin = Ui.px(EDGE);
-        chipLp.topMargin = Ui.px(EDGE);
-        overlay.addView(statusChip, chipLp);
-        dot = new IconView(c);
-        dot.icon(Icons.DROP).stroke(1.9f).color(Theme.accent());
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.px(12), Ui.px(12));
-        dlp.rightMargin = Ui.px(6);
-        statusChip.addView(dot, dlp);
-        statusText = new TextView(c);
-        Design.label(statusText, Design.T_MICRO, Theme.ink());
-        statusChip.addView(statusText);
-
         // 左上：导航信息胶囊（只放信息；点击打开地图）。
+        // PRODUCT-23 #1：原「导航 / 导航中」状态 chip 已移除——空闲时它就是用户反馈的
+        // 「没导航也显示左上角胶囊」。地图窗格本身可点（onMapTap），不丢操作入口。
         // 转向信息贴近驾驶者视线，且空调面板从底部弹起时不会遮挡。
         guideBar = new FrameLayout(c);
         guideBar.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(20)));
@@ -667,7 +647,9 @@ public class NaviWidget extends WidgetCard {
         AmapMapClient client = AmapMapClient.get();
         client.attach(getContext());
         client.addListener(mapListener);
-        // 停滞判定：卡片在屏 + 导航中才把无帧当异常；静止地图不出帧是正常现象
+        // 停滞判定：卡片在屏 + 导航中才把无帧当异常；静止地图不出帧是正常现象。
+        // 这里仍按 navigating（而非 showGuidance）判定：失鲜只说明 UI 不展示旧读数，
+        // 高德若仍在后台导航，地图画面本应继续更新，停滞恢复逻辑不应被降级打断。
         client.setFrameExpectation(new AmapMapClient.FrameExpectation() {
             @Override public boolean isNavigating() { return DataHub.get().navi.navigating; }
             @Override public boolean isVisible() { return isMapOnScreen(); }
@@ -739,10 +721,9 @@ public class NaviWidget extends WidgetCard {
     private void render() {
         NaviState n = DataHub.get().navi;
         showContent();
-        boolean nav = n.navigating;
+        // 唯一可见性判据：导航中且引导数据未失鲜（失鲜只降级可见性，不销毁数据）
+        boolean nav = n.showGuidance();
 
-        statusText.setText(nav ? "导航中" : "导航");
-        dot.color(nav ? Theme.accent() : Theme.inkTertiary());
         ballIcon.color(nav ? Theme.accent() : 0xFFF3F6FB);
         if (mapTint != null) {
             mapTint.setBackgroundColor(Theme.isDark() ? 0x26000000 : 0x00000000);
@@ -750,10 +731,6 @@ public class NaviWidget extends WidgetCard {
         // 导航信息胶囊只在导航中出现；展开功能球时让位
         guideBar.setVisibility(nav ? VISIBLE : GONE);
         guideBar.setAlpha(fabOpen ? 0f : 1f);
-        // 左上角不留常驻胶囊（PRODUCT-23 #1）：空间闲时不显示「导航」chip；
-        // 导航中该位置本来就让位给转向信息胶囊，因此两种状态都不显示。
-        // 地图窗格本身可点，去掉 chip 不丢任何操作入口。
-        statusChip.setVisibility(GONE);
         // 用户要求 idle 只留「+」：不再显示“去哪儿？”提示。
         hint.setVisibility(GONE);
 
@@ -780,13 +757,13 @@ public class NaviWidget extends WidgetCard {
     /**
      * 当前车速读数（km/h），无有效值时返回 null。
      *
-     * <p>统一走 {@link com.janeluo.launcher.data.VehicleState}（PRODUCT-12 口径：VHAL
-     * {@code 0x11600207} 经 {@code speedWithQnx} 换算、adapter 0.1km/h 定点兜底，且 VHAL
-     * 10s 内优先）。不再读 {@code NaviState.speed}：该字段只有演示数据会写，实车恒为空串，
-     * 旧实现因此把「有没有车速」判在 {@code speed > 0} 上，无有效值时会把 0 或脏值画上屏。
+     * <p>唯一来源是 {@link VehicleState}：即 PRODUCT-12 的换算链路（VHAL
+     * {@code 0x11600207} 经 {@code speedWithQnx}、adapter 0.1km/h 定点兜底，VHAL 10s 内优先），
+     * 与悬浮球 {@code BallStyle.SPEED} 同口径。本轮只做口径对齐——实车读数偏差要拿
+     * {@code vehicle aptiv speed=} / {@code vehicle adapter speed raw=} 日志与仪表对照才能定位。
      */
     private static String validSpeedKmh() {
-        com.janeluo.launcher.data.VehicleState v = DataHub.get().vehicle;
+        VehicleState v = DataHub.get().vehicle;
         return v.speedValid ? String.valueOf(v.vehicle_speed) : null;
     }
 
@@ -866,10 +843,9 @@ public class NaviWidget extends WidgetCard {
     }
 
     @Override public void onThemeChanged() {
-        statusChip.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(16)));
         guideBar.setBackground(new SurfaceDrawable(Theme.LEVEL_DOCK, Ui.px(20)));
         ball.setBackground(Design.ripple(glass(BALL_BG, BALL_D / 2f), Ui.px(BALL_D / 2f), 0x33FFFFFF));
-        ballIcon.color(DataHub.get().navi.navigating ? Theme.accent() : 0xFFF3F6FB);
+        ballIcon.color(DataHub.get().navi.showGuidance() ? Theme.accent() : 0xFFF3F6FB);
         hint.setBackground(Design.ripple(glass(0xB3101622, 15), Ui.px(15), 0x2EFFFFFF));
         for (int i = 0; i < actionPills.size(); i++) {
             actionPills.get(i).setBackground(Design.ripple(

@@ -1,42 +1,58 @@
 package com.janeluo.launcher.data;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 /**
- * 导航态保鲜判定回归（PRODUCT-23）。
+ * 导航广播准入与失鲜判定回归（PRODUCT-23）。
  *
- * <p>锁住两条实车路径：只收到不带路线距离的 TBT 时不得点亮导航态；
- * 导航数据静默超过 {@link NaviSessionPolicy#STALE_MS} 必须判失鲜（高德回桌面后不发 9/12/39）。
+ * <p>锁住三件事：
+ * <ul>
+ *   <li>空闲 TBT（无路线距离）不点亮 / 不续期 / 不覆盖读数；</li>
+ *   <li>带路线距离的 TBT 能点亮（START）与续期（UPDATE）；</li>
+ *   <li>静默只产生「失鲜」标志，语义是降级可见性，不表示导航结束。</li>
+ * </ul>
  */
 public class NaviSessionPolicyTest {
 
-    @Test public void tbtWithoutRouteIsNotGuidance() {
-        assertFalse("空闲 TBT（无距离）不点亮导航", NaviSessionPolicy.hasRoute(0, 0));
-        assertFalse("负值同样视为无路线", NaviSessionPolicy.hasRoute(-1, -1));
-        assertTrue("分段剩余距离有效", NaviSessionPolicy.hasRoute(300, 0));
-        assertTrue("全程剩余距离有效", NaviSessionPolicy.hasRoute(0, 12_000));
+    @Test public void idleTbtIsIgnored() {
+        // 高德在运行但没导航时会推只有路名/图标的空闲包：一律不接
+        assertEquals("空闲态收空闲包：不点亮",
+                NaviSessionPolicy.TbtAction.IGNORE, NaviSessionPolicy.decideTbt(false, 0, 0));
+        // 已在导航时收到 0/0 包（典型：到达终点前的最后一包）也不能把读数覆盖成空
+        assertEquals("导航中收空闲包：不续期、不覆盖",
+                NaviSessionPolicy.TbtAction.IGNORE, NaviSessionPolicy.decideTbt(true, 0, 0));
+        assertEquals("负值同样视为无路线",
+                NaviSessionPolicy.TbtAction.IGNORE, NaviSessionPolicy.decideTbt(false, -1, -1));
     }
 
-    @Test public void freshTbtKeepsNavigating() {
-        assertFalse("刚收到 TBT", NaviSessionPolicy.isStale(1_000_000L, 1_000_000L));
-        assertFalse("静默 1s", NaviSessionPolicy.isStale(1_001_000L, 1_000_000L));
-        assertFalse("静默未到阈值", NaviSessionPolicy.isStale(
-                1_000_000L + NaviSessionPolicy.STALE_MS - 1, 1_000_000L));
+    @Test public void routeTbtStartsAndUpdates() {
+        assertEquals("空闲态收到带路线距离的包：点亮",
+                NaviSessionPolicy.TbtAction.START, NaviSessionPolicy.decideTbt(false, 300, 0));
+        assertEquals("只用全程剩余也算路线数据",
+                NaviSessionPolicy.TbtAction.START, NaviSessionPolicy.decideTbt(false, 0, 12_000));
+        assertEquals("导航中收到带路线距离的包：续期",
+                NaviSessionPolicy.TbtAction.UPDATE, NaviSessionPolicy.decideTbt(true, 300, 0));
+        assertEquals("导航中全程剩余变化：续期",
+                NaviSessionPolicy.TbtAction.UPDATE, NaviSessionPolicy.decideTbt(true, 0, 12_000));
     }
 
-    @Test public void silentNavigationExpires() {
-        assertTrue("刚好到达阈值", NaviSessionPolicy.isStale(
-                1_000_000L + NaviSessionPolicy.STALE_MS, 1_000_000L));
-        assertTrue("长时间静默", NaviSessionPolicy.isStale(
-                1_000_000L + NaviSessionPolicy.STALE_MS * 4, 1_000_000L));
-        assertTrue("进程内从没收到过 TBT", NaviSessionPolicy.isStale(1_000_000L, 0));
+    @Test public void hasRouteUsesEitherDistance() {
+        assertFalse(NaviSessionPolicy.hasRoute(0, 0));
+        assertTrue(NaviSessionPolicy.hasRoute(300, 0));
+        assertTrue(NaviSessionPolicy.hasRoute(0, 12_000));
     }
 
-    @Test public void watchdogPollIsFasterThanExpiry() {
-        // 检查周期必须明显小于过期时间，否则「退出后胶囊常驻」会额外多挂一个周期
-        assertTrue(NaviSessionPolicy.CHECK_INTERVAL_MS < NaviSessionPolicy.STALE_MS);
+    @Test public void silenceIsStaleNotExit() {
+        long t0 = 1_000_000L;
+        assertFalse("刚收到引导数据", NaviSessionPolicy.isStale(t0, t0));
+        assertFalse("静默差一毫秒", NaviSessionPolicy.isStale(
+                t0 + NaviSessionPolicy.STALE_MS - 1, t0));
+        assertTrue("静默到达阈值 → 失鲜（只降级可见性）", NaviSessionPolicy.isStale(
+                t0 + NaviSessionPolicy.STALE_MS, t0));
+        assertTrue("进程内从没收到过 TBT", NaviSessionPolicy.isStale(t0, 0));
     }
 }
