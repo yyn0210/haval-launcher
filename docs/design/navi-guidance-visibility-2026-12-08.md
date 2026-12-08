@@ -82,19 +82,26 @@
 - **旧协议 1004**：只作为「全程剩余/ETA」补充包，不作为起步信号；导航中收到即视为
   仍在导航并与 1011 同口径续期，空闲态不写值。
 
-## 车速症状：本 PR 只做口径对齐，不宣称修复
+## 车速症状：口径对齐 + 量纲修正（2026-12-08 实车取证后补）
 
-`vehicle_speed` 的数字由 PRODUCT-12 链路决定（VHAL `0x11600207` → `speedWithQnx`
-= `raw<1 ? 0 : round(raw*1.03+1.3)`，adapter `car.basic.vehicle_speed` 0.1km/h 定点兜底，
-VHAL 10s 内优先），那条链路自 PRODUCT-12 起就**未实车标定**。本 PR 只把导航卡的取值
-统一到 `VehicleState` + `speedValid`（与悬浮球同口径、无有效值显示「—」/隐藏），
-不改变实车数字。要定位「车速不对」需要车机日志
-`vehicle aptiv speed=` / `vehicle adapter speed raw=` 与仪表读数对照，建议挂后续 issue。
+`vehicle_speed` 的取值统一到 `VehicleState` + `speedValid`（导航卡与悬浮球同口径、
+无有效值显示「—」/隐藏）。数字链路由 PRODUCT-12 的 `SpeedUnit` 决定，本 PR 原只做口径
+对齐；实车复测（PRODUCT-24）发现**量纲错**，已在本分支一并修正：
+
+- VHAL `0x11600207` 的原始值单位是 **1/64 m/s**（= 0.05625 km/h），不是 km/h，也不是
+  0.1 km/h。证据：灵控球 2.1.046800 的 `VehicleV3ActorSpeed` 取
+  `AptivCarVariable.getVehicleSpeed()`，其字节码为 `getFloatProperty(0x11600207, 0) * 0.05625`；
+  同一时刻我方 raw=19 对应灵控球 `value=1.06875`，逐位相等。
+- 换算改为 `round(raw * 0.05625 * 1.02929 + 1.3)`，上限 240（与灵控球一致）。
+  旧实现把 raw 当 km/h，放大约 17.8 倍，再由 240 夹断——这就是"高速全程 240"。
+- adapter `car.basic.vehicle_speed` 仍是 0.1km/h 定点兜底，VHAL 10s 内优先，不变。
+
+余下待办：`raw=941` 时新口径给 56 km/h，需要仪表读数二次确认（PRODUCT-24 B1 复测）。
 
 ## 验证
 
-- `./gradlew :app:testDebugUnitTest`：17 个测试类 **109 用例全通过**
-  （`NaviSessionPolicyTest` 4/4、`NaviStateGuidanceTest` 4/4）。
+- `./gradlew :app:testDebugUnitTest`：17 个测试类 **110 用例全通过**
+  （`NaviSessionPolicyTest` 4/4、`NaviStateGuidanceTest` 4/4、`SpeedUnitTest` 3/3）。
 - `./gradlew :app:assembleDebug`：BUILD SUCCESSFUL。
 - 实车未连（本机无 adb 设备），A/B/C 三条路径与日志核对点如下。
 
