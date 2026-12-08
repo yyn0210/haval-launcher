@@ -534,8 +534,9 @@ public final class AptivFunctionClient {
                 main.post(() -> dispatch(fid, fv, fs));
             }
             // 行车变量：库存桌面 VehicleActor.getSpeed()/getVehicleGear() 同源。
-            // 灵控球 v9 的悬浮球车速就是 speedWithQnx(0x11600207 原始 float)
-            // = raw<1 ? 0 : round(raw*1.03+1.3)，不存在 0.1 量纲分支。
+            // 灵控球 2.1.046800（gwmv3）的悬浮球车速就是
+            // speedWithQnx(AptivCarVariable.getVehicleSpeed())，而 getVehicleSpeed()
+            // = getFloatProperty(0x11600207, 0) * 0.05625（1/64 m/s → km/h）。
             if (vehicleListener != null) {
                 int speed = -1, gear = -1, odo = -1;
                 float rawSpeed = -1f;
