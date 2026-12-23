@@ -90,7 +90,7 @@ public final class ContextBuilder {
         }
 
         NaviState n = DataHub.get().navi;
-        if (n.navigating) {
+        if (n.showGuidance()) {
             sb.append("导航中：后续 ").append(n.nextRouteName.isEmpty() ? "路段" : n.nextRouteName)
                     .append("，剩余 ").append(n.remainDistance.isEmpty() ? "未知" : n.remainDistance).append('\n');
         }

@@ -384,8 +384,10 @@ public final class FloatingBallWindow implements EventCenter.EventInterface {
 
     private int computeMode() {
         if (dragForcedIdle) return BallCapsuleView.MODE_IDLE;
+        // 导航态唯一判据（PRODUCT-23）：导航中且引导数据未失鲜。失鲜只降级可见性，
+        // 数据仍在 NaviState 里，下一包 TBT 到达即恢复，不重新规划路线。
         NaviState navi = DataHub.get().navi;
-        if (navi != null && navi.navigating) return BallCapsuleView.MODE_NAVI;
+        if (navi != null && navi.showGuidance()) return BallCapsuleView.MODE_NAVI;
         MediaState media = DataHub.get().media;
         if (media == null || !media.hasData) return BallCapsuleView.MODE_IDLE;
         long now = SystemClock.uptimeMillis();
