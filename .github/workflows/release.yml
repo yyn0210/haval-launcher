@@ -296,6 +296,8 @@ jobs:
       - name: Compose release notes
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          # 实际检出/构建的 commit，与 build.outputs.commit 及发布前一致性校验同源
+          BUILT_COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           set -euo pipefail
           # 首个版本没有 PREV 时范围会覆盖整个历史，用 max-count 兜底，避免 Release 说明被全仓库提交淹没
@@ -341,7 +343,7 @@ jobs:
             echo "| app versionName | ${VERSION_NAME:-（app/build.gradle 默认值）} |"
             echo "| hvacguard versionName | ${VERSION_BASE:-（hvacguard/build.gradle 默认值）} |"
             echo "| versionCode（两包相同） | ${VERSION_CODE:-（默认值）} |"
-            echo "| Commit | ${GITHUB_SHA} |"
+            echo "| Commit | ${BUILT_COMMIT} |"
             echo "| JDK | ${JAVA_VERSION} (temurin) |"
             echo "| Gradle | 7.6.1 (wrapper) |"
             echo "| AGP | 7.4.2 |"
