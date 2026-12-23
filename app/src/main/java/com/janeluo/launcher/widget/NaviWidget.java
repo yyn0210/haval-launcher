@@ -11,6 +11,7 @@ import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
+import android.view.View.MeasureSpec;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -174,7 +175,7 @@ public class NaviWidget extends WidgetCard {
         guideBar.setOnClickListener(v -> onMapTap());
         Design.press(guideBar, 0.98f);
 
-        LinearLayout guide = new LinearLayout(c);
+        GuideRow guide = new GuideRow(c);
         guide.setOrientation(LinearLayout.HORIZONTAL);
         guide.setGravity(Gravity.CENTER_VERTICAL);
         guide.setPadding(Ui.px(11), 0, Ui.px(18), 0);
@@ -190,9 +191,9 @@ public class NaviWidget extends WidgetCard {
         guide.addView(gtext, glp);
         turnDist = new TextView(c);
         Design.type(turnDist, Design.T_TITLE, Theme.ink(), Design.medium(), -0.01f);
+        // PRODUCT-30：距离宽度由 GuideRow 按自然宽度精确分配，这里不再用 maxWidth/ellipsize
+        // 截断；高德 ETA 文本再长也只压缩 ETA/路名，不压距离。
         turnDist.setMaxLines(1);
-        turnDist.setMaxWidth(Ui.px(170));
-        turnDist.setEllipsize(android.text.TextUtils.TruncateAt.END);
         gtext.addView(turnDist);
         turnRoad = new TextView(c);
         Design.body(turnRoad, Design.T_MICRO, Theme.inkSecondary());
@@ -213,10 +214,14 @@ public class NaviWidget extends WidgetCard {
         arrive = new TextView(c);
         Design.type(arrive, Design.T_LABEL, Theme.ink(), Design.medium(), 0f);
         arrive.setGravity(Gravity.END);
+        arrive.setMaxLines(1);
+        arrive.setEllipsize(android.text.TextUtils.TruncateAt.END);
         etaBox.addView(arrive);
         remain = new TextView(c);
         Design.body(remain, Design.T_MICRO, Theme.inkTertiary());
         remain.setGravity(Gravity.END);
+        remain.setMaxLines(1);
+        remain.setEllipsize(android.text.TextUtils.TruncateAt.END);
         etaBox.addView(remain);
         speedChip = new TextView(c);
         Design.label(speedChip, Design.T_MICRO, Theme.inkSecondary());
@@ -228,6 +233,7 @@ public class NaviWidget extends WidgetCard {
         sclp.leftMargin = Ui.px(14);
         guide.addView(speedChip, sclp);
         speedChip.setVisibility(GONE);
+        guide.bindPriorityViews(turnDist, turnRoad);
 
         // ---------- 未导航引导：「去哪儿？」（点开功能球，本身不是功能按钮） ----------
         hint = new TextView(c);
@@ -859,6 +865,90 @@ public class NaviWidget extends WidgetCard {
             }
         }
         render();
+    }
+
+    /**
+     * 引导胶囊横向行：按 {@link NaviGuideLayout} 的优先级分配宽度后，以 EXACTLY 回测子 View。
+     *
+     * <p>默认 LinearLayout 在 AT_MOST 宽度下按“剩余空间”顺序回测 WRAP_CONTENT 子项，长 ETA 会把
+     * 后面的项挤到很小；这里先自然测量拿到距离/ETA 的真实宽度，再把宽度分配交给纯策略：
+     * 距离整段保留 → 车速 → ETA（不够才压缩）→ 路名（吃剩余空间）。
+     */
+    static final class GuideRow extends LinearLayout {
+        private TextView distView, roadView;
+
+        GuideRow(Context c) {
+            super(c);
+            setBaselineAligned(false);
+        }
+
+        void bindPriorityViews(TextView dist, TextView road) {
+            distView = dist;
+            roadView = road;
+        }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            final int count = getChildCount();
+            final int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+            final int widthSize = MeasureSpec.getSize(widthMeasureSpec);
+            final int heightMode = MeasureSpec.getMode(heightMeasureSpec);
+            final int heightSize = MeasureSpec.getSize(heightMeasureSpec);
+            final int padL = getPaddingLeft(), padR = getPaddingRight();
+            final int padT = getPaddingTop(), padB = getPaddingBottom();
+            final int childHeightSpec = heightMode == MeasureSpec.UNSPECIFIED
+                    ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    : MeasureSpec.makeMeasureSpec(Math.max(0, heightSize - padT - padB),
+                            MeasureSpec.AT_MOST);
+
+            final int[] natW = new int[count];
+            final boolean[] visible = new boolean[count];
+            int marginsW = 0;
+            int maxH = 0;
+            for (int i = 0; i < count; i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() == GONE) continue;
+                visible[i] = true;
+                child.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                        childHeightSpec);
+                natW[i] = child.getMeasuredWidth();
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) child.getLayoutParams();
+                marginsW += lp.leftMargin + lp.rightMargin;
+                maxH = Math.max(maxH, child.getMeasuredHeight() + lp.topMargin + lp.bottomMargin);
+            }
+
+            // 子项固定顺序：0 转向图标 / 1 距离+路名 / 2 ETA+剩余 / 3 车速 chip
+            int iconW = count > 0 && visible[0] ? natW[0] : 0;
+            int distW = distView != null ? distView.getMeasuredWidth() : 0;
+            int roadW = roadView != null ? roadView.getMeasuredWidth() : 0;
+            int etaW = count > 2 && visible[2] ? natW[2] : 0;
+            int speedW = count > 3 && visible[3] ? natW[3] : 0;
+            int contentWidth = widthMode == MeasureSpec.UNSPECIFIED
+                    ? Integer.MAX_VALUE / 4
+                    : Math.max(0, widthSize - padL - padR);
+            NaviGuideLayout.Widths w = NaviGuideLayout.allocate(contentWidth, iconW, marginsW,
+                    distW, roadW, etaW, speedW);
+
+            final int[] finalW = new int[count];
+            if (count > 0 && visible[0]) finalW[0] = iconW;
+            if (count > 1 && visible[1]) finalW[1] = w.gtext;
+            if (count > 2 && visible[2]) finalW[2] = w.eta;
+            if (count > 3 && visible[3]) finalW[3] = w.speed;
+
+            maxH = 0;
+            for (int i = 0; i < count; i++) {
+                if (!visible[i]) continue;
+                View child = getChildAt(i);
+                child.measure(MeasureSpec.makeMeasureSpec(finalW[i], MeasureSpec.EXACTLY),
+                        childHeightSpec);
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) child.getLayoutParams();
+                maxH = Math.max(maxH, child.getMeasuredHeight() + lp.topMargin + lp.bottomMargin);
+            }
+
+            int totalW = padL + padR + iconW + marginsW + w.gtext + w.eta + w.speed;
+            setMeasuredDimension(
+                    resolveSizeAndState(totalW, widthMeasureSpec, 0),
+                    resolveSizeAndState(maxH + padT + padB, heightMeasureSpec, 0));
+        }
     }
 
     /** 转向箭头：粗描边 + 发光圆底，随转向语义切换。 */
