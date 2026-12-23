@@ -127,3 +127,33 @@ adb shell am broadcast -a AUTONAVI_STANDARD_BROADCAST_SEND --ei KEY_TYPE 10001 \
 日志关键字：`navi guidance stale`、`navi guidance fresh again`、`navi exit:`、
 `navi tbt gap=`、`vehicle aptiv speed=`、`vehicle adapter speed raw=`；
 探针报告新增 `guidance_stale` / `guidance_age_ms` 字段，可直接落在实车采集里。
+
+## 转向距离截断修复（PRODUCT-30，2026-12-23）
+
+### 现象与根因
+
+真实导航时导航卡左上引导胶囊的转向距离被压成 `4…`（如 `400m`），高德 ETA 文本较长时更明显。
+
+根因是胶囊行（`guideBar` 内的横向 `LinearLayout`）所有子项都是 `WRAP_CONTENT`，总宽超过
+4×3 地图窗格上限（596 − 左右边距 28 = 568）时由默认 `LinearLayout` 按剩余空间顺序挤压子项；
+转向距离本身又叠加了 `maxWidth(170) + ellipsize(END)`，一旦被压窄/超限就只剩首字符加省略号。
+
+### 设计
+
+改为确定性宽度优先级（`widget/NaviGuideLayout`，纯 Java 可单测；`NaviWidget.GuideRow` 先自然测量
+距离/路名/ETA/车速的真实宽度，再按分配结果 `EXACTLY` 回测子项）：
+
+1. **转向距离**：按自然宽度整段保留，去掉 `maxWidth` 与 `ellipsize`，任何场景不截断；
+2. **车速 chip**：保留自然宽度（在距离之后扣减）；
+3. **ETA 区**：优先给自然宽度；行宽不足时这一区先被压窄（`arrive` / `remain` 单行 `END` 省略）；
+4. **路名**：最低优先级，吃前三者剩余空间，不够就省略。
+
+### 验证
+
+- `:app:testDebugUnitTest`：`NaviGuideLayoutTest` 7 例 + 既有用例全通过（共 117 例）。覆盖
+  `400m` / `1.2km` / `50m` × `10:32` / `明天 08:15`、长 ETA 压缩、长路名让位、车速隐藏/极窄预算。
+- `:app:assembleDebug` 构建成功。
+- h6_28 模拟器（1920×720，API 28）实机截图核对：`density 160` 与 `240` 两档下，
+  `400m` / `1.2km` / `50m` 均完整显示；`10:32` 与 `明天 08:15` ETA 完整；长路名（如
+  `河北省保定市竞秀区朝阳南大街666号`）在空间不足时先省略。为验证最紧场景，验证期间临时
+  将车速固定为 `120 km/h` 占位（仅测试构建，已回退，不入库）。
