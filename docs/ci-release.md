@@ -44,7 +44,7 @@ Runner 统一使用 `ubuntu-latest`。为此 `app/build.gradle` / `hvacguard/bui
 - **产物与 Release**：
   - `H6Launcher-<tag>-platform.apk`、`hvacguard-<tag>-platform.apk`（签名成功时）
   - 或 `-unsigned.apk`（仅 dry-run / 无 tag 构建）
-  - 附 `SHA256SUMS.txt`、`release-notes.md`；说明含：上一 tag → 当前 tag 的提交列表（最多 100 条非 merge 提交，首个版本也不会把全仓库历史铺满）、构建信息（两个包的版本号/commit/JDK/Gradle/AGP/SDK）、apksigner 证书摘要、SHA256、安装提示
+  - 附 `SHA256SUMS.txt`、`release-notes.md`；说明含：上一 tag → 当前 tag 的提交列表（最多 100 条非 merge 提交，首个版本也不会把全仓库历史铺满）、构建信息（两个包的版本号/commit/JDK/Gradle/AGP/SDK；其中 commit 为实际检出/构建提交，与发布前一致性校验同源）、apksigner 证书摘要、SHA256、安装提示
   - **重跑幂等**：Release 已存在时，先列出已有资产，删除**本工作流实际产出的文件名**（`H6Launcher-*-platform.apk`、`H6Launcher-*-unsigned.apk`、`hvacguard-*-platform.apk`、`hvacguard-*-unsigned.apk`、`SHA256SUMS.txt`）且本次 `dist/` 里没有的条目（避免 platform/unsigned 残留），再覆盖上传并更新说明；人工挂到 Release 的其它附件不动。若目标是草稿 Release，会显式 `--draft=false` 转为正式发布。列表请求失败（`gh release view --json assets` 非 0）会直接失败，不会静默跳过清理。
 - **权限与凭据**：
   - 拆成 `build` / `publish` 两个 job。workflow 顶层 `permissions: contents: read`，只有 `publish` job 单独声明 `contents: write` 并注入 `GH_TOKEN`；构建步骤执行仓库代码，跑在只读 token 下。
